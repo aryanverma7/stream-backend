@@ -85,6 +85,7 @@ _request_ids = itertools.count(1)
 # How long a message this backend sent stays recognizable when it comes
 # back as a chat event. Only needs to outlast the round trip out to
 # Streamer.bot, into Twitch, and back down the subscription.
+BADGE_ECHO_SECONDS = 10  # a bot reply's echo comes back within a few seconds
 SENT_MESSAGE_TTL_SECONDS = 30
 
 # How long one chat message may be, per platform. YouTube's 200 is the
@@ -489,6 +490,9 @@ class StreamerBotClient:
     def _take_own_message(self, text: str) -> bool:
         """Whether this is the first echo of a message we sent; that send is then used up for the
         badge (the echo guard keeps its own list, so a second echo is still dropped)."""
+        now = time.monotonic()
+        while self._unbadged and now - self._unbadged[0][0] > BADGE_ECHO_SECONDS:
+            self._unbadged.popleft()  # its echo never came; a later copy is a viewer's
         for i, (_, sent) in enumerate(self._unbadged):
             if sent == text:
                 del self._unbadged[i]

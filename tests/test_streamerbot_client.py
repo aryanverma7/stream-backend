@@ -801,3 +801,14 @@ async def test_our_own_echo_reaches_the_overlay_marked_bot_but_no_listener():
     sent = [c.args[0] for c in hub.broadcast.await_args_list]
     assert [(m["message"], m["bot"], m["user_id"]) for m in sent] == [("@viewer Diamond 1", True, "UCbot")]
     assert [p["data"]["text"] for p in dispatched] == ["hi"]
+
+
+def test_a_send_whose_echo_never_came_does_not_badge_a_later_copy(monkeypatch):
+    client = streamerbot_client.StreamerBotClient()
+    clock = [100.0]
+    monkeypatch.setattr(streamerbot_client.time, "monotonic", lambda: clock[0])
+    client._unbadged.append((100.0, "@viewer Diamond 1"))
+    clock[0] += streamerbot_client.BADGE_ECHO_SECONDS + 1
+    assert client._take_own_message("@viewer Diamond 1") is False
+    client._unbadged.append((clock[0], "@viewer Diamond 1"))
+    assert client._take_own_message("@viewer Diamond 1") is True
