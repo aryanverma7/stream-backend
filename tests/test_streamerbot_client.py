@@ -791,7 +791,8 @@ async def test_our_own_echo_reaches_the_overlay_marked_bot_but_no_listener():
     client = streamerbot_client.StreamerBotClient()
     client._session = Session()
     client._is_our_own_message = lambda text: text != "hi"
-    client._unbadged.extend([(0, "@viewer Diamond 1"), (0, "!removepoints viewer 100")])
+    now = streamerbot_client.time.monotonic()
+    client._unbadged.extend([(now, "@viewer Diamond 1"), (now, "!removepoints viewer 100")])
     dispatched = []
     client._dispatch = dispatched.append
     with patch("stream.streamerbot_client.widget_hub") as hub:
