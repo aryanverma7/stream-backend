@@ -611,7 +611,11 @@ class StreamerBotClient:
                     # from the next one somebody adds.
                     chat = parse_chat_message(payload)
                     if chat is not None and self._is_our_own_message(chat["text"]):
+                        # Kept away from the command listeners, but still shown on the chat
+                        # overlay, marked as the bot's, so viewers can see who answered them.
                         log.info(f"Ignoring our own chat message echoed back: {chat['text']!r}")
+                        if not chat["text"].startswith("!"):  # not the !addpoints/!removepoints it sends Cloudbot
+                            await forward_chat_to_widgets(payload, bot=True)
                         continue
 
                     self._dispatch(payload)
@@ -628,7 +632,7 @@ class StreamerBotClient:
 streamerbot = StreamerBotClient()
 
 
-async def forward_chat_to_widgets(event: dict):
+async def forward_chat_to_widgets(event: dict, bot: bool = False):
     """
     Real chat relay for the public site's merged chat display (spec
     Section 7). Filters to chat events only, forwards a clean
@@ -666,6 +670,11 @@ async def forward_chat_to_widgets(event: dict):
             # overlay renders as plain text - the same message, minus the
             # pictures.
             "emotes": chat["emotes"],
+            # The platform's stable id (a YouTube channel id): the overlay matches bots by it on
+            # YouTube, where anyone can call their channel "Streamlabs".
+            "user_id": chat["user_id"],
+            # True for a reply this backend sent (the echo guard above): the overlay badges it.
+            "bot": bot,
         },
         tag="chat",
     )
