@@ -1,3 +1,5 @@
+import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -115,6 +117,8 @@ async def test_forward_chat_broadcasts_twitch_message():
                 "display_name": "SomeViewer",
                 "message": "hey chat",
                 "emotes": [],
+                "user_id": None,
+                "bot": False,
             },
             tag="chat",
         )
@@ -747,3 +751,65 @@ async def test_connection_uses_a_heartbeat_so_a_dead_socket_is_noticed():
     await client._connect_and_listen()
     assert seen["heartbeat"] == streamerbot_client.HEARTBEAT_SECONDS
     assert 0 < streamerbot_client.HEARTBEAT_SECONDS <= 30
+
+
+@pytest.mark.asyncio
+async def test_our_own_echo_reaches_the_overlay_marked_bot_but_no_listener():
+    """The bot's replies used to vanish from the chat overlay entirely. They now show there,
+    flagged so the overlay badges them, while still never reaching a command listener."""
+    import types
+
+    def chat(text, login="pinkudagoat"):
+        return types.SimpleNamespace(type=streamerbot_client.aiohttp.WSMsgType.TEXT, data=json.dumps({
+            "event": {"source": "YouTube", "type": "Message"},
+            "data": {"user": {"login": login, "name": login, "id": "UCbot"}, "text": text},
+        }))
+
+    # The reply echoes twice (a viewer pasting it back): only the first is badged, neither is dispatched.
+    msgs = [chat("@viewer Diamond 1"), chat("@viewer Diamond 1", "viewer"), chat("!removepoints viewer 100"),
+            chat("hi", "viewer")]
+
+    class Ws:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not msgs:
+                raise StopAsyncIteration
+            return msgs.pop(0)
+
+    class Session:
+        def ws_connect(self, url, **kw):
+            return Ws()
+
+    client = streamerbot_client.StreamerBotClient()
+    client._session = Session()
+    client._is_our_own_message = lambda text: text != "hi"
+    now = streamerbot_client.time.monotonic()
+    client._unbadged.extend([(now, "@viewer Diamond 1"), (now, "!removepoints viewer 100")])
+    dispatched = []
+    client._dispatch = dispatched.append
+    with patch("stream.streamerbot_client.widget_hub") as hub:
+        hub.broadcast = AsyncMock()
+        await client._connect_and_listen()
+        await asyncio.gather(*client._listener_tasks)
+    sent = [c.args[0] for c in hub.broadcast.await_args_list]
+    assert [(m["message"], m["bot"], m["user_id"]) for m in sent] == [("@viewer Diamond 1", True, "UCbot")]
+    assert [p["data"]["text"] for p in dispatched] == ["hi"]
+
+
+def test_a_send_whose_echo_never_came_does_not_badge_a_later_copy(monkeypatch):
+    client = streamerbot_client.StreamerBotClient()
+    clock = [100.0]
+    monkeypatch.setattr(streamerbot_client.time, "monotonic", lambda: clock[0])
+    client._unbadged.append((100.0, "@viewer Diamond 1"))
+    clock[0] += streamerbot_client.BADGE_ECHO_SECONDS + 1
+    assert client._take_own_message("@viewer Diamond 1") is False
+    client._unbadged.append((clock[0], "@viewer Diamond 1"))
+    assert client._take_own_message("@viewer Diamond 1") is True

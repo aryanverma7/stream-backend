@@ -85,6 +85,7 @@ _request_ids = itertools.count(1)
 # How long a message this backend sent stays recognizable when it comes
 # back as a chat event. Only needs to outlast the round trip out to
 # Streamer.bot, into Twitch, and back down the subscription.
+BADGE_ECHO_SECONDS = 10  # a bot reply's echo comes back within a few seconds
 SENT_MESSAGE_TTL_SECONDS = 30
 
 # How long one chat message may be, per platform. YouTube's 200 is the
@@ -298,6 +299,7 @@ class StreamerBotClient:
         # replies can be recognized when Streamer.bot relays them straight
         # back as chat events. See _is_our_own_message().
         self._recently_sent: deque = deque()
+        self._unbadged: deque = deque(maxlen=50)  # sent messages whose echo has not been badged yet
         # Strong references to in-flight listener tasks. asyncio only keeps
         # a weak one, so a task nobody holds can be collected mid-await.
         self._listener_tasks: set = set()
@@ -460,6 +462,7 @@ class StreamerBotClient:
             # Each part separately, since the echo guard matches whole
             # messages and each part comes back as its own chat event.
             self._recently_sent.append((time.monotonic(), part))
+            self._unbadged.append((time.monotonic(), part))
         return True
 
     def _is_our_own_message(self, text: str) -> bool:
@@ -483,6 +486,18 @@ class StreamerBotClient:
         while self._recently_sent and now - self._recently_sent[0][0] > SENT_MESSAGE_TTL_SECONDS:
             self._recently_sent.popleft()
         return any(sent == text for _, sent in self._recently_sent)
+
+    def _take_own_message(self, text: str) -> bool:
+        """Whether this is the first echo of a message we sent; that send is then used up for the
+        badge (the echo guard keeps its own list, so a second echo is still dropped)."""
+        now = time.monotonic()
+        while self._unbadged and now - self._unbadged[0][0] > BADGE_ECHO_SECONDS:
+            self._unbadged.popleft()  # its echo never came; a later copy is a viewer's
+        for i, (_, sent) in enumerate(self._unbadged):
+            if sent == text:
+                del self._unbadged[i]
+                return True
+        return False
 
     async def _handle_hello(self, ws, payload: dict) -> None:
         """
@@ -611,7 +626,18 @@ class StreamerBotClient:
                     # from the next one somebody adds.
                     chat = parse_chat_message(payload)
                     if chat is not None and self._is_our_own_message(chat["text"]):
+                        # Kept away from the command listeners, but still shown on the chat
+                        # overlay, marked as the bot's, so viewers can see who answered them.
                         log.info(f"Ignoring our own chat message echoed back: {chat['text']!r}")
+                        # Only the first echo of each sent message counts as the bot's (it arrives
+                        # within a second or two, before anyone could copy it), and never the
+                        # !addpoints/!removepoints it sends Cloudbot. Run like a listener, so a
+                        # stalled widget never holds up this read loop.
+                        if self._take_own_message(chat["text"]) and not chat["text"].startswith("!"):
+                            task = asyncio.create_task(self._run_listener(
+                                lambda p: forward_chat_to_widgets(p, bot=True), payload))
+                            self._listener_tasks.add(task)
+                            task.add_done_callback(self._listener_tasks.discard)
                         continue
 
                     self._dispatch(payload)
@@ -628,7 +654,7 @@ class StreamerBotClient:
 streamerbot = StreamerBotClient()
 
 
-async def forward_chat_to_widgets(event: dict):
+async def forward_chat_to_widgets(event: dict, bot: bool = False):
     """
     Real chat relay for the public site's merged chat display (spec
     Section 7). Filters to chat events only, forwards a clean
@@ -666,6 +692,11 @@ async def forward_chat_to_widgets(event: dict):
             # overlay renders as plain text - the same message, minus the
             # pictures.
             "emotes": chat["emotes"],
+            # The platform's stable id (a YouTube channel id): the overlay matches bots by it on
+            # YouTube, where anyone can call their channel "Streamlabs".
+            "user_id": chat["user_id"],
+            # True for a reply this backend sent (the echo guard above): the overlay badges it.
+            "bot": bot,
         },
         tag="chat",
     )
