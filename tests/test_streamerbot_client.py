@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -764,7 +765,9 @@ async def test_our_own_echo_reaches_the_overlay_marked_bot_but_no_listener():
             "data": {"user": {"login": login, "name": login, "id": "UCbot"}, "text": text},
         }))
 
-    msgs = [chat("@viewer Diamond 1"), chat("!removepoints viewer 100"), chat("hi", "viewer")]
+    # The reply echoes twice (a viewer pasting it back): only the first is badged, neither is dispatched.
+    msgs = [chat("@viewer Diamond 1"), chat("@viewer Diamond 1", "viewer"), chat("!removepoints viewer 100"),
+            chat("hi", "viewer")]
 
     class Ws:
         async def __aenter__(self):
@@ -788,11 +791,13 @@ async def test_our_own_echo_reaches_the_overlay_marked_bot_but_no_listener():
     client = streamerbot_client.StreamerBotClient()
     client._session = Session()
     client._is_our_own_message = lambda text: text != "hi"
+    client._unbadged.extend([(0, "@viewer Diamond 1"), (0, "!removepoints viewer 100")])
     dispatched = []
     client._dispatch = dispatched.append
     with patch("stream.streamerbot_client.widget_hub") as hub:
         hub.broadcast = AsyncMock()
         await client._connect_and_listen()
+        await asyncio.gather(*client._listener_tasks)
     sent = [c.args[0] for c in hub.broadcast.await_args_list]
     assert [(m["message"], m["bot"], m["user_id"]) for m in sent] == [("@viewer Diamond 1", True, "UCbot")]
     assert [p["data"]["text"] for p in dispatched] == ["hi"]
