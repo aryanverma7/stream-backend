@@ -570,6 +570,15 @@ async def request_song(username: str, query: str, platform: str = "twitch") -> d
             "reason": f"{describe(track)} is {duration_seconds // 60} minutes - the limit is {max_seconds // 60}",
         }
 
+    # Checked before charging: queueing onto a paused Spotify "works" (the track waits there
+    # unheard), so a viewer paid for nothing; and with nothing loaded the queue call fails anyway.
+    try:
+        playing = await now_playing()
+    except (SpotifyNotConfigured, SpotifyUnavailable) as e:
+        return {"ok": False, "reason": f"{e} - nothing was charged"}
+    if not playing or not playing["is_playing"]:
+        return {"ok": False, "reason": "Spotify isn't playing right now - nothing was charged"}
+
     cost = request_cost()
     if cost > 0:
         try:

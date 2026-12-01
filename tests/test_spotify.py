@@ -83,7 +83,45 @@ class TestDescribe:
         assert spotify.describe({"name": "Untitled"}) == "Untitled"
 
 
+_REAL_NOW_PLAYING = spotify.now_playing
+
+
+@pytest.fixture(autouse=True)
+def _spotify_is_playing(monkeypatch):
+    """request_song checks Spotify is playing before charging; every test here starts with it playing."""
+    monkeypatch.setattr(spotify, "now_playing", AsyncMock(return_value={"item": TRACK, "progress_ms": 0, "is_playing": True}))
+
+
 class TestRequestSong:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", [None, {"item": TRACK, "progress_ms": 0, "is_playing": False}])
+    async def test_refuses_without_charging_while_spotify_is_not_playing(self, monkeypatch, state):
+        monkeypatch.setattr(config, "_data", dict(CONNECTED))
+        spend, queue = AsyncMock(return_value=(True, None)), AsyncMock()
+        monkeypatch.setattr(spotify, "try_spend", spend)
+        monkeypatch.setattr(spotify, "search_track", AsyncMock(return_value=TRACK))
+        monkeypatch.setattr(spotify, "add_to_queue", queue)
+        monkeypatch.setattr(spotify, "now_playing", AsyncMock(return_value=state))
+
+        result = await spotify.request_song("someviewer", "a song")
+
+        assert result == {"ok": False, "reason": "Spotify isn't playing right now - nothing was charged"}
+        spend.assert_not_awaited()
+        queue.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_failed_playing_check_charges_nothing(self, monkeypatch):
+        monkeypatch.setattr(config, "_data", dict(CONNECTED))
+        spend = AsyncMock(return_value=(True, None))
+        monkeypatch.setattr(spotify, "try_spend", spend)
+        monkeypatch.setattr(spotify, "search_track", AsyncMock(return_value=TRACK))
+        monkeypatch.setattr(spotify, "now_playing", AsyncMock(side_effect=spotify.SpotifyUnavailable("Spotify didn't answer in time.")))
+
+        result = await spotify.request_song("someviewer", "a song")
+
+        assert result == {"ok": False, "reason": "Spotify didn't answer in time. - nothing was charged"}
+        spend.assert_not_awaited()
+
     @pytest.mark.asyncio
     async def test_queues_and_charges(self, monkeypatch):
         monkeypatch.setattr(config, "_data", dict(CONNECTED))
@@ -611,7 +649,7 @@ class TestNoMarketParameter:
         api = AsyncMock(return_value={"item": TRACK, "progress_ms": 0, "is_playing": True})
         monkeypatch.setattr(spotify, "_api", api)
 
-        await spotify.now_playing()
+        await _REAL_NOW_PLAYING()
 
         assert "params" not in api.await_args.kwargs
 
