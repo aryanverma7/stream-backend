@@ -363,3 +363,9 @@ async def test_format_routes(monkeypatch):
         assert status == 200 and got["default"]["name"] == "N"
         status, got = await a.editor("GET", "/api/editor/quota")
         assert status == 200 and got["default"]["name"] == "N"
+
+
+@pytest.mark.parametrize("kind", [[], {}, None, 3, "reel"])
+def test_an_item_kind_that_is_not_short_or_video_is_a_plain_refusal(kind):
+    with pytest.raises(ValueError, match="kind"):
+        eq.clean_items([{"kind": kind, "count": 1}])

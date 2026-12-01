@@ -156,7 +156,7 @@ def clean_items(items) -> list:
         raise ValueError(f"A format needs 1 to {MAX_ITEMS} items")
     out = []
     for it in items:
-        if not isinstance(it, dict) or it.get("kind") not in DEFAULT_MINUTES:
+        if not isinstance(it, dict) or not isinstance(it.get("kind"), str) or it["kind"] not in DEFAULT_MINUTES:
             raise ValueError('An item\'s kind must be "short" or "video"')
         game = it.get("game")
         if game is not None and not isinstance(game, str):
