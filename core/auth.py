@@ -311,6 +311,7 @@ OPEN_PATHS = (
     "/api/transcriber",  # the gaming-PC transcriber, same X-Agent-Secret check, same reason
     "/privacy", "/terms",  # Google's OAuth consent screen links these; they must open logged out
     "/s",          # a share link's guest page; its token is in the URL fragment, never sent here
+    "/desk",       # the iPad desk panel: Safari 10 cannot do the GitHub login; it shows public chat and PC temperatures
     "/api/share",  # the guest API: the token in the JSON body is checked in the handlers
     "/",
 )

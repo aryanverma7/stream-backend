@@ -17,6 +17,8 @@ The HTTP server. Hosts:
                                 registered LAST so it never shadows any of
                                 the more specific routes above
 """
+from pathlib import Path
+
 from aiohttp import web
 
 from core import auth
@@ -81,11 +83,31 @@ async def _security_headers(request: web.Request, response: web.StreamResponse) 
         h["Service-Worker-Allowed"] = "/editor"
 
 
+DESK_DIR = Path(__file__).parent.parent / "desk"
+# The iPad desk panel: its script and styles are inline, and Safari 10 (CSP2) does not count
+# ws:/wss: as 'self', so the widget sockets are named. Emotes come from the platforms' CDNs.
+DESK_CSP = ("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' ws: wss:; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+async def handle_desk(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(DESK_DIR / "desk.html", headers={"Content-Security-Policy": DESK_CSP,
+                                                             "Cache-Control": "no-cache"})
+
+
+async def handle_desk_icon(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(DESK_DIR / "icon.png")
+
+
 def build_app() -> web.Application:
     app = web.Application(middlewares=[auth.auth_middleware])
     app.on_response_prepare.append(_security_headers)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/ws/widgets", handle_widget_ws)
+    # In auth.OPEN_PATHS: the iPad cannot log in (docs/DESK_PANEL.md).
+    app.router.add_get("/desk", handle_desk)
+    app.router.add_get("/desk/icon.png", handle_desk_icon)
     app.router.add_get("/auth/login", auth.handle_login)
     app.router.add_get("/auth/callback", auth.handle_callback)
     # NOT in open_paths: logging out needs a session to log out of.

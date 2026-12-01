@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The iPad 4 desk panel (Safari 10, iOS 10.3.3): ES5 only, no fetch, no innerHTML for chat. docs/DESK_PANEL.md -->
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Desk">
+<link rel="apple-touch-icon" href="/desk/icon.png">
+<title>Desk</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Anton&display=swap">
+<style>
+html, body { margin: 0; height: 100%; background: #000; color: #f2f2f2; overflow: hidden; }
+body {
+  font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background-image: radial-gradient(rgba(230, 0, 18, 0.22) 1px, transparent 1.6px);
+  background-size: 7px 7px;
+  -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.head { font-family: Anton, Impact, "Arial Narrow", sans-serif; font-weight: normal; text-transform: uppercase; letter-spacing: 1px; }
+#wrap { display: flex; height: 100%; }
+#stats { width: 40%; display: flex; flex-direction: column; padding: 10px 6px 10px 10px; box-sizing: border-box; }
+#chat { width: 60%; display: flex; flex-direction: column; padding: 10px 10px 10px 6px; box-sizing: border-box; }
+.bar { display: flex; align-items: center; height: 40px; flex: none; }
+.title { display: inline-block; background: #e60012; color: #000; font-size: 26px; line-height: 34px; padding: 0 14px; transform: skewX(-12deg); }
+.title span { display: inline-block; transform: skewX(12deg); }
+.spacer { flex: 1; }
+#clock { font-size: 30px; color: #fff; }
+#pcerr { color: #ffb000; font-size: 13px; margin: 6px 0 0; min-height: 16px; }
+#tiles { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 2px -4px 0; }
+.row { flex: 1; display: flex; min-height: 0; }
+.tile {
+  position: relative; box-sizing: border-box; flex: 1; min-width: 0; margin: 4px;
+  background: #111; border-left: 5px solid #e60012; padding: 10px 12px; overflow: hidden;
+}
+.tile:after { content: ""; position: absolute; right: 0; bottom: 0; border-style: solid; border-width: 0 0 22px 22px; border-color: transparent transparent #000 transparent; }
+.tile .label { font-size: 18px; color: #e60012; }
+.tile .value { font-family: Anton, Impact, "Arial Narrow", sans-serif; font-size: 58px; line-height: 64px; color: #fff; white-space: nowrap; }
+.tile .unit { font-size: 24px; color: #aaa; margin-left: 2px; }
+.tile .sub { font-size: 13px; color: #9a9a9a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meter { height: 6px; background: #2a2a2a; margin-top: 6px; }
+.meter div { height: 100%; width: 0; background: #e60012; }
+.tile.warn { border-left-color: #ffb000; }
+.tile.warn .value { color: #ffb000; }
+.tile.hot { background: #4a0008; border-left-color: #ff2a2a; }
+.tile.hot .value { color: #ff4040; }
+#strip { flex: none; display: flex; flex-wrap: wrap; margin-top: 6px; min-height: 52px; }
+.chip { background: #111; border-top: 3px solid #e60012; margin: 0 6px 6px 0; padding: 4px 8px; font-size: 13px; color: #bbb; }
+.chip b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 20px; color: #fff; margin-left: 6px; }
+body.stale #tiles, body.stale #strip { opacity: 0.3; }
+#dot { width: 12px; height: 12px; border-radius: 6px; background: #555; margin-left: 12px; }
+#dot.on { background: #3ddc84; }
+#list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; margin-top: 8px; background: rgba(0, 0, 0, 0.72); border-top: 3px solid #e60012; padding: 6px 12px; }
+.line { font-size: 21px; line-height: 30px; padding: 3px 0; word-wrap: break-word; -webkit-animation: fade 0.3s ease-out; animation: fade 0.3s ease-out; }
+@-webkit-keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.line svg { width: 20px; height: 20px; vertical-align: -3px; margin-right: 6px; }
+.name { font-weight: bold; margin-right: 8px; }
+.twitch .name { color: #a970ff; } .twitch svg { fill: #a970ff; }
+.youtube .name { color: #ff4e45; } .youtube svg { fill: #ff4e45; }
+.unknown .name { color: #ccc; }
+.bot .name { color: #8fd3ff; } .bot svg { fill: #8fd3ff; }
+.emote { height: 28px; vertical-align: middle; }
+#empty { color: #666; font-size: 18px; padding: 10px 0; }
+#icons { display: none; }
+@media (orientation: portrait) {
+  #wrap { flex-direction: column; }
+  #stats { width: 100%; height: 48%; padding: 10px 10px 4px; }
+  #chat { width: 100%; flex: 1; padding: 4px 10px 10px; }
+  .tile .value { font-size: 46px; line-height: 52px; }
+}
+</style>
+</head>
+<body class="stale">
+<div id="wrap">
+  <section id="stats">
+    <div class="bar"><div class="title head"><span>Rig</span></div><div class="spacer"></div><div id="clock" class="head"></div></div>
+    <div id="pcerr">Waiting for the PC&hellip;</div>
+    <div id="tiles">
+      <div class="row">
+        <div class="tile" id="t-cpuload"><div class="label head">CPU load</div><div class="value"><span class="v">&ndash;</span><span class="unit">%</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
+        <div class="tile" id="t-cputemp"><div class="label head">CPU temp</div><div class="value"><span class="v">&ndash;</span><span class="unit">&deg;C</span></div><div class="sub"></div></div>
+      </div>
+      <div class="row">
+        <div class="tile" id="t-gpuload"><div class="label head">GPU load</div><div class="value"><span class="v">&ndash;</span><span class="unit">%</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
+        <div class="tile" id="t-gputemp"><div class="label head">GPU temp</div><div class="value"><span class="v">&ndash;</span><span class="unit">&deg;C</span></div><div class="sub"></div></div>
+      </div>
+      <div class="row">
+        <div class="tile" id="t-vram"><div class="label head">VRAM</div><div class="value"><span class="v">&ndash;</span><span class="unit">GB</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
+        <div class="tile" id="t-ram"><div class="label head">RAM</div><div class="value"><span class="v">&ndash;</span><span class="unit">GB</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
+      </div>
+    </div>
+    <div id="strip"></div>
+  </section>
+  <section id="chat">
+    <div class="bar"><div class="title head"><span>Chat</span></div><div id="dot"></div></div>
+    <div id="list"><div id="empty">No messages yet.</div></div>
+  </section>
+</div>
+<div id="icons">
+  <svg id="i-twitch" viewBox="0 0 24 24"><path d="M4.3 2L3 5.3v13.4h4.6V22h2.6l3.3-3.3h3.9L22 14V2H4.3zm15.8 11.1l-2.9 2.9h-4.6l-2.5 2.5V16H6.2V3.9h13.9v9.2zM16.5 7.2v5.1h-1.9V7.2h1.9zm-5.1 0v5.1H9.5V7.2h1.9z"/></svg>
+  <svg id="i-youtube" viewBox="0 0 24 24"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>
+  <svg id="i-bot" viewBox="0 0 24 24"><path d="M11 2h2v3h5a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h5V2zM8.5 10a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 16v1.5h8V16H8zM0 10h2v5H0v-5zm22 0h2v5h-2v-5z"/></svg>
+</div>
+<script>
+(function () {
+  "use strict";
+  var STALE_MS = 6000, MAX_LINES = 150;
+  var lastStats = 0, lastError = "Waiting for the PC…";
+  var list = document.getElementById("list");
+
+  function el(id) { return document.getElementById(id); }
+  function num(v) { return typeof v === "number" && isFinite(v); }
+  function fixed(v, d) { return num(v) ? v.toFixed(d) : "–"; }
+  function level(v, warn, hot) { return !num(v) ? "" : v >= hot ? "hot" : v >= warn ? "warn" : ""; }
+  function worse(a, b) { return a === "hot" || b === "hot" ? "hot" : a || b; }
+
+  function tile(id, value, sub, meterPct, cls) {
+    var t = el(id);
+    t.querySelector(".v").textContent = value;
+    t.querySelector(".sub").textContent = sub || "";
+    var m = t.querySelector(".meter div");
+    if (m) m.style.width = (num(meterPct) ? Math.max(0, Math.min(100, meterPct)) : 0) + "%";
+    t.className = "tile" + (cls ? " " + cls : "");
+  }
+
+  function renderStats(s) {
+    if (!s.ok) { lastError = s.error || "PC stats unavailable"; lastStats = 0; tick(); return; }
+    lastStats = Date.now();
+    var cpu = s.cpu || {}, gpu = s.gpu || {}, ram = s.ram || {};
+    tile("t-cpuload", fixed(cpu.load, 0), cpu.name, cpu.load);
+    tile("t-cputemp", fixed(cpu.temp, 0), "", null, level(cpu.temp, 80, 90));
+    tile("t-gpuload", fixed(gpu.load, 0),
+      (gpu.name || "") + (num(gpu.power_w) ? " · " + gpu.power_w.toFixed(0) + " W" : ""), gpu.load);
+    tile("t-gputemp", fixed(gpu.temp, 0),
+      (num(gpu.hotspot) ? "Hot spot " + gpu.hotspot.toFixed(0) + "°" : "") +
+      (num(gpu.fan_rpm) ? "  ·  Fan " + gpu.fan_rpm.toFixed(0) + " rpm" : ""),
+      null, worse(level(gpu.temp, 80, 85), level(gpu.hotspot, 80, 100)));
+    tile("t-vram", fixed(gpu.vram_used, 1), num(gpu.vram_total) ? "of " + gpu.vram_total.toFixed(1) + " GB" : "",
+      num(gpu.vram_used) && gpu.vram_total ? gpu.vram_used / gpu.vram_total * 100 : null);
+    tile("t-ram", fixed(ram.used_gb, 1), num(ram.total_gb) ? "of " + ram.total_gb.toFixed(1) + " GB" : "", ram.load);
+
+    var strip = el("strip"), chips = [], i;
+    var temps = cpu.temps || [], drives = s.drives || [];
+    for (i = 0; i < temps.length; i++) chips.push([temps[i].name, temps[i].value]);
+    for (i = 0; i < drives.length; i++) chips.push([drives[i].name, drives[i].temp]);
+    while (strip.firstChild) strip.removeChild(strip.firstChild);
+    for (i = 0; i < chips.length; i++) {
+      var c = document.createElement("div"), b = document.createElement("b");
+      c.className = "chip";
+      c.appendChild(document.createTextNode(chips[i][0]));
+      b.textContent = fixed(chips[i][1], 0) + "°";
+      c.appendChild(b);
+      strip.appendChild(c);
+    }
+    tick();
+  }
+
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function tick() {
+    var now = new Date(), stale = !lastStats || Date.now() - lastStats > STALE_MS;
+    el("clock").textContent = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    document.body.className = stale ? "stale" : "";
+    el("pcerr").textContent = stale ? (lastStats ? "No data from the PC" : lastError) : "";
+  }
+
+  // Chat text and names only ever go in through textContent / text nodes.
+  function appendText(parent, text, emotes) {
+    var parts = [], pos = 0, ok = emotes.length > 0, i, e;
+    var sorted = emotes.slice().sort(function (a, b) { return a.start - b.start; });
+    for (i = 0; ok && i < sorted.length; i++) {
+      e = sorted[i];
+      if (!num(e.start) || !num(e.end) || e.start < pos || text.substring(e.start, e.end + 1) !== e.name) { ok = false; break; }
+      parts.push(text.substring(pos, e.start), e);
+      pos = e.end + 1;
+    }
+    if (ok) {
+      parts.push(text.substring(pos));
+    } else {
+      var byName = Object.create(null), words = text.split(/(\s+)/);
+      for (i = 0; i < emotes.length; i++) byName[emotes[i].name] = emotes[i];
+      parts = [];
+      for (i = 0; i < words.length; i++) parts.push(byName[words[i]] || words[i]);
+    }
+    for (i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (typeof p === "string") {
+        if (p) parent.appendChild(document.createTextNode(p));
+      } else if (/^https:\/\//.test(p.url)) {
+        var img = document.createElement("img");
+        img.className = "emote"; img.alt = p.name; img.src = p.url;
+        parent.appendChild(img);
+      } else {
+        parent.appendChild(document.createTextNode(p.name));
+      }
+    }
+  }
+
+  function addChat(m) {
+    var platform = m.platform === "twitch" || m.platform === "youtube" ? m.platform : "unknown";
+    var line = document.createElement("div"), name = document.createElement("span");
+    line.className = "line " + platform + (m.bot === true ? " bot" : "");
+    var icon = el(m.bot === true ? "i-bot" : "i-" + platform);
+    if (icon) { icon = icon.cloneNode(true); icon.removeAttribute("id"); line.appendChild(icon); }
+    name.className = "name";
+    name.textContent = String(m.display_name || m.username || "?");
+    line.appendChild(name);
+    appendText(line, String(m.message || ""), Array.isArray(m.emotes) ? m.emotes : []);
+
+    var stick = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    var empty = el("empty");
+    if (empty) list.removeChild(empty);
+    list.appendChild(line);
+    while (list.children.length > MAX_LINES) list.removeChild(list.firstChild);
+    if (stick) list.scrollTop = list.scrollHeight;
+  }
+
+  function connect(tag, onMessage, onState) {
+    var delay = 1000;
+    function retry() { setTimeout(open, delay); delay = Math.min(delay * 2, 15000); }
+    function open() {
+      var ws;
+      try {
+        ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/widgets?widget=" + tag);
+      } catch (err) { retry(); return; }
+      ws.onopen = function () { delay = 1000; if (onState) onState(true); };
+      ws.onmessage = function (ev) {
+        var m;
+        try { m = JSON.parse(ev.data); } catch (err) { return; }
+        if (m && typeof m === "object") onMessage(m);
+      };
+      ws.onclose = function () { if (onState) onState(false); retry(); };
+    }
+    open();
+  }
+
+  connect("pcstats", function (m) { if (m.type === "pc_stats") renderStats(m); });
+  connect("chat", function (m) { if (m.type === "chat_message") addChat(m); },
+    function (on) { el("dot").className = on ? "on" : ""; });
+  setInterval(tick, 1000);
+  tick();
+  window.desk = { stats: renderStats, chat: addChat };  // for the screenshot harness
+})();
+</script>
+</body>
+</html>

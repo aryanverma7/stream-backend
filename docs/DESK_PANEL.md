@@ -1,0 +1,52 @@
+# Desk panel (iPad)
+
+A third screen on the desk: the gaming PC's CPU/GPU/RAM load and temperatures, plus Twitch and
+YouTube chat merged into one list. It is a web page the Mac Mini serves at `/desk`; the iPad just
+shows it. The gaming PC only runs LibreHardwareMonitor, and the Mac Mini asks it for numbers every
+2 seconds only while the panel is open, so with the iPad off nothing is polled at all.
+
+![Desk panel](desk-panel.png)
+
+## 1. On the gaming PC: LibreHardwareMonitor
+
+1. Download LibreHardwareMonitor from its GitHub releases page
+   (github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases), unzip it somewhere permanent
+   (for example `C:\Tools\LibreHardwareMonitor`) and run `LibreHardwareMonitor.exe` as administrator
+   once (it needs that to read the CPU sensors).
+2. **Options > Remote Web Server > Run**. The port is 8085 (Options > Remote Web Server > Port).
+   Check it works on the PC itself: open `http://localhost:8085/data.json` in a browser.
+3. **Options > Run On Windows Startup**, **Options > Start Minimized** and **Options > Minimize To Tray**,
+   so it is always there after a reboot without a window.
+4. Windows Firewall: allow TCP 8085 in for the **private** network only. In an administrator
+   PowerShell:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "LibreHardwareMonitor web" -Direction Inbound -Protocol TCP -LocalPort 8085 -Profile Private -Action Allow
+   ```
+
+   The home network must be set to Private (Settings > Network & Internet > your connection).
+5. Note the PC's LAN address (`ipconfig`, the IPv4 address, e.g. `192.168.1.20`). Giving the PC a
+   fixed address in the router keeps it from changing.
+
+## 2. On the Mac Mini: Settings
+
+In the admin dashboard, Settings > **Desk panel** > **PC stats address**:
+`http://192.168.1.20:8085/data.json` (your PC's address). Save. Empty turns the stats off; the
+panel then says "PC stats address not set".
+
+## 3. On the iPad
+
+1. Open Safari and go to `https://<your public site host>/desk`
+   (or on the home network `http://<Mac Mini LAN address>:8765/desk`). No login is needed: the page
+   shows only chat that is already public and the PC's temperatures.
+2. Share > **Add to Home Screen**. Open it from the new icon: it runs full screen with no Safari bars.
+3. A web page cannot keep an iPad awake, so set **Settings > Display & Brightness > Auto-Lock > Never**.
+4. Keep it on the charger.
+
+## Reading it
+
+- Temperature tiles turn amber at 80 °C, red at 90 °C (CPU) or 85 °C (GPU core) / 100 °C (GPU hot spot).
+- The tiles go grey with a message when the PC has not answered for 6 seconds: "PC unreachable"
+  (LHM closed, web server off, firewall, wrong address), "Bad data from LibreHardwareMonitor"
+  (the address points at something else). The Mac Mini logs each outage once.
+- The dot next to CHAT is green while the chat connection is up. The last 150 messages are kept.

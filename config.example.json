@@ -122,6 +122,7 @@
   "youtube_api_key": "",
   "follower_goal_title": "Follower goal",
   "follower_goal_target": 0,
+  "pc_stats_url": "",
   "youtube_channel_id": "",
   "youtube_video_ids": [],
   "cloudflare_tunnel_domain": "",
