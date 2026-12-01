@@ -478,6 +478,13 @@ async def media_link(request, me):
 
 
 @_route
+async def project_media_link(request, me):
+    """The VOD (or tape source) for the site's Fast download: both roles, token in the body only."""
+    p = _project(_id(request))
+    return _no_store(_ok(await svc.media_link(project_id=p["id"])))
+
+
+@_route
 async def put_position(request, me):
     it = _iteration(_id(request))
     pos = _seconds((await _body(request)).get("position_s"))
@@ -852,6 +859,7 @@ def register_routes(app: web.Application) -> None:
     r.add_get(f"{p}/iterations/{{id:{_ID}}}/thumbnail", get_thumbnail)
     r.add_put(f"{p}/iterations/{{id:{_ID}}}/media", put_media)
     r.add_get(f"{p}/iterations/{{id:{_ID}}}/media-link", media_link)
+    r.add_get(f"{p}/projects/{{id:{_ID}}}/media-link", project_media_link)
     r.add_put(f"{p}/iterations/{{id:{_ID}}}/position", put_position)
     r.add_post(f"{p}/iterations/{{id:{_ID}}}/seen", mark_seen)
     r.add_post(f"{p}/iterations/{{id:{_ID}}}/comments", add_comment)
