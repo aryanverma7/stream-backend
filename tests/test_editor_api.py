@@ -897,3 +897,16 @@ def test_a_day_old_unfinished_upload_is_dropped():
     old = ea.create(t["id"], "aryan", "a.png", 10, "image/png", now=100.0)
     ea.create(t["id"], "aryan", "b.png", 10, "image/png", now=100.0 + ea.STALE_SECONDS + 1)
     assert ea.get(old)["status"] == "deleted"
+
+
+@pytest.mark.asyncio
+async def test_project_media_link_gives_the_vod_to_both_roles_and_refuses_the_rest(drive):
+    p, _, _, _ = _world()
+    async with api() as a:
+        status, body = await a.editor("GET", f"/api/editor/projects/{p['id']}/media-link")
+        assert status == 200 and body["url"].endswith("/files/VOD?alt=media") and body["access_token"]
+        assert (await a.admin("GET", f"/api/editor/projects/{p['id']}/media-link"))[0] == 200
+        assert (await a.editor("GET", "/api/editor/projects/999/media-link"))[0] == 404
+        db.get().execute("UPDATE projects SET vod_status='deleted' WHERE id=?", (p["id"],))
+        assert await a.editor("GET", f"/api/editor/projects/{p['id']}/media-link") == (
+            409, {"error": "This file is not available"})
