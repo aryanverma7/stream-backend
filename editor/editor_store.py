@@ -47,7 +47,10 @@ CREATE TABLE IF NOT EXISTS events(
 
 # Quota columns (editor_quota.py): when an edit became Final, the upload time of the version that was Final
 # (the week that gets the credit), and the streamer's "doesn't count" switch.
-_EDIT_ALTERS = (("final_at", "REAL"), ("final_upload_at", "REAL"), ("quota_exempt", "INTEGER NOT NULL DEFAULT 0"))
+_EDIT_ALTERS = (("final_at", "REAL"), ("final_upload_at", "REAL"), ("quota_exempt", "INTEGER NOT NULL DEFAULT 0"),
+                ("game", "TEXT"))  # game: free text set on the edit page, matched to quota format items
+GAME_MAX = 40
+_UNSET = object()
 
 
 def _rebuild(conn, table, kinds, extra=()):
@@ -268,11 +271,17 @@ def reel_for_tape(project_id):
                               (project_id,)))
 
 
-def update_edit(id, *, name=None, notes=None, status=None, quota_exempt=None, now=None):
+def update_edit(id, *, name=None, notes=None, status=None, quota_exempt=None, game=_UNSET, now=None):
+    """game: stripped free text; "" or None clears it."""
     if status is not None and status not in EDIT_STATUSES:
         raise ValueError(f"unknown edit status {status!r}")
     now = time.time() if now is None else now
     cols = {k: v for k, v in (("name", name), ("notes", notes), ("status", status)) if v is not None}
+    if game is not _UNSET:
+        game = (game or "").strip()
+        if len(game) > GAME_MAX:
+            raise ValueError(f"The game name can be at most {GAME_MAX} characters")
+        cols["game"] = game or None
     if quota_exempt is not None:
         cols["quota_exempt"] = 1 if quota_exempt else 0
     was = get_edit(id) if status is not None else None

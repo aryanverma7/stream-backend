@@ -147,7 +147,7 @@ async def test_friday_reminder_once_and_only_while_behind():
     await eq.run(MON + 5 * D)             # Saturday: same week, no second DM
     rows = [r for r in _outbox() if r["dedupe_key"].startswith("quota_friday")]
     assert len(rows) == 1 and rows[0]["recipient_role"] == "editor"
-    assert "2 videos and 10 reels & clips to go, 3 days left" in rows[0]["content"]
+    assert "2 videos, 10 clips & reels to go, 3 days left" in rows[0]["content"]
 
 
 @pytest.mark.asyncio
@@ -160,9 +160,9 @@ async def test_monday_summary_to_the_streamer():
     await eq.run(MON + 7 * D)
     (row,) = [r for r in _outbox() if r["dedupe_key"].startswith("quota_monday")]
     assert row["recipient_role"] == "streamer"
-    assert row["content"] == ("Last week's quota (16 Nov - 22 Nov): videos 1/2, reels & clips 0/10. "
-                              "Missed by 1 video and 10 reels & clips.")
-    assert eq._to_go({"videos": 0, "reels": 1}) == "1 reel or clip"
+    assert row["content"] == ("Last week's quota (16 Nov - 22 Nov): videos 1/2, clips & reels 0/10. "
+                              "Missed by 1 video, 10 clips & reels.")
+    assert eq._label({"kind": "short", "game": None}, 1) == "clip or reel"
 
 
 @pytest.mark.asyncio
@@ -206,3 +206,174 @@ def test_existing_finals_are_backfilled_from_their_last_upload(tmp_path):
     conn.execute("INSERT INTO iterations(edit_id,version,filename,size,status,uploaded_at,created_at,updated_at)"
                  " VALUES(1,1,'a',1,'ready',?,0,0)", (MON + D,))
     assert es.get_edit(1)["final_upload_at"] == MON + D
+
+
+# -- formats (021) --
+
+def short(n, game=None, minutes=None):
+    return {"kind": "short", "game": game, "count": n, **({"minutes": minutes} if minutes else {})}
+
+
+def video(n, game=None):
+    return {"kind": "video", "game": game, "count": n}
+
+
+NORMAL = [short(14), video(2)]
+GTA_WEEK = [short(21, "GTA"), short(14, "Deadlock")]
+
+
+def gamed(p, kind, uploaded, game, name):
+    t = deliver(p, kind, uploaded, name=name)
+    return es.update_edit(t["id"], game=game)
+
+
+def test_default_is_built_from_the_old_targets():
+    eq.set_targets(3, 7, MON)
+    assert eq.default_format(MON) == {"name": "Default", "items": [
+        {"kind": "video", "game": None, "count": 3, "minutes": 10},
+        {"kind": "short", "game": None, "count": 7, "minutes": 1}]}
+    eq.set_default("Normal", NORMAL, MON)
+    assert eq.default_format(MON)["items"][0] == {"kind": "short", "game": None, "count": 14, "minutes": 1}
+
+
+def test_a_one_week_format_then_the_default_again():
+    eq.start_week(MON)
+    f = eq.create_format("GTA week", GTA_WEEK, "2026-11-16", "2026-11-22", MON)
+    assert [x["active"] for x in eq.list_formats(MON)] == [True]
+    s = eq.summary(MON + 7 * D)
+    this, last = s["weeks"][0], s["weeks"][1]
+    assert [(g["format_id"], g["name"], g["days"]) for g in last["segments"]] == [(f["id"], "GTA week", 7)]
+    assert [it["target"] for it in last["segments"][0]["items"]] == [21, 14]
+    assert last["target_minutes"] == 35 and last["target"] == {"videos": 0, "reels": 35}
+    assert [g["name"] for g in this["segments"]] == ["Default"] and s["formats"][0]["active"] is False
+
+
+def test_stop_today_puts_today_back_on_the_default():
+    eq.start_week(MON)
+    f = eq.create_format("GTA week", GTA_WEEK, "2026-11-16", None, MON)
+    eq.stop_format(f["id"], None, MON + 2 * D)  # Wednesday
+    assert eq.get_format(f["id"])["end_date"] == "2026-11-17"
+    wk = eq.summary(MON + 2 * D)["weeks"][0]
+    assert [(g["name"], g["days"]) for g in wk["segments"]] == [("GTA week", 2), ("Default", 5)]
+    with pytest.raises(ValueError):
+        eq.stop_format(f["id"], "2026-11-17", MON + 2 * D)  # the past is not rewritten
+
+
+def test_stop_before_start_deletes_and_only_a_future_format_can_be_deleted():
+    f = eq.create_format("Later", GTA_WEEK, "2026-11-20", None, MON)
+    eq.stop_format(f["id"], "2026-11-18", MON)
+    assert eq.get_format(f["id"]) is None
+    g = eq.create_format("Now", GTA_WEEK, "2026-11-16", None, MON)
+    with pytest.raises(ValueError):
+        eq.delete_format(g["id"], MON)
+    h = eq.create_format("Later", GTA_WEEK, "2026-11-17", None, MON)
+    eq.delete_format(h["id"], MON)
+    assert eq.get_format(h["id"]) is None
+
+
+def test_create_refuses_the_past_and_bad_items():
+    with pytest.raises(ValueError, match="past"):
+        eq.create_format("x", GTA_WEEK, "2026-11-15", None, MON)
+    for bad in ([], [short(101)], [{"kind": "reel", "count": 1}], [short(1, minutes=500)], [short(True)]):
+        with pytest.raises(ValueError):
+            eq.create_format("x", bad, "2026-11-16", None, MON)
+    with pytest.raises(ValueError):
+        eq.create_format("x", GTA_WEEK, "2026-11-20", "2026-11-19", MON)
+    with pytest.raises(ValueError):
+        eq.create_format("", GTA_WEEK, "2026-11-20", None, MON)
+
+
+def test_exact_game_beats_any_game_and_unmatched_still_adds_minutes():
+    eq.start_week(MON)
+    eq.create_format("Mix", [short(1, "GTA"), short(1), video(1, "GTA")], "2026-11-16", None, MON)
+    p = project()
+    gamed(p, "reel", MON + D, "gta", "a")
+    gamed(p, "reel", MON + D, "Deadlock", "b")
+    gamed(p, "video", MON + D, "Deadlock", "c")
+    wk = eq.summary(MON + D)["weeks"][0]
+    assert [it["done"] for it in wk["segments"][0]["items"]] == [1, 1, 0]
+    assert wk["done_minutes"] == 12 and wk["done"] == {"videos": 1, "reels": 2}
+    assert {t["game"] for t in wk["edits"]} == {"gta", "Deadlock"}
+
+
+def test_a_mid_week_switch_is_judged_by_minutes():
+    eq.start_week(MON)
+    eq.create_format("Normal", NORMAL, "2026-11-16", "2026-11-17", MON)
+    eq.create_format("GTA week", GTA_WEEK, "2026-11-18", None, MON)
+    p = project()
+    for i in range(4):  # 40 minutes on Monday, though the reels item is not done
+        deliver(p, "video", MON, name=f"v{i}")
+    wk = eq.summary(MON + 7 * D)["weeks"][1]
+    assert wk["target_minutes"] == round((2 * 34 + 5 * 35) / 7, 1) == 34.7
+    assert [[it["target"] for it in g["items"]] for g in wk["segments"]] == [[4, 1], [15, 10]]
+    assert wk["done_minutes"] == 40 and wk["status"] == "met"
+    assert eq.monday_text(wk) == "Last week's quota (16 Nov - 22 Nov): about 40 of 34.7 minutes. Met."
+    assert "about 4.7 minutes to go" in eq.friday_text({**wk, "done_minutes": 30}, 2)
+
+
+def test_a_single_format_week_still_needs_every_item():
+    eq.start_week(MON)
+    eq.create_format("Mix", [short(1, "GTA"), video(1)], "2026-11-16", None, MON)
+    p = project()
+    for i in range(5):
+        deliver(p, "video", MON, name=f"v{i}")
+    wk = eq.summary(MON + 7 * D)["weeks"][1]
+    assert wk["done_minutes"] == 50 > wk["target_minutes"] and wk["status"] == "missed"
+    assert eq.monday_text(wk).endswith("GTA clips & reels 0/1, videos 5/1. Missed by 1 GTA clip or reel.")
+
+
+def test_weeks_before_the_first_format_keep_their_targets():
+    eq.start_week(MON)
+    eq.set_targets(1, 1, MON)
+    eq.create_format("GTA week", GTA_WEEK, "2026-11-23", None, MON + 7 * D)
+    eq.set_default("Normal", NORMAL, MON + 7 * D)
+    s = eq.summary(MON + 14 * D)
+    assert s["weeks"][2]["target"] == {"videos": 1, "reels": 1} and s["weeks"][2]["segments"][0]["name"] == "Default"
+    assert s["weeks"][1]["segments"][0]["name"] == "GTA week"
+    assert s["targets"] == {"videos": 0, "reels": 35} and s["default"]["name"] == "Normal"
+
+
+def test_dm_lists_the_items_left():
+    eq.start_week(MON)
+    eq.create_format("GTA week", GTA_WEEK, "2026-11-16", None, MON)
+    wk = eq.summary(MON + 4 * D)["weeks"][0]
+    assert eq.friday_text(wk, 3).startswith(
+        "Quota this week: GTA clips & reels 0/21, Deadlock clips & reels 0/14. "
+        "21 GTA clips & reels, 14 Deadlock clips & reels to go, 3 days left")
+
+
+@pytest.mark.asyncio
+async def test_format_routes(monkeypatch):
+    monkeypatch.setattr(eq.time, "time", lambda: MON + D)
+    monkeypatch.setattr("editor.editor_api.time.time", lambda: MON + D)
+    body = {"name": "GTA week", "items": GTA_WEEK, "start_date": "2026-11-17", "end_date": "2026-11-23"}
+    async with api() as a:
+        assert (await a.editor("POST", "/api/editor/quota/formats", body))[0] == 403
+        status, got = await a.admin("POST", "/api/editor/quota/formats", {**body, "start_date": "2026-11-16"})
+        assert status == 400 and "past" in got["error"]
+        status, got = await a.admin("POST", "/api/editor/quota/formats", body)
+        assert status == 200 and got["formats"][0]["active"] and got["targets"] == {"videos": 0, "reels": 35}
+        fid = got["formats"][0]["id"]
+        assert (await a.admin("DELETE", f"/api/editor/quota/formats/{fid}", None))[0] == 400
+        status, got = await a.admin("POST", f"/api/editor/quota/formats/{fid}/stop", {"date": "2026-11-19"})
+        assert status == 200 and got["formats"][0]["end_date"] == "2026-11-18"
+        assert (await a.admin("POST", "/api/editor/quota/formats/999/stop", {}))[0] == 404
+        assert (await a.editor("PUT", "/api/editor/quota/default", {"name": "N", "items": NORMAL}))[0] == 403
+        status, got = await a.admin("PUT", "/api/editor/quota/default", {"name": "N", "items": NORMAL})
+        assert status == 200 and got["default"]["name"] == "N"
+        status, got = await a.editor("GET", "/api/editor/quota")
+        assert status == 200 and got["default"]["name"] == "N"
+
+
+@pytest.mark.parametrize("kind", [[], {}, None, 3, "reel"])
+def test_an_item_kind_that_is_not_short_or_video_is_a_plain_refusal(kind):
+    with pytest.raises(ValueError, match="kind"):
+        eq.clean_items([{"kind": kind, "count": 1}])
+
+
+def test_an_older_sites_save_targets_still_changes_the_default_once_one_exists():
+    eq.set_default("Normal", NORMAL, MON)
+    eq.set_targets(1, 5, MON + 2 * D)
+    assert eq.default_format(MON + 2 * D)["items"] == [
+        {"kind": "video", "game": None, "count": 1, "minutes": 10},
+        {"kind": "short", "game": None, "count": 5, "minutes": 1}]

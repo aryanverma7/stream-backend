@@ -506,6 +506,26 @@ async def test_editor_cannot_start_over():
 
 
 @pytest.mark.asyncio
+async def test_either_role_sets_an_edits_game_and_games_are_deduplicated():
+    from editor import editor_quota as eq
+    p, t, it, c = _world()
+    other = es.create_edit(p["id"], "Other", now=1.0)
+    es.update_edit(other["id"], game="Deadlock")
+    eq.create_format("Mix", [{"kind": "short", "game": "deadlock", "count": 1},
+                             {"kind": "short", "game": "Arc", "count": 1}], "2099-01-01", None, 1.0)
+    async with api() as x:
+        status, got = await x.editor("PATCH", f"/api/editor/edits/{t['id']}", {"game": "  GTA 6  "})
+        assert status == 200 and got["game"] == "GTA 6"
+        assert (await x.editor("PATCH", f"/api/editor/edits/{t['id']}", {"game": 5}))[0] == 400
+        assert (await x.editor("PATCH", f"/api/editor/edits/{t['id']}", {"game": "x" * 41}))[0] == 400
+        assert await x.editor("GET", "/api/editor/games") == (200, {"games": ["Arc", "Deadlock", "GTA 6"]})
+        status, got = await x.admin("PATCH", f"/api/editor/edits/{t['id']}", {"game": None})
+        assert status == 200 and got["game"] is None
+        status, got = await x.admin("PATCH", f"/api/editor/edits/{t['id']}", {"name": "Renamed"})
+        assert got["game"] is None and got["name"] == "Renamed"
+
+
+@pytest.mark.asyncio
 async def test_start_over_only_on_the_latest_version():
     p, t, it, c = _world()
     v2 = es.create_iteration(t["id"], "b.mp4", 10, "", now=5.0)  # still uploading: v1 is still the one in review
