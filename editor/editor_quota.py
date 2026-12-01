@@ -129,6 +129,11 @@ def set_targets(videos: int, reels: int, now: float) -> dict:
     with db.transaction():
         conn.execute("INSERT OR REPLACE INTO quota_targets(week, videos, reels) VALUES(?,?,?)",
                      (week_of(now), videos, reels))
+    # An older site's "Save targets": once a default or a format exists, the targets above no longer
+    # decide anything, so the numbers become the default from today (a running format still wins).
+    if _defaults() or _formats():
+        set_default("Default", [{"kind": "video", "game": None, "count": videos},
+                                {"kind": "short", "game": None, "count": reels}], now)
     return targets_for(week_of(now))
 
 

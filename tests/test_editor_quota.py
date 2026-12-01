@@ -369,3 +369,11 @@ async def test_format_routes(monkeypatch):
 def test_an_item_kind_that_is_not_short_or_video_is_a_plain_refusal(kind):
     with pytest.raises(ValueError, match="kind"):
         eq.clean_items([{"kind": kind, "count": 1}])
+
+
+def test_an_older_sites_save_targets_still_changes_the_default_once_one_exists():
+    eq.set_default("Normal", NORMAL, MON)
+    eq.set_targets(1, 5, MON + 2 * D)
+    assert eq.default_format(MON + 2 * D)["items"] == [
+        {"kind": "video", "game": None, "count": 1, "minutes": 10},
+        {"kind": "short", "game": None, "count": 5, "minutes": 1}]
