@@ -340,12 +340,55 @@ async def update_edit(request, me):
         _admin(me)  # whether an edit counts toward the quota is the streamer's call
         if not isinstance(exempt, bool):
             raise _Fail(400, "quota_exempt must be true or false")
+    game = {}
+    if "game" in body:  # either role: the edit's game, matched against quota format items
+        if body["game"] is not None and not isinstance(body["game"], str):
+            raise _Fail(400, "game must be a string or null")
+        game = {"game": body["game"]}
     return _ok(es.update_edit(t["id"], name=_text(body, "name", required=False), notes=notes, status=status,
-                              quota_exempt=exempt))
+                              quota_exempt=exempt, **game))
 
 
 @_route
 async def quota(request, me):
+    return _ok(eq.summary())
+
+
+@_route
+async def games(request, me):
+    return _ok({"games": eq.games()})
+
+
+@_route
+async def quota_default(request, me):
+    _admin(me)
+    body = await _body(request)
+    eq.set_default(body.get("name"), body.get("items"), time.time())
+    return _ok(eq.summary())
+
+
+@_route
+async def quota_format_create(request, me):
+    _admin(me)
+    body = await _body(request)
+    eq.create_format(body.get("name"), body.get("items"), body.get("start_date"), body.get("end_date"), time.time())
+    return _ok(eq.summary())
+
+
+@_route
+async def quota_format_stop(request, me):
+    _admin(me)
+    _found(eq.get_format(_id(request)))
+    body = await _body(request) if request.can_read_body else {}
+    eq.stop_format(_id(request), body.get("date"), time.time())
+    return _ok(eq.summary())
+
+
+@_route
+async def quota_format_delete(request, me):
+    _admin(me)
+    _found(eq.get_format(_id(request)))
+    eq.delete_format(_id(request), time.time())
     return _ok(eq.summary())
 
 
@@ -850,6 +893,11 @@ def register_routes(app: web.Application) -> None:
     r.add_put(f"{p}/quota/targets", quota_targets)
     r.add_put(f"{p}/quota/start", quota_start)
     r.add_put(f"{p}/quota/excused", quota_excused)
+    r.add_put(f"{p}/quota/default", quota_default)
+    r.add_post(f"{p}/quota/formats", quota_format_create)
+    r.add_post(f"{p}/quota/formats/{{id:{_ID}}}/stop", quota_format_stop)
+    r.add_delete(f"{p}/quota/formats/{{id:{_ID}}}", quota_format_delete)
+    r.add_get(f"{p}/games", games)
     r.add_post(f"{p}/edits/{{id:{_ID}}}/iterations", start_iteration)
     r.add_post(f"{p}/iterations/{{id:{_ID}}}/complete", complete_iteration)
     r.add_post(f"{p}/iterations/{{id:{_ID}}}/session", renew_session)
