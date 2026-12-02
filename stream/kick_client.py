@@ -17,6 +17,15 @@ log = get_logger("Kick")
 TOKEN_URL = "https://id.kick.com/oauth/token"
 CHANNELS_URL = "https://api.kick.com/public/v1/channels"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
+# Followers are not in the official API. kick.com's own site API has them, needs no login, and is not documented:
+# it can change or refuse a server (Cloudflare), in which case the count is simply unknown.
+FOLLOWERS_URL = "https://kick.com/api/v2/channels/{slug}"
+FOLLOWERS_EVERY_SECONDS = 600
+_BROWSER_HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                                  "(KHTML, like Gecko) Version/15.6 Safari/605.1.15",
+                    "Accept": "application/json"}
+_followers: tuple = (0.0, None)  # (monotonic time asked, count or None)
+_followers_failing = False
 
 _token: "str | None" = None
 _token_expiry: float = 0
@@ -79,3 +88,32 @@ async def live_viewers() -> "int | None":
         return None
     _failing = False
     return viewers
+
+
+async def follower_count(now: "float | None" = None) -> "int | None":
+    """Kick followers, asked at most every FOLLOWERS_EVERY_SECONDS. Never raises: None means unknown (no channel set,
+    or kick.com refused). A failure keeps the last count until the next ask."""
+    global _followers, _followers_failing
+    slug = _setting("kick_channel").lower()
+    if not slug:
+        return None
+    now = time.monotonic() if now is None else now
+    at, count = _followers
+    if at and now - at < FOLLOWERS_EVERY_SECONDS:
+        return count
+    try:
+        async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+            async with session.get(FOLLOWERS_URL.format(slug=slug), headers=_BROWSER_HEADERS) as resp:
+                if resp.status >= 400:
+                    raise KickError(f"HTTP {resp.status}")
+                data = await resp.json(content_type=None)
+        fresh = int(data["followers_count"])
+    except Exception as e:
+        if not _followers_failing:
+            log.warning(f"Kick followers unavailable: {type(e).__name__} {e if isinstance(e, KickError) else ''}")
+        _followers_failing = True
+        _followers = (now, count)  # keep the last count; ask again next interval, not every tick
+        return count
+    _followers_failing = False
+    _followers = (now, fresh)
+    return fresh

@@ -287,5 +287,55 @@ async def test_stats_payload_carries_kick_viewers(monkeypatch):
     assert (await stream_stats.snapshot())["kick_viewers"] == 9
 
 
+FOLLOWERS = "https://kick.com/api/v2/channels/dualbladex"
+
+
+@pytest.fixture
+def fresh_followers(monkeypatch):
+    monkeypatch.setattr(kick_client, "_followers", (0.0, None))
+    monkeypatch.setattr(kick_client, "_followers_failing", False)
+
+
+@pytest.mark.asyncio
+async def test_followers_are_read_and_asked_at_most_every_10_minutes(fresh_followers, monkeypatch):
+    monkeypatch.setattr(config, "_data", {"kick_channel": "DualBladeX"})
+    with aioresponses() as m:
+        m.get(FOLLOWERS, payload={"followers_count": 1234, "slug": "dualbladex"})
+        assert await kick_client.follower_count(now=100.0) == 1234
+        assert await kick_client.follower_count(now=100.0 + kick_client.FOLLOWERS_EVERY_SECONDS - 1) == 1234
+        assert sum(len(v) for v in m.requests.values()) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_refused_follower_read_keeps_the_last_count_and_logs_once(fresh_followers, monkeypatch):
+    monkeypatch.setattr(config, "_data", {"kick_channel": "dualbladex"})
+    warnings = []
+    monkeypatch.setattr(kick_client.log, "warning", warnings.append)
+    with aioresponses() as m:
+        m.get(FOLLOWERS, payload={"followers_count": 50})
+        m.get(FOLLOWERS, status=403)
+        m.get(FOLLOWERS, body="<html>just a moment</html>")
+        assert await kick_client.follower_count(now=100.0) == 50
+        assert await kick_client.follower_count(now=800.0) == 50
+        assert await kick_client.follower_count(now=1500.0) == 50
+    assert len(warnings) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_channel_means_no_follower_request(fresh_followers, monkeypatch):
+    monkeypatch.setattr(config, "_data", {"kick_channel": ""})
+    with aioresponses() as m:
+        assert await kick_client.follower_count() is None
+        assert not m.requests
+
+
+@pytest.mark.asyncio
+async def test_stats_payload_carries_kick_followers(monkeypatch):
+    monkeypatch.setattr(kick_client, "live_viewers", AsyncMock(return_value=9))
+    monkeypatch.setattr(kick_client, "follower_count", AsyncMock(return_value=77))
+    snap = await stream_stats.snapshot()
+    assert snap["kick"] == {"viewers": 9, "followers": 77} and snap["kick_viewers"] == 9
+
+
 def test_the_kick_secret_is_masked():
     assert FIELDS["kick_client_secret"]["type"] == "secret"
