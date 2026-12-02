@@ -4,8 +4,7 @@ The gaming PC's load and temperatures for the iPad desk panel (desk/desk.html), 
 The PC runs only LibreHardwareMonitor with its web server on; this polls its data.json every
 POLL_SECONDS while a desk panel is connected (otherwise one unbroadcast check every
 STATUS_CHECK_SECONDS for the dashboard's status row) and broadcasts
-  {"type": "pc_stats", "ok": true, "at": epoch, "cpu": {...}, "gpu": {...}, "ram": {...}, "drives": [...],
-   "session": {"since": epoch, "cpu_load": {"avg", "low", "high"}, ...}}
+  {"type": "pc_stats", "ok": true, "at": epoch, "cpu": {...}, "gpu": {...}, "ram": {...}, "drives": [...]}
 or {"type": "pc_stats", "ok": false, "error": "<short reason>"}.
 Any value LHM did not report is null, never 0. Setup: docs/DESK_PANEL.md.
 """
@@ -32,15 +31,6 @@ _failing: "str | None" = None  # the current outage's reason, so it is logged on
 STATUS_CHECK_SECONDS = 30
 _checked_at = 0.0
 _last: "dict | None" = None  # the newest check, for status()
-
-# Average, low and high of the main readings since the PC came on: a gap of SESSION_GAP_SECONDS with no good
-# reading (PC off or asleep) starts a new session, as does a backend restart. The average is time-weighted, so
-# the 30 s checks while no panel is open count as much as the 2 s polls while one is.
-SESSION_GAP_SECONDS = 600
-SESSION_READINGS = {"cpu_load": ("cpu", "load"), "cpu_temp": ("cpu", "temp"), "gpu_load": ("gpu", "load"),
-                    "gpu_temp": ("gpu", "temp"), "gpu_hotspot": ("gpu", "hotspot"), "gpu_power": ("gpu", "power_w"),
-                    "vram": ("gpu", "vram_used"), "ram": ("ram", "used_gb")}
-_session: dict = {"since": None, "last": None, "sums": {}}  # sums: name -> [weighted sum, weight, low, high]
 
 _NUMBER = re.compile(r"\s*(-?\d+(?:[.,]\d+)?)")
 # Older LHM builds give no Type: the sensor group's Text says it instead.
@@ -158,31 +148,6 @@ def parse_lhm(tree: dict) -> dict:
             "ram": ram or {"load": None, "used_gb": None, "total_gb": None}, "drives": drives}
 
 
-def record_session(reading: dict, now: float) -> dict:
-    """Add one good reading to the session and return its summary: {"since": epoch, name: {avg, low, high}}.
-    A reading LHM did not report is left out, never counted as 0."""
-    last = _session["last"]
-    if last is None or now - last > SESSION_GAP_SECONDS or now < last:
-        _session.update(since=now, sums={})
-        weight = float(POLL_SECONDS)
-    else:
-        weight = max(0.1, min(now - last, STATUS_CHECK_SECONDS))
-    _session["last"] = now
-    summary: dict = {"since": _session["since"]}
-    for name, (part, key) in SESSION_READINGS.items():
-        value = (reading.get(part) or {}).get(key)
-        acc = _session["sums"].get(name)
-        if isinstance(value, (int, float)):
-            if acc is None:
-                acc = _session["sums"][name] = [0.0, 0.0, value, value]
-            acc[0] += value * weight
-            acc[1] += weight
-            acc[2], acc[3] = min(acc[2], value), max(acc[3], value)
-        if acc is not None:
-            summary[name] = {"avg": round(acc[0] / acc[1], 1), "low": acc[2], "high": acc[3]}
-    return summary
-
-
 def safe_url(url: str) -> str:
     """The address for a log line, without any user:password@ (LHM's web server can take basic auth)."""
     try:
@@ -230,7 +195,6 @@ async def tick(now: "float | None" = None) -> None:
     _checked_at = now
     _last = {"ok": payload["ok"], "error": payload.get("error"), "at": now}
     if payload["ok"]:
-        payload["session"] = record_session(payload, now)
         if _failing:
             log.info("PC stats are back")
         _failing = None

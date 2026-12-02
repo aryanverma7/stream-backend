@@ -49,9 +49,6 @@ panel then says "PC stats address not set".
 - Tuned for a Ryzen 7 7700X and an RTX 4070 Super. CPU: amber at 88 °C, red at 95 °C (the 7700X is built to run up
   to 95 °C under heavy load, so short visits there are normal; sitting at 95 while gaming is not). GPU core: amber
   at 80 °C, red at 87 °C (normal gaming is 60-75 °C). GPU hot spot: amber at 92 °C, red at 100 °C.
-- AVG / HI / LO under each tile cover the session: since the PC came on. The Mac Mini starts a new session after
-  10 minutes with no reading (PC off or asleep) or when it restarts. The average is time-weighted, so the 30 s checks
-  made while no panel is open count for 30 s each.
 - The tiles go grey with a message when the PC has not answered for 6 seconds: "PC unreachable"
   (LHM closed, web server off, firewall, wrong address), "Bad data from LibreHardwareMonitor"
   (the address points at something else). The Mac Mini logs each outage once.
