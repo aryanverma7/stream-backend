@@ -2,7 +2,8 @@
 The gaming PC's load and temperatures for the iPad desk panel (desk/desk.html), on tag "pcstats".
 
 The PC runs only LibreHardwareMonitor with its web server on; this polls its data.json every
-POLL_SECONDS while a desk panel is connected (nothing at all otherwise) and broadcasts
+POLL_SECONDS while a desk panel is connected (otherwise one unbroadcast check every
+STATUS_CHECK_SECONDS for the dashboard's status row) and broadcasts
   {"type": "pc_stats", "ok": true, "at": epoch, "cpu": {...}, "gpu": {...}, "ram": {...}, "drives": [...]}
 or {"type": "pc_stats", "ok": false, "error": "<short reason>"}.
 Any value LHM did not report is null, never 0. Setup: docs/DESK_PANEL.md.
@@ -27,6 +28,9 @@ TAG = "pcstats"
 
 _task: "asyncio.Task | None" = None
 _failing: "str | None" = None  # the current outage's reason, so it is logged once
+STATUS_CHECK_SECONDS = 30
+_checked_at = 0.0
+_last: "dict | None" = None  # the newest check, for status()
 
 _NUMBER = re.compile(r"\s*(-?\d+(?:[.,]\d+)?)")
 # Older LHM builds give no Type: the sensor group's Text says it instead.
@@ -178,12 +182,18 @@ def payload(body: str) -> dict:
         return {"type": "pc_stats", "ok": False, "error": "Bad data from LibreHardwareMonitor"}
 
 
-async def tick() -> None:
-    global _failing
-    if widget_hub.connected_count(TAG) == 0:
-        return
+async def tick(now: "float | None" = None) -> None:
+    """Every POLL_SECONDS while a desk panel is open; otherwise one quiet check every STATUS_CHECK_SECONDS
+    (no broadcast), so the dashboard's status row stays current without the panel."""
+    global _failing, _checked_at, _last
+    now = time.time() if now is None else now
     url = str(config.get("pc_stats_url", "") or "").strip()
+    panel = widget_hub.connected_count(TAG) > 0
+    if not panel and (not url or now - _checked_at < STATUS_CHECK_SECONDS):
+        return
     payload = await fetch(url)
+    _checked_at = now
+    _last = {"ok": payload["ok"], "error": payload.get("error"), "at": now}
     if payload["ok"]:
         if _failing:
             log.info("PC stats are back")
@@ -191,7 +201,16 @@ async def tick() -> None:
     elif url and _failing != payload["error"]:
         log.warning(f"PC stats: {payload['error']} ({safe_url(url)})")
         _failing = payload["error"]
-    await widget_hub.broadcast(payload, tag=TAG)
+    if panel:
+        await widget_hub.broadcast(payload, tag=TAG)
+
+
+def status() -> dict:
+    """For /api/status: configured, the last check's answer (ok null = not checked yet) and whether a panel is open."""
+    url = str(config.get("pc_stats_url", "") or "").strip()
+    last = _last if url else None
+    return {"configured": bool(url), "ok": last["ok"] if last else None, "error": last["error"] if last else None,
+            "checked_at": last["at"] if last else None, "panel_connected": widget_hub.connected_count(TAG) > 0}
 
 
 async def _loop() -> None:

@@ -3,7 +3,8 @@
 A third screen on the desk: the gaming PC's CPU/GPU/RAM load and temperatures, plus Twitch and
 YouTube chat merged into one list. It is a web page the Mac Mini serves at `/desk`; the iPad just
 shows it. The gaming PC only runs LibreHardwareMonitor, and the Mac Mini asks it for numbers every
-2 seconds only while the panel is open, so with the iPad off nothing is polled at all.
+2 seconds while the panel is open. With the iPad off it only checks once every 30 seconds, so the
+admin dashboard's Status page can show whether the hardware monitor is reachable.
 
 ![Desk panel](desk-panel.png)
 

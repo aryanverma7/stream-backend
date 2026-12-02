@@ -57,6 +57,8 @@ def test_unparseable_values_are_skipped_and_discrete_gpu_preferred():
 @pytest.fixture
 def hub(monkeypatch):
     monkeypatch.setattr(pc_stats, "_failing", None)
+    monkeypatch.setattr(pc_stats, "_checked_at", 0.0)
+    monkeypatch.setattr(pc_stats, "_last", None)
     monkeypatch.setattr(config, "_data", {"pc_stats_url": URL})
     sent = AsyncMock()
     monkeypatch.setattr(widget_hub, "broadcast", sent)
@@ -64,12 +66,29 @@ def hub(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_does_not_poll_while_no_panel_is_connected(hub, monkeypatch):
+async def test_without_a_panel_only_a_quiet_status_check_every_30_s(hub, monkeypatch):
     monkeypatch.setattr(widget_hub, "connected_count", lambda tag=None: 0)
-    with aioresponses() as m:
-        await pc_stats.tick()
-        assert not m.requests
+    fetch = AsyncMock(return_value={"type": "pc_stats", "ok": False, "error": "PC unreachable"})
+    monkeypatch.setattr(pc_stats, "fetch", fetch)
+    await pc_stats.tick(now=1000.0)
+    await pc_stats.tick(now=1029.0)
+    assert fetch.await_count == 1
     hub.assert_not_called()
+    assert pc_stats.status() == {"configured": True, "ok": False, "error": "PC unreachable",
+                                 "checked_at": 1000.0, "panel_connected": False}
+    await pc_stats.tick(now=1030.0)
+    assert fetch.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_nothing_at_all_without_an_address(hub, monkeypatch):
+    monkeypatch.setattr(config, "_data", {"pc_stats_url": ""})
+    monkeypatch.setattr(widget_hub, "connected_count", lambda tag=None: 0)
+    fetch = AsyncMock()
+    monkeypatch.setattr(pc_stats, "fetch", fetch)
+    await pc_stats.tick(now=1000.0)
+    fetch.assert_not_awaited()
+    assert pc_stats.status()["configured"] is False and pc_stats.status()["ok"] is None
 
 
 @pytest.mark.asyncio
