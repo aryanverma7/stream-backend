@@ -72,9 +72,11 @@ DEFAULT_PRESETS = {
     # GTA 6
     # "auto" maps what game_ocr spots on screen to what the bet does: an
     # option settles it, "+1" bumps the counter, "finish" settles on the count.
+    # deaths ignores "failed": dying in a mission shows WASTED and then the
+    # Failed screen, and the count runs across retries until the pass.
     "deaths": {"question": "Deaths this mission: over or under 2.5?", "options": ["over", "under"],
                "counter": {"label": "Deaths", "line": 2.5, "over": "over", "under": "under"},
-               "auto": {"wasted": "+1", "passed": "finish", "failed": "finish"}},
+               "auto": {"wasted": "+1", "passed": "finish"}},
     "firsttry": {"question": "Does this mission pass first try?", "options": ["yes", "no"],
                  "auto": {"passed": "yes", "failed": "no"}},
     "wanted": {"question": "Survive 2 minutes at 5 stars?", "options": ["yes", "no"],

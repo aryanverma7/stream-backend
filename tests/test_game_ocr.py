@@ -116,6 +116,18 @@ class TestActing:
         assert bets._state.counter["value"] == 2
 
     @pytest.mark.asyncio
+    async def test_a_failed_screen_after_a_death_keeps_the_deaths_bet_running(self, monkeypatch):
+        config._data["gta_ocr_mode"] = "act"
+        text = ["WASTED"]
+        monkeypatch.setattr(game_ocr, "read_text", lambda b: text[0])
+        await bets.open_bet("Deaths?", ["over", "under"], counter=bets.preset_counter("deaths"),
+                            auto=bets.preset_auto("deaths"))
+        await game_ocr.process_frame(b"png")
+        text[0] = "Failed\nLucia was killed."
+        await game_ocr.process_frame(b"png")
+        assert bets._state.phase is not None and bets._state.counter["value"] == 1
+
+    @pytest.mark.asyncio
     async def test_act_mode_settles_first_try(self, monkeypatch):
         config._data["gta_ocr_mode"] = "act"
         monkeypatch.setattr(game_ocr, "read_text", lambda b: "Failed  The target escaped")

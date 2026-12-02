@@ -77,8 +77,11 @@ Tesseract and looks for:
 |---|---|---|---|---|
 | wasted | WASTED | +1 | | no |
 | busted | BUSTED | | | no |
-| failed | MISSION FAILED, FAILED | finish | no | |
+| failed | MISSION FAILED, FAILED | | no | |
 | passed | MISSION PASSED, MISSION COMPLETE, PASSED | finish | yes | |
+
+The deaths count runs across retries: a death shows WASTED and then the Failed screen, so `failed` leaves it
+alone and only the pass settles it.
 
 A preset can carry its own `"auto": {"wasted": "+1", "passed": "finish"}`. Each action is an option name, `+1`
 or `finish`.
