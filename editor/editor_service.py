@@ -309,17 +309,25 @@ async def _credentials(role) -> dict:
             "expires_in": max(0, int(gdrive.token_expires_at() - time.time()))}
 
 
+async def _share_with_editor(role, file_id):
+    """
+    Shared on every editor link, not only on upload, so files from before the email was set (or
+    whose upload-time share failed) open too. Re-sharing is harmless; a failure never hides the link.
+    """
+    email = config.get("editor_google_email", "")
+    if role == "admin" or not email:
+        return
+    try:
+        await gdrive.share_with(file_id, email, "reader")
+    except Exception as e:
+        log.warning(f"could not share Drive file {file_id} with the editor: {e}")
+
+
 async def attachment_media_link(aid, role) -> dict:
     a = ea.get(aid)
     if a is None or a["status"] != "ready":
         raise Unavailable(404, "This image is not available")
-    email = config.get("editor_google_email", "")
-    if role != "admin" and email:
-        # Shared here, not on completion, so images uploaded before this rule open too. Re-sharing is harmless.
-        try:
-            await gdrive.share_with(a["drive_file_id"], email, "reader")
-        except Exception as e:
-            log.warning(f"could not share attachment {aid} with the editor: {e}")
+    await _share_with_editor(role, a["drive_file_id"])
     return {"url": f"{gdrive.API}/files/{a['drive_file_id']}?alt=media", **await _credentials(role)}
 
 
@@ -371,6 +379,7 @@ async def media_link(role, iteration_id: "int | None" = None, project_id: "int |
         if e.status == 404:
             raise Unavailable(404, "This file is no longer on Drive") from e
         raise
+    await _share_with_editor(role, file_id)
     return {"url": f"{gdrive.API}/files/{file_id}?alt=media", "drive_url": f.get("webViewLink"), **credentials}
 
 

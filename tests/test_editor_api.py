@@ -960,7 +960,8 @@ async def test_only_the_admin_gets_the_backends_drive_token(drive, monkeypatch):
             status, body = await a.editor("GET", path)
             assert status == 200 and body["auth"] == "own_google" and body["url"], path
             assert "access_token" not in body and "expires_in" not in body and "TOKEN" not in str(body), path
-        assert shared == [("IMG", "ed@x.example", "reader")]
+        # every editor link re-shares its file, so files from before the email was set open too
+        assert shared == [(f, "ed@x.example", "reader") for f in (it["drive_file_id"], "VOD", "IMG")]
         monkeypatch.setattr(gdrive, "share_with", broken)
         assert (await a.editor("GET", paths[2]))[0] == 200  # a failed share never hides the link
         me = (await a.editor("GET", "/api/editor/me"))[1]
