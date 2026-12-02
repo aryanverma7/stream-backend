@@ -68,9 +68,10 @@ class TestDetect:
         assert game_ocr.detect("WASTED\nMISSION FAILED") == "wasted"
 
     def test_keywords_are_configurable(self):
-        config._data["gta_ocr_keywords"] = {"passed": ["SCORE"]}
+        config._data["gta_ocr_keywords"] = {"passed": ["SCORE"], "wasted": []}
         assert game_ocr.detect("SCORE") == "passed"
-        assert game_ocr.detect("WASTED") is None
+        assert game_ocr.detect("MISSION PASSED") is None
+        assert game_ocr.detect("WASTED") is None  # an empty list turns an event off
 
 
 @needs_tesseract
@@ -140,7 +141,7 @@ class TestActing:
     @pytest.mark.asyncio
     async def test_only_watches_for_bets_that_use_it(self):
         assert not game_ocr.should_watch()
-        await bets.open_bet("Win?", ["yes", "no"], auto=bets.preset_auto("win"))
+        await bets.open_bet("Lane?", ["yes", "no"], auto=bets.preset_auto("lane"))
         assert not game_ocr.should_watch()
         bets._clear()
         await bets.open_bet("First?", ["yes", "no"], auto=bets.preset_auto("firsttry"))
@@ -153,3 +154,52 @@ class TestAutoMapping:
     def test_broken_actions_are_dropped(self):
         assert bets.clean_auto({"wasted": "+1", "passed": "maybe", "boom": "yes"}, ["yes", "no"], False) is None
         assert bets.clean_auto({"wasted": "+1", "passed": "yes"}, ["yes", "no"], True) == {"wasted": "+1", "passed": "yes"}
+
+
+class TestDeadlock:
+    def test_victory_and_defeat_are_whole_words(self):
+        assert game_ocr.detect("VICTORY\n32:14") == "victory"
+        assert game_ocr.detect("defeat") == "defeat"
+        assert game_ocr.detect("Guardian DEFEATED") is None
+
+    def test_custom_keywords_change_one_event_and_keep_the_rest(self):
+        config._data["gta_ocr_keywords"] = {"passed": ["MISSION ACCOMPLISHED"]}
+        assert game_ocr.detect("MISSION ACCOMPLISHED") == "passed"
+        assert game_ocr.detect("VICTORY") == "victory" and game_ocr.detect("WASTED") == "wasted"
+
+    @pytest.mark.asyncio
+    async def test_act_mode_settles_the_win_bet(self, monkeypatch):
+        config._data["deadlock_ocr_mode"] = "act"
+        monkeypatch.setattr(game_ocr, "read_text", lambda b: "VICTORY")
+        await bets.open_bet("Win?", ["yes", "no"], auto=bets.preset_auto("win"))
+        assert game_ocr.should_watch()
+        result = await game_ocr.process_frame(b"png")
+        assert result["acted"] is True
+        assert bets._state.phase is None and bets._state.last_result["winner"] == "yes"
+
+    @pytest.mark.asyncio
+    async def test_the_two_games_have_their_own_modes(self, monkeypatch):
+        config._data["gta_ocr_mode"] = "act"  # GTA trusted, Deadlock still being checked
+        monkeypatch.setattr(game_ocr, "read_text", lambda b: "DEFEAT")
+        await bets.open_bet("Win?", ["yes", "no"], auto=bets.preset_auto("win"))
+        result = await game_ocr.process_frame(b"png")
+        assert result == {"event": "defeat", "acted": None}
+        assert bets._state.phase is not None
+        assert game_ocr.status()["recent"][0]["mode"] == "log"
+
+    @pytest.mark.asyncio
+    async def test_deadlock_off_stops_watching_for_the_win_bet_only(self):
+        config._data["deadlock_ocr_mode"] = "off"
+        await bets.open_bet("Win?", ["yes", "no"], auto=bets.preset_auto("win"))
+        assert not game_ocr.should_watch()
+        bets._clear()
+        await bets.open_bet("First?", ["yes", "no"], auto=bets.preset_auto("firsttry"))
+        assert game_ocr.should_watch()
+
+    @needs_tesseract
+    @pytest.mark.parametrize("text,color,expected", [
+        ("VICTORY", (235, 190, 80), "victory"),
+        ("DEFEAT", (200, 40, 40), "defeat"),
+    ])
+    def test_reads_end_screens(self, text, color, expected):
+        assert game_ocr.detect(game_ocr.read_text(frame(text, color=color))) == expected

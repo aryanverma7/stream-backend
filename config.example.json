@@ -166,5 +166,6 @@
   "dare_tts_voice": "",
   "desk_control_key": "",
   "gta_ocr_mode": "log",
+  "deadlock_ocr_mode": "log",
   "gta_ocr_debounce_seconds": 8
 }
