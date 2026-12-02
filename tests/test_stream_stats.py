@@ -29,6 +29,12 @@ def cfg(monkeypatch):
     return data
 
 
+@pytest.fixture(autouse=True)
+def _fresh_stats_cache(monkeypatch):
+    # stream_stats keeps last good values between ticks; one test's cached value must not leak into the next.
+    monkeypatch.setattr(stream_stats, "_last_good", {})
+
+
 # ---------- Twitch follower total ----------
 
 @pytest.mark.asyncio
@@ -165,7 +171,6 @@ def test_a_bad_goal_target_is_zero(cfg):
 
 @pytest.mark.asyncio
 async def test_a_failed_fetch_keeps_the_last_good_value_for_a_while(monkeypatch):
-    monkeypatch.setattr(stream_stats, "_last_good", {})
     answers = iter([120, RuntimeError("quotaExceeded"), RuntimeError("quotaExceeded")])
 
     async def viewers():
@@ -180,7 +185,6 @@ async def test_a_failed_fetch_keeps_the_last_good_value_for_a_while(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_subscribers_are_asked_at_most_every_15_minutes(monkeypatch):
-    monkeypatch.setattr(stream_stats, "_last_good", {})
     calls = []
 
     async def subs():
@@ -191,3 +195,17 @@ async def test_subscribers_are_asked_at_most_every_15_minutes(monkeypatch):
     assert len(calls) == 1
     await stream_stats._kept("s", subs, every=900, now=900.0)
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_cached_subscriber_count_survives_one_failed_refresh():
+    answers = iter([5000, RuntimeError("blip")])
+
+    async def subs():
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    assert await stream_stats._kept("s", subs, every=900, now=0.0) == 5000
+    assert await stream_stats._kept("s", subs, every=900, now=930.0) == 5000
+    assert await stream_stats._kept("s", subs, every=900, now=900 + stream_stats.LAST_GOOD_SECONDS + 1) is None

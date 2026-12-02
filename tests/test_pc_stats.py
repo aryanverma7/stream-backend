@@ -59,6 +59,7 @@ def hub(monkeypatch):
     monkeypatch.setattr(pc_stats, "_failing", None)
     monkeypatch.setattr(pc_stats, "_checked_at", 0.0)
     monkeypatch.setattr(pc_stats, "_last", None)
+    monkeypatch.setattr(pc_stats, "_session", {"since": None, "last": None, "sums": {}})
     monkeypatch.setattr(config, "_data", {"pc_stats_url": URL})
     sent = AsyncMock()
     monkeypatch.setattr(widget_hub, "broadcast", sent)
@@ -130,3 +131,42 @@ def test_absurdly_nested_json_is_bad_data_not_a_crash():
 
 def test_a_logged_address_never_carries_credentials():
     assert pc_stats.safe_url("http://me:hunter2@192.168.1.20:8085/data.json") == "http://192.168.1.20:8085/data.json"
+
+
+def _reading(cpu_load=None, gpu_temp=None, ram=None):
+    return {"cpu": {"load": cpu_load, "temp": None}, "gpu": {"load": None, "temp": gpu_temp, "hotspot": None,
+            "power_w": None, "vram_used": None}, "ram": {"used_gb": ram}}
+
+
+def test_session_keeps_a_time_weighted_average_low_and_high(monkeypatch):
+    monkeypatch.setattr(pc_stats, "_session", {"since": None, "last": None, "sums": {}})
+    pc_stats.record_session(_reading(cpu_load=10, gpu_temp=60), now=1000.0)
+    pc_stats.record_session(_reading(cpu_load=50, gpu_temp=70), now=1002.0)
+    s = pc_stats.record_session(_reading(cpu_load=90, gpu_temp=None), now=1004.0)
+    assert s["since"] == 1000.0
+    assert s["cpu_load"] == {"avg": 50.0, "low": 10, "high": 90}
+    assert s["gpu_temp"] == {"avg": 65.0, "low": 60, "high": 70}  # a missing reading is skipped, not 0
+    assert "ram" not in s  # never reported
+    # a 30 s quiet check counts for 30 s, not as one 2 s sample (capped at the check interval)
+    s = pc_stats.record_session(_reading(cpu_load=10), now=1034.0)
+    assert s["cpu_load"]["avg"] == round((10 * 2 + 50 * 2 + 90 * 2 + 10 * 30) / 36, 1)
+
+
+def test_a_long_gap_starts_a_new_session(monkeypatch):
+    monkeypatch.setattr(pc_stats, "_session", {"since": None, "last": None, "sums": {}})
+    pc_stats.record_session(_reading(cpu_load=99), now=1000.0)
+    s = pc_stats.record_session(_reading(cpu_load=20), now=1000.0 + pc_stats.SESSION_GAP_SECONDS + 1)
+    assert s["since"] == 1000.0 + pc_stats.SESSION_GAP_SECONDS + 1
+    assert s["cpu_load"] == {"avg": 20.0, "low": 20, "high": 20}
+
+
+@pytest.mark.asyncio
+async def test_the_broadcast_carries_the_session(hub, monkeypatch):
+    monkeypatch.setattr(pc_stats, "_session", {"since": None, "last": None, "sums": {}})
+    monkeypatch.setattr(widget_hub, "connected_count", lambda tag=None: 1 if tag == "pcstats" else 0)
+    with aioresponses() as m:
+        m.get(URL, body=(FIX / "lhm_data.json").read_text(encoding="utf-8"))
+        await pc_stats.tick(now=5000.0)
+    payload = hub.call_args.args[0]
+    assert payload["session"]["since"] == 5000.0
+    assert payload["session"]["gpu_temp"] == {"avg": 63.0, "low": 63.0, "high": 63.0}

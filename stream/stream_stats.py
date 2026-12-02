@@ -54,7 +54,9 @@ async def _kept(name: str, fn, every: float = 0, now: "float | None" = None):
     if ok:
         _last_good[name] = (now, fresh)
         return fresh
-    return value if at is not None and now - at < LAST_GOOD_SECONDS else None
+    # Kept for LAST_GOOD_SECONDS past when it would have been asked again, so a value cached for `every` s does
+    # not drop straight to unknown on the first failed refresh.
+    return value if at is not None and now - at < max(every, 0) + LAST_GOOD_SECONDS else None
 
 
 def goal() -> dict:
