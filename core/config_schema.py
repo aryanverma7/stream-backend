@@ -16,7 +16,7 @@ FIELD_TYPES = ("number", "text", "bool", "list", "table", "json", "secret")
 SECTIONS = [
     "Streamer.bot", "Points (Cloudbot)", "Roulette", "Credit OCR", "Spotify",
     "Rank (!rank)", "Greeter", "Discord go-live", "Twitch & YouTube",
-    "Break screen", "Login & site", "Editor app", "Follower goal", "Other",
+    "Break screen", "Login & site", "Editor app", "Follower goal", "Desk panel", "Other",
 ]
 
 _SECRET_RE = re.compile(r"secret|token|password|api_key|webhook", re.I)
@@ -39,7 +39,7 @@ def clean_discord_id(value) -> "str | None":
 # key: (section, type, label, description, extras)
 # extras "needed": True means the settings page flags the key while it is empty;
 # a key name instead flags it only while that bool setting is on.
-_SB, _PT, _RL, _OC, _SP, _RK, _GR, _DL, _TY, _BR, _LS, _ED, _FG = SECTIONS[:13]
+_SB, _PT, _RL, _OC, _SP, _RK, _GR, _DL, _TY, _BR, _LS, _ED, _FG, _DP = SECTIONS[:14]
 _ROWS = {
     "http_host": (_LS, "text", "Listen address", "Network address the backend binds to; 0.0.0.0 means every interface."),
     "http_port": (_LS, "number", "Listen port", "TCP port the backend serves on. Restart to apply.", {"integer": True, "min": 1024, "max": 65535}),
@@ -130,6 +130,7 @@ _ROWS = {
     "youtube_api_key": (_TY, "secret", "YouTube API key", "YouTube Data API v3 key (not the Drive key) for subscriber and live viewer counts."),
     "follower_goal_title": (_FG, "text", "Goal title", "Shown above the follower goal bar, e.g. Road to 10K."),
     "follower_goal_target": (_FG, "number", "Goal", "Twitch followers plus YouTube subscribers to reach; 0 hides the bar.", {"unit": "followers", "min": 0}),
+    "pc_stats_url": (_DP, "text", "PC stats address", "LibreHardwareMonitor's data.json on the gaming PC, e.g. http://192.168.1.20:8085/data.json; empty turns the desk panel's stats off. On the PC: LHM Options > Remote Web Server > Run, and allow TCP 8085 in Windows Firewall for the private network. Leave LHM's web server password off (LAN only): this address is shown in Settings."),
     "youtube_channel_id": (_TY, "text", "YouTube channel ID", "YouTube channel checked for a live broadcast and its subscriber count."),
     "youtube_video_ids": (_TY, "list", "Homepage videos", "YouTube video IDs shown on the homepage while offline (the part after v= in a link, or the whole link)."),
     "cloudflare_tunnel_domain": (_LS, "text", "Tunnel domain", "Cloudflare tunnel hostname that reaches this backend."),

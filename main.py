@@ -18,6 +18,7 @@ from editor import backup
 from stream import break_timer
 from stream import stream_title
 from stream import stream_stats
+from stream import pc_stats
 from stream import credit_ocr
 from editor import deletions
 from editor import editor_quota
@@ -59,6 +60,7 @@ async def _forward_chat_to_cloudbot_points(event: dict):
 async def shutdown(runner) -> None:
     """Stops everything main() started, in reverse order, then the HTTP server."""
     await discord_live.stop_poller()
+    await pc_stats.stop()
     await stream_stats.stop()
     await stream_title.stop()
     await break_timer.stop_broadcaster()
@@ -198,6 +200,9 @@ async def main():
 
     # Viewer counts and the follower goal; idle while no stats overlay is connected.
     await stream_stats.start()
+
+    # The iPad desk panel's PC stats; idle while no desk panel is connected.
+    await pc_stats.start()
 
     # Announces the stream in Discord, once. Does nothing at all while
     # discord_live_enabled is off or no webhook is set, and logs which.

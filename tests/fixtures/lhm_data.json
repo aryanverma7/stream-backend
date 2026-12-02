@@ -1,0 +1,467 @@
+{
+ "id": 0,
+ "Text": "Sensor",
+ "Min": "Min",
+ "Value": "Value",
+ "Max": "Max",
+ "ImageURL": "",
+ "Children": [
+  {
+   "id": 43,
+   "Text": "GAMING-PC",
+   "Min": "",
+   "Value": "",
+   "Max": "",
+   "ImageURL": "images_icon/computer.png",
+   "Children": [
+    {
+     "id": 42,
+     "Text": "ASUS TUF GAMING B550-PLUS",
+     "Min": "",
+     "Value": "",
+     "Max": "",
+     "ImageURL": "images_icon/mainboard.png",
+     "Children": [
+      {
+       "id": 41,
+       "Text": "Nuvoton NCT6798D",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/chip.png",
+       "Children": [
+        {
+         "id": 40,
+         "Text": "Fans",
+         "Min": "",
+         "Value": "",
+         "Max": "",
+         "ImageURL": "images_icon/fan.png",
+         "Children": [
+          {
+           "id": 39,
+           "Text": "Fan #2",
+           "Min": "812 RPM",
+           "Value": "812 RPM",
+           "Max": "812 RPM",
+           "ImageURL": "images/transparent.png",
+           "Children": [],
+           "SensorId": "/lpc/nct6798d/0/fan/1",
+           "Type": "Fan"
+          }
+         ]
+        }
+       ],
+       "HardwareId": "/lpc/nct6798d/0"
+      }
+     ],
+     "HardwareId": "/motherboard"
+    },
+    {
+     "id": 13,
+     "Text": "AMD Ryzen 7 5800X3D",
+     "Min": "",
+     "Value": "",
+     "Max": "",
+     "ImageURL": "images_icon/cpu.png",
+     "Children": [
+      {
+       "id": 2,
+       "Text": "Voltages",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/voltage.png",
+       "Children": [
+        {
+         "id": 1,
+         "Text": "Core (SVI2 TFN)",
+         "Min": "1,231 V",
+         "Value": "1,231 V",
+         "Max": "1,231 V",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/amdcpu/0/voltage/0",
+         "Type": "Voltage"
+        }
+       ]
+      },
+      {
+       "id": 4,
+       "Text": "Clocks",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/clock.png",
+       "Children": [
+        {
+         "id": 3,
+         "Text": "Core #1",
+         "Min": "4449,6 MHz",
+         "Value": "4449,6 MHz",
+         "Max": "4449,6 MHz",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/amdcpu/0/clock/1",
+         "Type": "Clock"
+        }
+       ]
+      },
+      {
+       "id": 7,
+       "Text": "Temperatures",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/temperature.png",
+       "Children": [
+        {
+         "id": 5,
+         "Text": "Core (Tctl/Tdie)",
+         "Min": "71,5 °C",
+         "Value": "71,5 °C",
+         "Max": "71,5 °C",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/amdcpu/0/temperature/2",
+         "Type": "Temperature"
+        },
+        {
+         "id": 6,
+         "Text": "CCD1 (Tdie)",
+         "Min": "68,3 °C",
+         "Value": "68,3 °C",
+         "Max": "68,3 °C",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/amdcpu/0/temperature/3",
+         "Type": "Temperature"
+        }
+       ]
+      },
+      {
+       "id": 10,
+       "Text": "Load",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/load.png",
+       "Children": [
+        {
+         "id": 8,
+         "Text": "CPU Total",
+         "Min": "37,4 %",
+         "Value": "37,4 %",
+         "Max": "37,4 %",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/amdcpu/0/load/0",
+         "Type": "Load"
+        },
+        {
+         "id": 9,
+         "Text": "CPU Core Max",
+         "Min": "88,0 %",
+         "Value": "88,0 %",
+         "Max": "88,0 %",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/amdcpu/0/load/1",
+         "Type": "Load"
+        }
+       ]
+      },
+      {
+       "id": 12,
+       "Text": "Powers",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/power.png",
+       "Children": [
+        {
+         "id": 11,
+         "Text": "Package",
+         "Min": "78,2 W",
+         "Value": "78,2 W",
+         "Max": "78,2 W",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/amdcpu/0/power/0",
+         "Type": "Power"
+        }
+       ]
+      }
+     ],
+     "HardwareId": "/amdcpu/0"
+    },
+    {
+     "id": 33,
+     "Text": "Generic Memory",
+     "Min": "",
+     "Value": "",
+     "Max": "",
+     "ImageURL": "images_icon/ram.png",
+     "Children": [
+      {
+       "id": 29,
+       "Text": "Load",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/load.png",
+       "Children": [
+        {
+         "id": 28,
+         "Text": "Memory",
+         "Min": "48,9 %",
+         "Value": "48,9 %",
+         "Max": "48,9 %",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/ram/load/0",
+         "Type": "Load"
+        }
+       ]
+      },
+      {
+       "id": 32,
+       "Text": "Data",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/data.png",
+       "Children": [
+        {
+         "id": 30,
+         "Text": "Memory Used",
+         "Min": "15,6 GB",
+         "Value": "15,6 GB",
+         "Max": "15,6 GB",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/ram/data/0",
+         "Type": "Data"
+        },
+        {
+         "id": 31,
+         "Text": "Memory Available",
+         "Min": "16,3 GB",
+         "Value": "16,3 GB",
+         "Max": "16,3 GB",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/ram/data/1",
+         "Type": "Data"
+        }
+       ]
+      }
+     ],
+     "HardwareId": "/ram"
+    },
+    {
+     "id": 27,
+     "Text": "NVIDIA GeForce RTX 4070",
+     "Min": "",
+     "Value": "",
+     "Max": "",
+     "ImageURL": "images_icon/nvidia.png",
+     "Children": [
+      {
+       "id": 16,
+       "Text": "Temperatures",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/temperature.png",
+       "Children": [
+        {
+         "id": 14,
+         "Text": "GPU Core",
+         "Min": "63,0 °C",
+         "Value": "63,0 °C",
+         "Max": "63,0 °C",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/temperature/0",
+         "Type": "Temperature"
+        },
+        {
+         "id": 15,
+         "Text": "GPU Hot Spot",
+         "Min": "76,4 °C",
+         "Value": "76,4 °C",
+         "Max": "76,4 °C",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/temperature/2",
+         "Type": "Temperature"
+        }
+       ]
+      },
+      {
+       "id": 19,
+       "Text": "Load",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/load.png",
+       "Children": [
+        {
+         "id": 17,
+         "Text": "GPU Core",
+         "Min": "96,0 %",
+         "Value": "96,0 %",
+         "Max": "96,0 %",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/load/0",
+         "Type": "Load"
+        },
+        {
+         "id": 18,
+         "Text": "GPU Memory",
+         "Min": "41,2 %",
+         "Value": "41,2 %",
+         "Max": "41,2 %",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/load/3",
+         "Type": "Load"
+        }
+       ]
+      },
+      {
+       "id": 21,
+       "Text": "Fans",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/fan.png",
+       "Children": [
+        {
+         "id": 20,
+         "Text": "GPU Fan 1",
+         "Min": "1650 RPM",
+         "Value": "1650 RPM",
+         "Max": "1650 RPM",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/fan/1",
+         "Type": "Fan"
+        }
+       ]
+      },
+      {
+       "id": 23,
+       "Text": "Powers",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/power.png",
+       "Children": [
+        {
+         "id": 22,
+         "Text": "GPU Package",
+         "Min": "182,6 W",
+         "Value": "182,6 W",
+         "Max": "182,6 W",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/power/0",
+         "Type": "Power"
+        }
+       ]
+      },
+      {
+       "id": 26,
+       "Text": "Data",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/data.png",
+       "Children": [
+        {
+         "id": 24,
+         "Text": "GPU Memory Used",
+         "Min": "5068,0 MB",
+         "Value": "5068,0 MB",
+         "Max": "5068,0 MB",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/smalldata/1",
+         "Type": "SmallData"
+        },
+        {
+         "id": 25,
+         "Text": "GPU Memory Total",
+         "Min": "12282,0 MB",
+         "Value": "12282,0 MB",
+         "Max": "12282,0 MB",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/gpu-nvidia/0/smalldata/2",
+         "Type": "SmallData"
+        }
+       ]
+      }
+     ],
+     "HardwareId": "/gpu-nvidia/0"
+    },
+    {
+     "id": 38,
+     "Text": "Samsung SSD 980 PRO 1TB",
+     "Min": "",
+     "Value": "",
+     "Max": "",
+     "ImageURL": "images_icon/hdd.png",
+     "Children": [
+      {
+       "id": 35,
+       "Text": "Temperatures",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/temperature.png",
+       "Children": [
+        {
+         "id": 34,
+         "Text": "Temperature",
+         "Min": "44,0 °C",
+         "Value": "44,0 °C",
+         "Max": "44,0 °C",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/nvme/0/temperature/0",
+         "Type": "Temperature"
+        }
+       ]
+      },
+      {
+       "id": 37,
+       "Text": "Load",
+       "Min": "",
+       "Value": "",
+       "Max": "",
+       "ImageURL": "images_icon/load.png",
+       "Children": [
+        {
+         "id": 36,
+         "Text": "Used Space",
+         "Min": "61,8 %",
+         "Value": "61,8 %",
+         "Max": "61,8 %",
+         "ImageURL": "images/transparent.png",
+         "Children": [],
+         "SensorId": "/nvme/0/load/0",
+         "Type": "Load"
+        }
+       ]
+      }
+     ],
+     "HardwareId": "/nvme/0"
+    }
+   ]
+  }
+ ]
+}
