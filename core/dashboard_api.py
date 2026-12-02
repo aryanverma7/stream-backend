@@ -19,6 +19,8 @@ from stream import ocr_agent
 from stream import pc_stats
 from stream import points
 from stream import points_cloudbot
+from stream import bets
+from stream import dares
 from stream import roulette
 from stream import spotify
 from core.config import config
@@ -306,6 +308,8 @@ async def get_status(request: web.Request) -> web.Response:
         # which point the overlay has finished its spin - and answering it
         # meant opening the stream on another screen to watch a widget.
         "roulette": roulette.status(),
+        "bets": bets.status(),
+        "dares": dares.status(),
         # Song requests. `configured` is the one that matters: everything
         # else here is a setting, and without a refresh token none of the
         # settings do anything.
@@ -315,6 +319,8 @@ async def get_status(request: web.Request) -> web.Response:
             "roulette": widget_hub.connected_count("roulette"),
             "badge": widget_hub.connected_count("badge"),
             "spotify": widget_hub.connected_count("spotify"),
+            "bets": widget_hub.connected_count("bets"),
+            "dares": widget_hub.connected_count("dares"),
         },
         # Whether the gaming PC's agent is switched on, from its own
         # heartbeat rather than from whether captures happen to be

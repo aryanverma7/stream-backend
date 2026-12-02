@@ -1,0 +1,257 @@
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+import pytest_asyncio
+
+from core import db
+from core.config import config
+from stream import bets, minigames_common
+
+
+def chat(text, user="viewer", platform="twitch"):
+    return {"event": {"source": platform, "type": "ChatMessage"},
+            "data": {"user": {"login": user, "name": user}, "text": text}}
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def fresh(tmp_path, monkeypatch):
+    db.use_path_for_tests(tmp_path / "t.db")
+    bets._state = bets.BetState()
+    monkeypatch.setattr(config, "_data", {"streamlabs_channel": "dualbladex"})
+    monkeypatch.setattr(bets.widget_hub, "broadcast", AsyncMock())
+    monkeypatch.setattr(minigames_common, "announce", AsyncMock())
+    monkeypatch.setattr(minigames_common, "reply_in_chat", AsyncMock())
+    yield
+    bets._clear()
+
+
+@pytest.fixture
+def ledger(monkeypatch):
+    """A fake wallet: spends always succeed and every payment is recorded."""
+    spent, paid = [], []
+
+    async def spend(user, amount, platform=""):
+        spent.append((user, amount))
+        return True, None
+
+    async def grant(user, amount, platform=""):
+        paid.append((user, amount))
+
+    monkeypatch.setattr(bets, "try_spend", spend)
+    monkeypatch.setattr(minigames_common, "grant_points", grant)
+    return spent, paid
+
+
+async def drain():
+    if bets._state.payout_task:
+        await bets._state.payout_task
+
+
+class TestPayouts:
+    def test_winners_split_the_pot_in_proportion_to_their_stake(self):
+        stakes = [{"username": "a", "option": "yes", "amount": 100},
+                  {"username": "b", "option": "yes", "amount": 300},
+                  {"username": "c", "option": "no", "amount": 400}]
+        out = {p["username"]: p["payout"] for p in bets.compute_payouts(stakes, "yes")}
+        assert out == {"a": 200, "b": 600}
+
+    def test_no_winners_refunds_everyone(self):
+        stakes = [{"username": "a", "option": "no", "amount": 100}]
+        out = bets.compute_payouts(stakes, "yes")
+        assert out[0]["payout"] == 100 and out[0]["refund"] is True
+
+    def test_payouts_never_exceed_the_pot(self):
+        stakes = [{"username": str(i), "option": "yes", "amount": 7} for i in range(3)] + \
+                 [{"username": "x", "option": "no", "amount": 10}]
+        assert sum(p["payout"] for p in bets.compute_payouts(stakes, "yes")) <= 31
+
+
+class TestParseOpen:
+    def test_preset(self):
+        assert bets.parse_open_args("win") == ("Do we win this match?", ["yes", "no"])
+
+    def test_custom(self):
+        assert bets.parse_open_args("Top 3? | Yes | No | dnf") == ("Top 3?", ["yes", "no", "dnf"])
+
+    @pytest.mark.parametrize("args", ["", "nope", "Q? | yes", "Q? | yes | yes", "Q? | two words | no"])
+    def test_refusals_are_messages(self, args):
+        assert isinstance(bets.parse_open_args(args), str)
+
+
+class TestFlow:
+    @pytest.mark.asyncio
+    async def test_full_bet_pays_the_winners(self, ledger):
+        spent, paid = ledger
+        await bets.open_bet("Win?", ["yes", "no"])
+        assert (await bets.place_bet("a", "yes", 100))["ok"]
+        assert (await bets.place_bet("b", "no", 300))["ok"]
+        await bets.lock_bet()
+        assert not (await bets.place_bet("c", "yes", 50))["ok"]
+        result = await bets.resolve_bet("yes")
+        await drain()
+        assert result["ok"] and paid == [("a", 400)]
+        assert bets._state.phase is None
+
+    @pytest.mark.asyncio
+    async def test_one_side_per_viewer_and_limits(self, ledger):
+        await bets.open_bet("Win?", ["yes", "no"])
+        assert (await bets.place_bet("a", "yes", 100))["ok"]
+        assert (await bets.place_bet("a", "yes", 50))["ok"]
+        assert bets._state.stakes["twitch:a"]["amount"] == 150
+        assert not (await bets.place_bet("a", "no", 100))["ok"]
+        assert not (await bets.place_bet("b", "yes", 1))["ok"]  # under the minimum
+        assert not (await bets.place_bet("b", "yes", 999999))["ok"]
+        assert not (await bets.place_bet("b", "maybe", 100))["ok"]
+
+    @pytest.mark.asyncio
+    async def test_option_by_number(self, ledger):
+        await bets.open_bet("Win?", ["yes", "no"])
+        assert (await bets.place_bet("a", "2", 100))["option"] == "no"
+
+    @pytest.mark.asyncio
+    async def test_cancel_refunds_everyone(self, ledger):
+        _, paid = ledger
+        await bets.open_bet("Win?", ["yes", "no"])
+        await bets.place_bet("a", "yes", 100)
+        await bets.place_bet("b", "no", 200)
+        await bets.cancel_bet()
+        await drain()
+        assert sorted(paid) == [("a", 100), ("b", 200)]
+
+    @pytest.mark.asyncio
+    async def test_short_viewer_is_refused(self, monkeypatch):
+        monkeypatch.setattr(bets, "try_spend", AsyncMock(return_value=(False, 40)))
+        await bets.open_bet("Win?", ["yes", "no"])
+        result = await bets.place_bet("a", "yes", 100)
+        assert not result["ok"] and "40" in result["reason"]
+        assert bets._state.stakes == {}
+
+    @pytest.mark.asyncio
+    async def test_kick_has_no_wallet(self, ledger):
+        await bets.open_bet("Win?", ["yes", "no"])
+        assert not (await bets.place_bet("a", "yes", 100, platform="kick"))["ok"]
+
+    @pytest.mark.asyncio
+    async def test_window_locks_itself(self, ledger):
+        await bets.open_bet("Win?", ["yes", "no"], window=0)
+        await asyncio.sleep(0.01)
+        assert bets._state.phase == "locked"
+
+    @pytest.mark.asyncio
+    async def test_uncalled_bet_is_refunded_automatically(self, ledger, monkeypatch):
+        _, paid = ledger
+        config._data["bet_auto_cancel_minutes"] = 0.0001
+        await bets.open_bet("Win?", ["yes", "no"])
+        await bets.place_bet("a", "yes", 100)
+        await asyncio.sleep(0.05)
+        await drain()
+        assert bets._state.phase is None and paid == [("a", 100)]
+
+
+class TestRecovery:
+    @pytest.mark.asyncio
+    async def test_restart_refunds_saved_stakes(self, ledger, monkeypatch):
+        _, paid = ledger
+        await bets.open_bet("Win?", ["yes", "no"])
+        await bets.place_bet("a", "yes", 100)
+        bets._state.close_task.cancel()
+        bets._state.expire_task.cancel()
+        bets._state = bets.BetState()  # the process died
+        monkeypatch.setattr(minigames_common, "wait_for_chat", AsyncMock(return_value=True))
+        await bets.recover_on_startup()
+        assert paid == [("a", 100)]
+        assert minigames_common.load_state(bets.STATE_KEY) is None
+
+    @pytest.mark.asyncio
+    async def test_no_chat_keeps_the_record(self, ledger, monkeypatch):
+        await bets.open_bet("Win?", ["yes", "no"])
+        await bets.place_bet("a", "yes", 100)
+        bets._state.close_task.cancel()
+        bets._state.expire_task.cancel()
+        bets._state = bets.BetState()
+        monkeypatch.setattr(minigames_common, "wait_for_chat", AsyncMock(return_value=False))
+        await bets.recover_on_startup()
+        assert minigames_common.load_state(bets.STATE_KEY) is not None
+        minigames_common.save_state(bets.STATE_KEY, None)
+
+
+class TestChat:
+    @pytest.mark.asyncio
+    async def test_viewer_cannot_open(self, ledger):
+        await bets.handle_chat_command(chat("!bet open win", user="rando"))
+        assert bets._state.phase is None
+        assert "streamer or a mod" in minigames_common.reply_in_chat.await_args.args[1]
+
+    @pytest.mark.asyncio
+    async def test_streamer_and_listed_mod_can_run_it(self, ledger):
+        _, paid = ledger
+        config._data["minigame_controller_users"] = ["somemod"]
+        await bets.handle_chat_command(chat("!bet open win", user="dualbladex"))
+        assert bets._state.phase == "open"
+        await bets.handle_chat_command(chat("!bet yes 200", user="a"))
+        await bets.handle_chat_command(chat("!bet no 100", user="b"))
+        await bets.handle_chat_command(chat("!bet result no", user="somemod"))
+        await drain()
+        assert paid == [("b", 300)]
+
+    @pytest.mark.asyncio
+    async def test_youtube_name_matching_the_streamer_is_not_the_streamer(self, ledger):
+        await bets.handle_chat_command(chat("!bet open win", user="dualbladex", platform="youtube"))
+        assert bets._state.phase is None
+
+    @pytest.mark.asyncio
+    async def test_unrelated_commands_are_ignored(self, ledger):
+        await bets.handle_chat_command(chat("!betting is fun"))
+        await bets.handle_chat_command(chat("hello"))
+        minigames_common.reply_in_chat.assert_not_awaited()
+
+
+class TestCounter:
+    @pytest.mark.asyncio
+    async def test_passing_the_line_settles_over_on_the_spot(self, ledger):
+        _, paid = ledger
+        await bets.open_bet("Deaths?", ["over", "under"], counter=bets.preset_counter("deaths"))
+        await bets.place_bet("a", "over", 100)
+        await bets.place_bet("b", "under", 100)
+        await bets.bump_counter(1)
+        await bets.bump_counter(1)
+        assert bets._state.phase == "open" and bets._state.counter["value"] == 2
+        await bets.bump_counter(1)
+        await drain()
+        assert bets._state.phase is None and paid == [("a", 200)]
+        assert bets._state.last_result["winner"] == "over"
+
+    @pytest.mark.asyncio
+    async def test_finish_under_the_line_pays_under(self, ledger):
+        _, paid = ledger
+        await bets.open_bet("Deaths?", ["over", "under"], counter=bets.preset_counter("deaths"))
+        await bets.place_bet("a", "over", 100)
+        await bets.place_bet("b", "under", 100)
+        await bets.bump_counter(1)
+        await bets.bump_counter(-1)
+        await bets.bump_counter(-1)
+        assert bets._state.counter["value"] == 0
+        await bets.finish_counter()
+        await drain()
+        assert paid == [("b", 200)]
+
+    @pytest.mark.asyncio
+    async def test_die_before_ten_settles_yes_on_first_death(self, ledger):
+        _, paid = ledger
+        config._data["streamlabs_channel"] = "dualbladex"
+        await bets.handle_chat_command(chat("!bet open die10", user="dualbladex"))
+        await bets.place_bet("a", "yes", 100)
+        await bets.handle_chat_command(chat("!bet +1", user="dualbladex"))
+        await drain()
+        assert paid == [("a", 100)] and bets._state.last_result["winner"] == "yes"
+
+    def test_broken_counter_is_ignored(self):
+        assert bets.clean_counter({"line": "x", "over": "yes", "under": "no"}, ["yes", "no"]) is None
+        assert bets.clean_counter({"line": 1, "over": "up", "under": "no"}, ["yes", "no"]) is None
+        assert bets.clean_counter(None, ["yes", "no"]) is None
+
+    @pytest.mark.asyncio
+    async def test_plain_bet_has_no_counter(self, ledger):
+        await bets.open_bet("Win?", ["yes", "no"])
+        assert not (await bets.bump_counter(1))["ok"]

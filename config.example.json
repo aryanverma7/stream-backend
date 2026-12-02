@@ -148,5 +148,21 @@
   ],
   "discord_live_image_url": "",
   "discord_live_image_file": "",
-  "discord_live_youtube_wait_seconds": 90
+  "discord_live_youtube_wait_seconds": 90,
+  "minigame_controller_users": [],
+  "bets_enabled": true,
+  "bet_window_seconds": 90,
+  "bet_min_stake": 10,
+  "bet_max_stake": 5000,
+  "bet_auto_cancel_minutes": 45,
+  "dares_enabled": true,
+  "dare_cost": 5000,
+  "dare_max_length": 120,
+  "dare_blocked_words": [],
+  "dare_decision_seconds": 180,
+  "dare_cooldown_seconds": 120,
+  "dare_accepted_max_minutes": 30,
+  "dare_tts_enabled": true,
+  "dare_tts_voice": "",
+  "desk_control_key": ""
 }
