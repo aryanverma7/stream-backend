@@ -5,17 +5,30 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from stream import points_cloudbot
 from core.config import config
 
 
+_real_is_cloudbot = points_cloudbot._is_cloudbot
+_real_accounts_configured = points_cloudbot.accounts_configured
+
+
 @pytest.fixture(autouse=True)
-def clean_state():
+def clean_state(monkeypatch):
+    # Who may answer as Cloudbot is tested on its own (real_accounts); everything else here is about what it says.
+    monkeypatch.setattr(points_cloudbot, "_is_cloudbot", lambda chat: True)
+    monkeypatch.setattr(points_cloudbot, "accounts_configured", lambda: True)
     points_cloudbot.reset()
     yield
     points_cloudbot.reset()
+
+
+@pytest.fixture
+def real_accounts(clean_state, monkeypatch):
+    monkeypatch.setattr(points_cloudbot, "_is_cloudbot", _real_is_cloudbot)
+    monkeypatch.setattr(points_cloudbot, "accounts_configured", _real_accounts_configured)
 
 
 class TestParseBalanceReply:
@@ -743,7 +756,7 @@ class TestAuditHardening:
             await points.try_spend("two 2", 10, "youtube")
 
     @pytest.mark.asyncio
-    async def test_replies_from_a_sender_not_on_the_list_are_ignored(self, monkeypatch):
+    async def test_replies_from_a_sender_not_on_the_list_are_ignored(self, real_accounts, monkeypatch):
         monkeypatch.setattr(config, "_data", {"cloudbot_reply_usernames": ["Cloudbot"]})
         await points_cloudbot.handle_chat_event(
             {"platform": "twitch", "username": "troll", "text": "@troll, you have 99999 Bunds."})
@@ -761,6 +774,7 @@ class TestAuditHardening:
         assert points_cloudbot._pending_reads == {}
 
 
+@pytest.mark.usefixtures("real_accounts")
 class TestCloudbotById:
     @pytest.mark.asyncio
     async def test_an_id_entry_matches_only_the_user_id(self, monkeypatch):
@@ -783,3 +797,59 @@ class TestCloudbotById:
             {"platform": "youtube", "username": "x", "user_id": "ucbot123", "text": "@troll, you have 7 Bunds."})
         with pytest.raises(points_cloudbot.CloudbotReadUnavailable):
             await points_cloudbot.get_user_points("troll", platform="youtube")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("chat", [
+        {"platform": "youtube", "username": "Cloudbot", "display_name": "Cloudbot", "user_id": "UCtroll"},
+        {"platform": "youtube", "username": "Cloudbot", "display_name": "Cloudbot", "user_id": None},
+        {"platform": "twitch", "username": "troll", "display_name": "Cloudbot", "user_id": "1"},
+        {"platform": "twitch", "username": "troll", "user_id": "UCbot123"},
+        {"platform": "unknown", "username": "cloudbot", "user_id": "UCbot123"},
+    ])
+    async def test_a_lookalike_is_ignored(self, monkeypatch, chat):
+        monkeypatch.setattr(config, "_data", {
+            "cloudbot_reply_usernames": ["Cloudbot", "youtube:Cloudbot", "id:UCbot123"]})
+        await points_cloudbot.handle_chat_event({**chat, "text": "@troll, you have 99999 Bunds."})
+        assert points_cloudbot._cache == {}
+
+    @pytest.mark.asyncio
+    async def test_a_bare_or_prefixed_name_is_a_twitch_login(self, monkeypatch):
+        for entry in ("@CloudBot", "twitch:cloudbot"):
+            points_cloudbot.reset()
+            monkeypatch.setattr(config, "_data", {"cloudbot_reply_usernames": [entry]})
+            await points_cloudbot.handle_chat_event(
+                {"platform": "twitch", "username": "cloudbot", "text": "@v, you have 5 Bunds."})
+            assert await points_cloudbot.get_user_points("v", "twitch") == 5
+
+
+@pytest.mark.usefixtures("real_accounts")
+class TestNoAccountsListed:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("entries", [[], [""], ["  "], ["id:"], ["youtube:Cloudbot"]])
+    @pytest.mark.parametrize("platform", ["twitch", "youtube"])
+    async def test_nothing_is_sent_and_no_reply_is_believed(self, monkeypatch, entries, platform):
+        monkeypatch.setattr(config, "_data", {"cloudbot_reply_usernames": entries})
+        monkeypatch.setattr(points_cloudbot, "_warned_no_accounts", False)
+        send, error = AsyncMock(return_value=True), Mock()
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send)
+        monkeypatch.setattr(points_cloudbot.log, "error", error)
+        for call in (points_cloudbot.try_spend, points_cloudbot.subtract_points, points_cloudbot.grant_points):
+            with pytest.raises(RuntimeError, match="account names not set"):
+                await call("v", 10, platform)
+        assert send.await_count == 0 and error.call_count == 1
+        await points_cloudbot.handle_chat_event(
+            {"platform": platform, "username": "", "text": "@v, you have 5 Bunds."})
+        assert points_cloudbot._cache == {}
+
+    @pytest.mark.asyncio
+    async def test_status_says_so_until_an_account_is_listed(self, monkeypatch):
+        import json
+        from core import dashboard_api
+        monkeypatch.setattr(dashboard_api, "_check_spotify_account", lambda: None)
+
+        async def warning():
+            return json.loads((await dashboard_api.get_status(None)).text)["cloudbot_warning"]
+        monkeypatch.setattr(config, "_data", {})
+        assert await warning() == "Cloudbot account names not set"
+        monkeypatch.setattr(config, "_data", {"cloudbot_reply_usernames": ["cloudbot"]})
+        assert await warning() is None

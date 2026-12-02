@@ -43,6 +43,19 @@
     <key>KeepAlive</key>
     <true/>
 
+    <!-- Open files and sockets; launchd's default (256) is low for a server
+         the internet can reach. -->
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+
     <!-- stdout is thrown away: logger.py writes every line to the rotating
          logs/backend.log as well, and a stdout file here grew without limit.
          stderr is kept, because a crash traceback before logger.py runs

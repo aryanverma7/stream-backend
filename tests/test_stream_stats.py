@@ -80,14 +80,17 @@ async def test_connect_twitch_round_trip_saves_the_refresh_token(cfg):
     assert q["redirect_uri"] == ["https://hub.example/auth/twitch/callback"]
     assert q["scope"] == ["moderator:read:followers"]
     state = q["state"][0]
+    # Secure, so the test client's jar will not send it over plain HTTP by itself.
+    browser = {k: c.value for k, c in resp.cookies.items()}
+    assert browser
 
     with aioresponses(passthrough=["http://127.0.0.1"]) as m:
         m.post("https://id.twitch.tv/oauth2/token", payload={"access_token": "a", "refresh_token": "fresh"})
-        resp = await client.get(f"/auth/twitch/callback?code=c&state={state}", allow_redirects=False)
+        resp = await client.get(f"/auth/twitch/callback?code=c&state={state}", allow_redirects=False, cookies=browser)
     assert resp.status == 302 and resp.headers["Location"] == "/admin"
     assert cfg["twitch_refresh_token"] == "fresh"
 
-    resp = await client.get(f"/auth/twitch/callback?code=c&state={state}", allow_redirects=False)
+    resp = await client.get(f"/auth/twitch/callback?code=c&state={state}", allow_redirects=False, cookies=browser)
     assert resp.status == 400  # a state is good once
     await client.close()
 

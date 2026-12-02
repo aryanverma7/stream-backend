@@ -31,6 +31,7 @@ import aiohttp
 from aiohttp import web
 
 from stream import spotify
+from core import oauth_state
 from core.config import config
 from core.logger import get_logger
 
@@ -74,7 +75,7 @@ async def spotify_login(request: web.Request) -> web.Response:
     # string and Spotify accepts either, but a scope list is the one
     # parameter where an encoding disagreement costs a permission rather
     # than an error - so it is not worth relying on.
-    raise web.HTTPFound(f"{AUTHORIZE_URL}?{urlencode(params, quote_via=quote)}")
+    raise oauth_state.attach(web.HTTPFound(f"{AUTHORIZE_URL}?{urlencode(params, quote_via=quote)}"), "spotify", state)
 
 
 async def spotify_callback(request: web.Request) -> web.Response:
@@ -88,7 +89,7 @@ async def spotify_callback(request: web.Request) -> web.Response:
     state = request.query.get("state")
     if not code:
         return web.json_response({"error": "Missing code parameter"}, status=400)
-    if not state or state not in _pending_states:
+    if not state or state not in _pending_states or oauth_state.check(request, "spotify") is None:
         log.warning("Spotify callback with an unrecognized or reused state - possible CSRF, rejecting")
         return web.json_response({"error": "Invalid or expired state parameter"}, status=400)
     _pending_states.discard(state)
