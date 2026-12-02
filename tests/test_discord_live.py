@@ -371,11 +371,17 @@ class FakeGetSession(FakeSession):
         self.html = html
         self.maxres_status = maxres_status
 
-    def get(self, url):
+    def get(self, url, headers=None):
         self.posts.append(("GET", url))
+        if url.endswith("/live"):
+            self.live_headers = headers
         if url.endswith("maxresdefault.jpg"):
             return FakeResponse(self.maxres_status, "")
         return FakeResponse(200, self.html)
+
+
+def test_the_live_page_is_asked_like_a_browser_with_consent_answered():
+    assert "Mozilla" in discord_live._YT_HEADERS["User-Agent"] and "SOCS=" in discord_live._YT_HEADERS["Cookie"]
 
 
 LIVE_PAGE = '<link rel="canonical" href="https://www.youtube.com/watch?v=abcdefghijk">'
