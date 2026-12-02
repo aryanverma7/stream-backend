@@ -34,6 +34,7 @@ import secrets
 import aiohttp
 from aiohttp import web
 
+from core import oauth_state
 from core.config import config
 from core.logger import get_logger
 from stream.streamlabs_socket import start_tips_listener, stop_tips_listener
@@ -68,7 +69,7 @@ async def streamlabs_login(request: web.Request) -> web.Response:
         "state": state,
     }
     query = "&".join(f"{k}={v}" for k, v in params.items())
-    raise web.HTTPFound(f"{AUTHORIZE_URL}?{query}")
+    raise oauth_state.attach(web.HTTPFound(f"{AUTHORIZE_URL}?{query}"), "streamlabs", state)
 
 
 async def streamlabs_callback(request: web.Request) -> web.Response:
@@ -84,7 +85,7 @@ async def streamlabs_callback(request: web.Request) -> web.Response:
     if not code:
         return web.json_response({"error": "Missing code parameter"}, status=400)
 
-    if not state or state not in _pending_states:
+    if not state or state not in _pending_states or oauth_state.check(request, "streamlabs") is None:
         log.warning("Streamlabs callback received with an unrecognized or reused state - possible CSRF, rejecting")
         return web.json_response({"error": "Invalid or expired state parameter"}, status=400)
     _pending_states.discard(state)

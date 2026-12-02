@@ -643,3 +643,43 @@ async def test_a_failed_vod_share_still_completes(_env, monkeypatch):
         raise gdrive.DriveError("nope", 500)
     monkeypatch.setattr(gdrive, "share_with", boom)
     assert (await svc.vod_ready(p["id"], "vf", "agent"))["vod_status"] == "ready"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["uploading", "abandoned"])
+async def test_an_old_upload_cannot_bring_back_deleted_files(_env, status):
+    t, iid = await _started(_env)
+    db.get().execute("UPDATE iterations SET status=? WHERE id=?", (status, iid))
+    db.get().execute("UPDATE edits SET files_deleted_at=5 WHERE id=?", (t["id"],))
+    with pytest.raises(ValueError, match="files were deleted"):
+        await svc.renew_iteration_upload(iid, "video/mp4")
+    with pytest.raises(ValueError, match="files were deleted"):
+        await svc.complete_iteration_upload(iid, "fid", "x")
+    assert es.get_iteration(iid)["status"] == status
+
+
+@pytest.mark.asyncio
+async def test_files_deleted_during_the_drive_call_are_seen_after_it(_env, monkeypatch):
+    t, iid = await _started(_env)
+    real_get, real_session = gdrive.get_file, svc._upload_session
+
+    def delete():
+        db.get().execute("UPDATE edits SET files_deleted_at=5 WHERE id=?", (t["id"],))
+
+    async def get_file(*a):
+        out = await real_get(*a)
+        delete()
+        return out
+
+    async def session(*a):
+        out = await real_session(*a)
+        delete()
+        return out
+    monkeypatch.setattr(gdrive, "get_file", get_file)
+    monkeypatch.setattr(svc, "_upload_session", session)
+    with pytest.raises(ValueError, match="files were deleted"):
+        await svc.complete_iteration_upload(iid, "fid", "x")
+    db.get().execute("UPDATE edits SET files_deleted_at=NULL WHERE id=?", (t["id"],))
+    with pytest.raises(ValueError, match="files were deleted"):
+        await svc.renew_iteration_upload(iid, "video/mp4")
+    assert es.get_iteration(iid)["status"] == "uploading"

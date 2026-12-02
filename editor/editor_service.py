@@ -206,13 +206,10 @@ async def renew_iteration_upload(iteration_id, mime) -> "str | None":
     it = es.get_iteration(iteration_id)
     if it is None or it["status"] not in ("uploading", "abandoned"):
         return None
-    project_id = _project_of(it["edit_id"])
-    deletions.ensure_project_not_deleting(project_id)
-    deletions.ensure_edit_not_deleting(it["edit_id"])
+    _ensure_edit_open(it["edit_id"])
     es.ensure_kind_kept(it)
     url = await _upload_session(it, await ensure_edit_folder(it["edit_id"]), mime)
-    deletions.ensure_project_not_deleting(project_id)  # after the awaits, right before the write
-    deletions.ensure_edit_not_deleting(it["edit_id"])
+    _ensure_edit_open(it["edit_id"])  # after the awaits, right before the write
     with db.transaction() as conn:
         es.ensure_kind_kept(it)
         # updated_at restarts reconcile's 8-day abandon clock: a renewal is someone still uploading.
@@ -230,14 +227,13 @@ async def complete_iteration_upload(iteration_id, file_id, actor) -> dict:
     edit = es.get_edit(it["edit_id"])
     if edit is None:
         raise ValueError("No such video, clip or reel")
-    deletions.ensure_edit_not_deleting(it["edit_id"])
+    _ensure_edit_open(it["edit_id"])
     f = await gdrive.get_file(file_id)
     if (not edit["drive_folder_id"] or edit["drive_folder_id"] not in f.get("parents", [])
             or f.get("appProperties", {}).get("iteration_id") != str(iteration_id)
             or f.get("size") != it["size"]):
         raise ValueError("That file is not this iteration's upload")
-    deletions.ensure_project_not_deleting(edit["project_id"])  # after the await, right before the write
-    deletions.ensure_edit_not_deleting(it["edit_id"])
+    _ensure_edit_open(it["edit_id"])  # after the await, right before the write
     row, _ = es.complete_iteration(iteration_id, file_id, actor=actor)  # records iteration_ready atomically
     # Every time, not only on the transition: idempotent, so a retry after a crash here still carries over.
     editor_comments.carry_over(iteration_id)

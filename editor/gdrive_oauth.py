@@ -13,7 +13,7 @@ from urllib.parse import quote, urlencode
 import aiohttp
 from aiohttp import web
 
-from core import db
+from core import db, oauth_state
 from editor import gdrive
 from core.config import config
 from core.logger import get_logger
@@ -107,7 +107,7 @@ async def gdrive_login(request: web.Request) -> web.Response:
         "prompt": "consent",
         "state": state,
     }
-    raise web.HTTPFound(f"{gdrive.AUTH_URL}?{urlencode(params, quote_via=quote)}")
+    raise oauth_state.attach(web.HTTPFound(f"{gdrive.AUTH_URL}?{urlencode(params, quote_via=quote)}"), "gdrive", state)
 
 
 async def gdrive_callback(request: web.Request) -> web.Response:
@@ -119,7 +119,7 @@ async def gdrive_callback(request: web.Request) -> web.Response:
     state = request.query.get("state")
     if not code:
         return web.json_response({"error": "Missing code parameter"}, status=400)
-    if not state or state not in _pending_states:
+    if not state or state not in _pending_states or oauth_state.check(request, "gdrive") is None:
         log.warning("Drive callback with an unrecognized or reused state - rejecting")
         return web.json_response({"error": "Invalid or expired state parameter"}, status=400)
     del _pending_states[state]

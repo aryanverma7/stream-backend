@@ -1,6 +1,8 @@
 import asyncio
 
 import pytest
+from aiohttp import WSServerHandshakeError, web
+from aiohttp.test_utils import TestClient, TestServer
 
 from stream import widget_hub as wh
 
@@ -56,3 +58,61 @@ async def test_the_close_task_is_held_until_it_finishes():
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     assert bad.closed and wh._closing == set()
+
+
+async def hub_client():
+    hub = wh.WidgetHub()
+    app = web.Application()
+    app.router.add_get("/ws", hub.handle_connection)
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    return hub, client
+
+
+async def refused(client, url="/ws?widget=chat", ip="1.1.1.1"):
+    try:
+        ws = await client.ws_connect(url, headers={"CF-Connecting-IP": ip})
+    except WSServerHandshakeError as e:
+        return e.status == 503
+    await ws.close()
+    return False
+
+
+@pytest.mark.asyncio
+async def test_sockets_are_capped_per_client_and_in_total_and_freed_on_close(monkeypatch):
+    monkeypatch.setattr(wh, "MAX_WIDGET_SOCKETS", 3, raising=False)
+    monkeypatch.setattr(wh, "MAX_SOCKETS_PER_CLIENT", 2, raising=False)
+    hub, client = await hub_client()
+    mine = [await client.ws_connect("/ws?widget=chat", headers={"CF-Connecting-IP": "1.1.1.1"}) for _ in range(2)]
+    assert await refused(client)                       # this address is full
+    other = await client.ws_connect("/ws?widget=chat", headers={"CF-Connecting-IP": "2.2.2.2"})
+    assert await refused(client, ip="3.3.3.3")         # everything is full
+    for ws in (*mine, other):
+        await ws.close()
+    for _ in range(100):
+        if not hub._sockets:
+            break
+        await asyncio.sleep(0.01)
+    assert not hub._sockets
+    assert not await refused(client)
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_unknown_tags_are_refused_and_served_ones_are_not():
+    _, client = await hub_client()
+    assert await refused(client, "/ws")
+    assert await refused(client, "/ws?widget=junk")
+    for tag in ("roulette", "badge", "spotify", "chat", "break", "title", "stats", "pcstats"):
+        assert not await refused(client, f"/ws?widget={tag}", ip=tag), tag
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_message_closes_the_socket():
+    _, client = await hub_client()
+    ws = await client.ws_connect("/ws?widget=chat")
+    await ws.send_str("x" * 5000)
+    msg = await asyncio.wait_for(ws.receive(), 5)
+    assert msg.data == 1009
+    await client.close()

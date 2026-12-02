@@ -315,29 +315,49 @@ def _resolve_error(waiters: dict, key: tuple, error: Exception) -> None:
             future.set_exception(error)
 
 
+def _reply_accounts() -> "tuple[set, set]":
+    """
+    (Twitch logins, YouTube channel ids) Cloudbot replies from. A bare name
+    (or "twitch:name") is a Twitch login; "id:UC..." is a YouTube channel id.
+    There is no YouTube name form: anyone can take a display name there.
+    """
+    entries = [str(e).strip() for e in config.get("cloudbot_reply_usernames", []) or [] if e]
+    ids = {e[3:] for e in entries if e.startswith("id:")} - {""}
+    names = {e.lower().removeprefix("twitch:").lstrip("@") for e in entries if not e.startswith("id:")}
+    return {n for n in names if n and ":" not in n}, ids
+
+
+def accounts_configured(platform: "str | None" = None) -> bool:
+    """Any Cloudbot account at all, or (with `platform`) one whose replies on that platform can be believed:
+    a bare name for Twitch, an `id:UC...` entry for YouTube."""
+    names, ids = _reply_accounts()
+    if platform is None:
+        return bool(names or ids)
+    return bool(ids) if platform.lower() == "youtube" else bool(names)
+
+
+def _is_cloudbot(chat: dict) -> bool:
+    names, ids = _reply_accounts()
+    platform = str(chat.get("platform") or "").lower()
+    if platform == "twitch":
+        return str(chat.get("username") or "").lower().lstrip("@") in names
+    # Channel ids are case-sensitive.
+    return platform == "youtube" and chat.get("user_id") in ids
+
+
 async def handle_chat_event(chat: dict) -> None:
     """
     Registered from main.py against the parsed chat stream. Matches
     Cloudbot's replies and hands them to whoever is waiting.
 
-    Checks who sent it against `cloudbot_reply_usernames` when that list
-    is set: otherwise any viewer typing "x has successfully removed 500
-    Bunds from y." could confirm a spend that never happened, or poison
-    the balance cache. An empty list accepts any sender (the old
-    behaviour), because the bot's account name differs per channel.
-    A YouTube display name can be copied by anyone, so an entry
-    "id:<user id>" matches the sender's stable id instead (case-sensitive).
+    Only `cloudbot_reply_usernames` senders are believed (see _is_cloudbot):
+    otherwise any viewer typing "x has successfully removed 500 Bunds from
+    y." could confirm a spend that never happened, or poison the balance
+    cache.
     """
     text = chat.get("text", "")
-    if not text:
+    if not text or not _is_cloudbot(chat):
         return
-    entries = [str(n) for n in config.get("cloudbot_reply_usernames", []) or [] if n]
-    if entries:
-        ids = {e[3:] for e in entries if e.startswith("id:")}
-        names = {e.lower().lstrip("@") for e in entries if not e.startswith("id:")}
-        sender = {str(chat.get(k) or "").lower().lstrip("@") for k in ("username", "display_name")}
-        if not (sender & names or (chat.get("user_id") and chat["user_id"] in ids)):
-            return
 
     # The chat this reply arrived in decides which wallet it is about.
     # Cloudbot answers in the same chat the command was typed in, and its
@@ -409,6 +429,27 @@ async def _await_reply(waiters: dict, key: tuple, command: str):
             waiters.pop(key, None)
 
 
+_warned_no_accounts = False
+
+
+def _require_accounts(platform: "str | None" = None) -> None:
+    """
+    Refuses a write before it is sent while no reply could be believed: on
+    Twitch it would charge the viewer and then time out, and on a silent
+    platform a rejection would be missed and read as success.
+    """
+    global _warned_no_accounts
+    # Per platform: on YouTube silence is success, so with no YouTube id a rejection would be missed and read as paid.
+    if accounts_configured(platform):
+        _warned_no_accounts = False
+        return
+    if not _warned_no_accounts:
+        _warned_no_accounts = True
+        log.error(f"Cloudbot account names not set for {platform or 'any platform'} (cloudbot_reply_usernames)"
+                  " - refusing those points changes")
+    raise RuntimeError("Cloudbot account names not set")
+
+
 async def _await_write(key: tuple, command: str):
     """
     Sends a write and returns Cloudbot's confirmation - (points,
@@ -424,6 +465,7 @@ async def _await_write(key: tuple, command: str):
     like any other, so a platform that starts answering is handled
     correctly without a config change.
     """
+    _require_accounts(key[0] or default_platform())
     if writes_are_confirmed(key[0]):
         return await _await_reply(_pending_writes, key, command)
 

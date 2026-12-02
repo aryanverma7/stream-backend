@@ -18,6 +18,7 @@ from core import health_checks
 from stream import ocr_agent
 from stream import pc_stats
 from stream import points
+from stream import points_cloudbot
 from stream import roulette
 from stream import spotify
 from core.config import config
@@ -294,6 +295,11 @@ async def get_status(request: web.Request) -> web.Response:
         # Streamer.bot requires authentication for, so chat replies die.
         "streamerbot_authenticated": streamerbot.is_authenticated,
         "credit_prediction": _credit_prediction(),
+        # null when fine. A platform with no believable Cloudbot account has its points changes refused.
+        "cloudbot_warning": (
+            "Cloudbot account names not set" if not points_cloudbot.accounts_configured()
+            else "Cloudbot's YouTube id (id:UC...) not set - YouTube points changes are refused"
+            if not points_cloudbot.accounts_configured("youtube") else None),
         # What the wheel is doing, and what it last landed on. The last
         # result outlives its session on purpose: the question "which gun
         # am I being forced into" gets asked during the buy phase, by

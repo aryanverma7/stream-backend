@@ -11,11 +11,18 @@ updates, etc.) get built in their own later tasks and just call into
 broadcast()/send_to() - nothing about those payloads is decided here.
 """
 import asyncio
+from collections import Counter
 
 from aiohttp import web, WSMsgType
 from core.logger import get_logger
 
 SEND_TIMEOUT_SECONDS = 5
+
+# /ws/widgets is open to the internet and every socket costs a file descriptor, so both are capped.
+MAX_WIDGET_SOCKETS = 64
+MAX_SOCKETS_PER_CLIENT = 16
+# Every tag something broadcasts to or counts. A new widget's tag must be added here or it gets a 503.
+KNOWN_TAGS = frozenset({"roulette", "badge", "spotify", "chat", "break", "title", "stats", "pcstats"})
 
 # Close tasks in flight: the loop holds only a weak reference, so an unreferenced task can vanish mid-close.
 _closing: set = set()
@@ -30,15 +37,31 @@ class WidgetHub:
         # clients without needing to know individual connection IDs.
         self._clients: dict[str, tuple[web.WebSocketResponse, str]] = {}
         self._next_id = 0
+        # Open sockets per address. Counted apart from _clients, which drops a stalled client before it closes.
+        self._sockets: Counter = Counter()
 
-    async def handle_connection(self, request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse(heartbeat=30)
+    async def handle_connection(self, request: web.Request) -> web.StreamResponse:
+        # Widgets identify themselves via a query param, e.g. ?widget=roulette
+        tag = request.query.get("widget", "unknown")
+        address = request.headers.get("CF-Connecting-IP") or request.remote or ""
+        if (tag not in KNOWN_TAGS or sum(self._sockets.values()) >= MAX_WIDGET_SOCKETS
+                or self._sockets[address] >= MAX_SOCKETS_PER_CLIENT):
+            return web.Response(status=503, text="No widget connection available")
+        self._sockets[address] += 1  # before the first await, so a burst cannot slip past the caps
+        try:
+            return await self._serve(request, tag)
+        finally:
+            self._sockets[address] -= 1
+            if self._sockets[address] <= 0:
+                del self._sockets[address]
+
+    async def _serve(self, request: web.Request, tag: str) -> web.WebSocketResponse:
+        # Widgets send nothing meaningful, so a small message limit.
+        ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=30)
         await ws.prepare(request)
 
         self._next_id += 1
         client_id = f"widget-{self._next_id}"
-        # Widgets identify themselves via a query param, e.g. ?widget=roulette
-        tag = request.query.get("widget", "unknown")
         self._clients[client_id] = (ws, tag)
         log.info(f"Widget connected: {client_id} (tag={tag}). Total: {len(self._clients)}")
 

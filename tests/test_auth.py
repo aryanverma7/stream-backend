@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import json
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from aioresponses import aioresponses
@@ -11,7 +12,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from core import auth
-from core import db
+from core import db, oauth_state
 from core.config import config
 
 
@@ -21,9 +22,7 @@ def clean_auth_state(tmp_path, monkeypatch):
     monkeypatch.setitem(config._data, "authorized_github_usernames", ["aryan", "DualBladeX"])
     monkeypatch.setitem(config._data, "editor_github_username", "CutGuy")
     db.use_path_for_tests(tmp_path / "auth.db")
-    auth._pending_logins.clear()
     yield
-    auth._pending_logins.clear()
 
 
 def _const(resp):
@@ -41,6 +40,24 @@ def request_for(path: str, cookies: dict | None = None):
     if cookies:
         headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
     return make_mocked_request("GET", path, headers=headers)
+
+
+def callback_for(next_path="/admin", state="st"):
+    """The callback as the browser that started the login sends it."""
+    return request_for(f"/auth/callback?code=c&state={state}",
+                       {oauth_state.cookie_name("login"): oauth_state.seal("login", state, next_path)})
+
+
+def started(exc):
+    """(state, cookie value) a login redirect handed out."""
+    return (parse_qs(urlsplit(exc.location).query)["state"][0],
+            exc.cookies[oauth_state.cookie_name("login")].value)
+
+
+def remembered(exc):
+    state, cookie = started(exc)
+    return oauth_state.check(request_for(f"/auth/callback?state={state}", {oauth_state.cookie_name("login"): cookie}),
+                             "login")
 
 
 class TestSafeNextPath:
@@ -85,39 +102,50 @@ class TestLogin:
         location = caught.value.location
         assert location.startswith(auth.GITHUB_AUTHORIZE_URL)
         assert "state=" in location
-        assert len(auth._pending_logins) == 1
-        assert [p for p, _ in auth._pending_logins.values()] == ["/admin"]
+        assert remembered(caught.value) == "/admin"
 
     @pytest.mark.asyncio
     async def test_defaults_to_the_dashboard_when_no_next_is_given(self, monkeypatch):
         monkeypatch.setitem(config._data, "github_client_id", "abc123")
         monkeypatch.setitem(config._data, "public_base_url", "https://example.test")
 
-        with pytest.raises(web.HTTPFound):
+        with pytest.raises(web.HTTPFound) as caught:
             await auth.handle_login(request_for("/auth/login"))
 
-        assert [p for p, _ in auth._pending_logins.values()] == ["/admin"]
+        assert remembered(caught.value) == "/admin"
 
     @pytest.mark.asyncio
     async def test_will_not_carry_an_offsite_next_across_the_round_trip(self, monkeypatch):
         monkeypatch.setitem(config._data, "github_client_id", "abc123")
         monkeypatch.setitem(config._data, "public_base_url", "https://example.test")
 
-        with pytest.raises(web.HTTPFound):
+        with pytest.raises(web.HTTPFound) as caught:
             await auth.handle_login(request_for("/auth/login?next=https://evil.example"))
 
-        assert [p for p, _ in auth._pending_logins.values()] == ["/admin"]
+        assert remembered(caught.value) == "/admin"
 
     @pytest.mark.asyncio
-    async def test_pending_logins_do_not_grow_without_bound(self, monkeypatch):
-        monkeypatch.setitem(config._data, "github_client_id", "abc123")
-        monkeypatch.setitem(config._data, "public_base_url", "https://example.test")
+    async def test_the_state_cookie_is_short_lived_secure_httponly_and_lax(self):
+        with pytest.raises(web.HTTPFound) as caught:
+            await auth.handle_login(request_for("/auth/login"))
+        header = caught.value.cookies[oauth_state.cookie_name("login")].OutputString()
+        for part in ("Secure", "HttpOnly", "SameSite=Lax", "Max-Age=600", "Path=/"):
+            assert part in header
 
-        for _ in range(auth._MAX_PENDING_LOGINS + 5):
+    @pytest.mark.asyncio
+    async def test_a_path_too_long_for_a_cookie_falls_back_to_the_dashboard(self):
+        with pytest.raises(web.HTTPFound) as caught:
+            await auth.handle_login(request_for("/auth/login?next=/" + "a" * 5000))
+        assert remembered(caught.value) == "/admin"
+
+    @pytest.mark.asyncio
+    async def test_a_flood_of_anonymous_logins_cannot_evict_a_real_one(self):
+        with pytest.raises(web.HTTPFound) as caught:
+            await auth.handle_login(request_for("/auth/login?next=/editor"))
+        for _ in range(300):
             with pytest.raises(web.HTTPFound):
-                await auth.handle_login(request_for("/auth/login?next=/admin"))
-
-        assert len(auth._pending_logins) == auth._MAX_PENDING_LOGINS
+                await auth.handle_login(request_for("/auth/login"))
+        assert remembered(caught.value) == "/editor"
 
 
 class TestCallback:
@@ -127,12 +155,30 @@ class TestCallback:
         assert response.status == 400
 
     @pytest.mark.asyncio
-    async def test_rejects_a_state_we_never_issued(self):
-        auth._remember_login("ours", "/admin")
-        response = await auth.handle_callback(request_for("/auth/callback?code=xyz&state=theirs"))
-        assert response.status == 400
-        # The genuine pending login must survive someone else's bad callback
-        assert list(auth._pending_logins) == ["ours"]
+    async def test_rejects_a_genuine_state_from_another_browser(self):
+        """Login CSRF: the attacker starts a login and gets someone else to open its callback."""
+        with pytest.raises(web.HTTPFound) as caught:
+            await auth.handle_login(request_for("/auth/login"))
+        state, _ = started(caught.value)
+        bare = request_for(f"/auth/callback?code=c&state={state}")
+        assert (await auth.handle_callback(bare)).status == 400
+        with pytest.raises(web.HTTPFound) as victim:
+            await auth.handle_login(request_for("/auth/login"))
+        own = request_for(f"/auth/callback?code=c&state={state}",
+                          {oauth_state.cookie_name("login"): started(victim.value)[1]})
+        assert (await auth.handle_callback(own)).status == 400
+
+    @pytest.mark.parametrize("cookie", ["", "x", "x.y", "é.é", "W10." + "0" * 64,
+                                        oauth_state.seal("gdrive", "st"), oauth_state.seal("login", "st", now=0),
+                                        oauth_state.seal("login", "st")[:-1] + "!"])
+    def test_rejects_a_forged_expired_or_other_flows_cookie(self, cookie):
+        name = oauth_state.cookie_name("login")
+        assert oauth_state.check(request_for("/auth/callback?state=st", {name: cookie}), "login") is None
+
+    def test_a_non_ascii_state_is_refused_not_an_error(self):
+        request = request_for("/auth/callback?state=%C3%A9",
+                              {oauth_state.cookie_name("login"): oauth_state.seal("login", "st")})
+        assert oauth_state.check(request, "login") is None
 
     @pytest.mark.asyncio
     async def test_rejects_a_missing_code(self):
@@ -276,15 +322,15 @@ class TestSessions:
     @pytest.mark.asyncio
     async def test_the_login_cookie_is_secure_httponly_and_lax(self, monkeypatch):
         monkeypatch.setitem(config._data, "authorized_github_usernames", ["aryan"])
-        auth._remember_login("st", "/admin")
         with aioresponses() as mocked:
             mocked.post(auth.GITHUB_TOKEN_URL, payload={"access_token": "t"})
             mocked.get(auth.GITHUB_USER_URL, payload={"login": "Aryan"})
             with pytest.raises(web.HTTPFound) as caught:
-                await auth.handle_callback(request_for("/auth/callback?code=c&state=st"))
+                await auth.handle_callback(callback_for())
         header = caught.value.cookies[auth.SESSION_COOKIE_NAME].OutputString()
         for part in ("Secure", "HttpOnly", "SameSite=Lax", "Max-Age=2592000"):
             assert part in header
+        assert caught.value.cookies[oauth_state.cookie_name("login")]["max-age"] == "0"
 
 
 class TestRoles:
@@ -342,12 +388,11 @@ class TestCallbackRoles:
     async def test_the_session_carries_the_role_of_the_account(self, monkeypatch, login, role, location):
         monkeypatch.setitem(config._data, "authorized_github_usernames", ["aryan"])
         monkeypatch.setitem(config._data, "editor_github_username", "CutGuy")
-        auth._remember_login("st", "/admin")
         with aioresponses() as mocked:
             mocked.post(auth.GITHUB_TOKEN_URL, payload={"access_token": "t"})
             mocked.get(auth.GITHUB_USER_URL, payload={"login": login})
             with pytest.raises(web.HTTPFound) as caught:
-                await auth.handle_callback(request_for("/auth/callback?code=c&state=st"))
+                await auth.handle_callback(callback_for())
         assert caught.value.location == location
         token = caught.value.cookies[auth.SESSION_COOKIE_NAME].value
         found = auth.session_for(request_for("/x", {auth.SESSION_COOKIE_NAME: token}))
@@ -364,12 +409,11 @@ class TestCallbackRoles:
     async def test_an_editors_deep_link_survives_login_but_admin_does_not(self, monkeypatch, next_path, location):
         monkeypatch.setitem(config._data, "authorized_github_usernames", ["aryan"])
         monkeypatch.setitem(config._data, "editor_github_username", "CutGuy")
-        auth._remember_login("st", next_path)
         with aioresponses() as mocked:
             mocked.post(auth.GITHUB_TOKEN_URL, payload={"access_token": "t"})
             mocked.get(auth.GITHUB_USER_URL, payload={"login": "CutGuy"})
             with pytest.raises(web.HTTPFound) as caught:
-                await auth.handle_callback(request_for("/auth/callback?code=c&state=st"))
+                await auth.handle_callback(callback_for(next_path))
         assert caught.value.location == location
 
 
@@ -414,11 +458,10 @@ class TestDotSegments:
 
 class TestCallbackRefusals:
     async def _callback(self, login):
-        auth._remember_login("st", "/admin")
         with aioresponses() as mocked:
             mocked.post(auth.GITHUB_TOKEN_URL, payload={"access_token": "t"})
             mocked.get(auth.GITHUB_USER_URL, payload={"login": login})
-            return await auth.handle_callback(request_for("/auth/callback?code=c&state=st"))
+            return await auth.handle_callback(callback_for())
 
     @pytest.mark.asyncio
     async def test_a_stranger_gets_403(self, monkeypatch):
@@ -466,38 +509,3 @@ class TestHashedSessions:
         token = auth.create_session("aryan", "admin")
         await auth.handle_logout(_cookie(token))
         assert db.get().execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
-
-
-class TestPendingLoginExpiry:
-    @pytest.mark.asyncio
-    async def test_anonymous_hits_do_not_evict_an_in_flight_login(self, monkeypatch):
-        monkeypatch.setitem(config._data, "github_client_id", "abc123")
-        auth._remember_login("mine", "/admin", now=1000)
-        for i in range(32):
-            auth._remember_login(f"anon{i}", "/admin", now=1001)
-        assert "mine" in auth._pending_logins
-
-    def test_an_expired_entry_is_refused(self):
-        auth._remember_login("old", "/admin", now=0)
-        assert auth._take_login("old", now=auth.PENDING_LOGIN_MAX_AGE_SECONDS + 1) is None
-        assert "old" not in auth._pending_logins
-
-    def test_a_fresh_entry_is_returned_once(self):
-        auth._remember_login("st", "/x", now=0)
-        assert auth._take_login("st", now=5) == "/x"
-        assert auth._take_login("st", now=5) is None
-
-    def test_when_full_expired_go_before_the_oldest_live(self):
-        auth._remember_login("oldest-live", "/a", now=auth.PENDING_LOGIN_MAX_AGE_SECONDS)
-        for i in range(auth._MAX_PENDING_LOGINS - 1):
-            auth._remember_login(f"exp{i}", "/a", now=0)  # inserted later but already older
-        assert len(auth._pending_logins) == auth._MAX_PENDING_LOGINS
-        auth._remember_login("new", "/a", now=auth.PENDING_LOGIN_MAX_AGE_SECONDS + 1)
-        assert "oldest-live" in auth._pending_logins and "new" in auth._pending_logins
-
-    def test_when_full_of_live_entries_the_oldest_goes(self):
-        for i in range(auth._MAX_PENDING_LOGINS):
-            auth._remember_login(f"s{i}", "/a", now=i)
-        auth._remember_login("new", "/a", now=auth._MAX_PENDING_LOGINS)
-        assert "s0" not in auth._pending_logins and "s1" in auth._pending_logins
-        assert len(auth._pending_logins) == auth._MAX_PENDING_LOGINS

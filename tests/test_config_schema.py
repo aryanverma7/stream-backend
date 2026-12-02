@@ -13,6 +13,7 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.json"
 def test_needed_is_true_or_names_a_bool_setting():
     needed = {k: f["needed"] for k, f in FIELDS.items() if "needed" in f}
     assert needed["gdrive_refresh_token"] is True
+    assert needed["cloudbot_reply_usernames"] is True
     assert needed["discord_bot_token"] == "discord_notifications_enabled"
     for key, cond in needed.items():
         assert cond is True or FIELDS[cond]["type"] == "bool", key

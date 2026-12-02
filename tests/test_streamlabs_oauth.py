@@ -10,15 +10,17 @@ from aioresponses import aioresponses
 from unittest.mock import AsyncMock
 
 from stream import streamlabs_oauth
+from core import oauth_state
 from core.config import config
 
 
-async def make_client():
+async def make_client(state=""):
     app = web.Application()
     app.router.add_get("/auth/streamlabs/login", streamlabs_oauth.streamlabs_login)
     app.router.add_get("/auth/streamlabs/callback", streamlabs_oauth.streamlabs_callback)
     server = TestServer(app)
-    client = TestClient(server)
+    client = TestClient(server, cookies={
+        oauth_state.cookie_name("streamlabs"): oauth_state.seal("streamlabs", state)})
     await client.start_server()
     return client
 
@@ -73,7 +75,7 @@ async def test_callback_exchanges_code_for_token_using_the_exact_verified_endpoi
     streamlabs_oauth._pending_states.clear()
     streamlabs_oauth._pending_states.add("valid-state-123")
 
-    client = await make_client()
+    client = await make_client("valid-state-123")
 
     with aioresponses(passthrough=["http://127.0.0.1"]) as mocked:
         mocked.post(
@@ -146,7 +148,7 @@ async def test_callback_starts_the_tips_listener_immediately_after_connecting(mo
     streamlabs_oauth._pending_states.clear()
     streamlabs_oauth._pending_states.add("valid-state-789")
 
-    client = await make_client()
+    client = await make_client("valid-state-789")
 
     with aioresponses(passthrough=["http://127.0.0.1"]) as mocked:
         mocked.post(
@@ -184,7 +186,7 @@ async def test_callback_still_succeeds_even_if_the_tips_listener_fails_to_start(
     streamlabs_oauth._pending_states.clear()
     streamlabs_oauth._pending_states.add("valid-state-999")
 
-    client = await make_client()
+    client = await make_client("valid-state-999")
 
     with aioresponses(passthrough=["http://127.0.0.1"]) as mocked:
         mocked.post(
@@ -208,7 +210,7 @@ async def test_callback_still_succeeds_even_if_the_tips_listener_fails_to_start(
     streamlabs_oauth._pending_states.clear()
     streamlabs_oauth._pending_states.add("valid-state-456")
 
-    client = await make_client()
+    client = await make_client("valid-state-456")
 
     with aioresponses(passthrough=["http://127.0.0.1"]) as mocked:
         mocked.post(
@@ -241,10 +243,28 @@ async def test_callback_leaves_the_tips_listener_off_when_it_is_switched_off(mon
     monkeypatch.setattr(streamlabs_oauth, "start_tips_listener", mock_start)
     streamlabs_oauth._pending_states.clear()
     streamlabs_oauth._pending_states.add("st-off")
-    client = await make_client()
+    client = await make_client("st-off")
     with aioresponses(passthrough=["http://127.0.0.1"]) as mocked:
         mocked.post("https://streamlabs.com/api/v2.0/token", payload={"access_token": "t"})
         resp = await client.get("/auth/streamlabs/callback?code=c&state=st-off", allow_redirects=False)
     assert resp.status == 302
     mock_start.assert_not_called()
     await client.close()
+
+
+@pytest.mark.asyncio
+async def test_every_connect_flow_rejects_a_state_started_in_another_browser():
+    from stream import spotify_oauth, twitch_oauth
+    for module, handler in ((streamlabs_oauth, streamlabs_oauth.streamlabs_callback),
+                            (spotify_oauth, spotify_oauth.spotify_callback),
+                            (twitch_oauth, twitch_oauth.twitch_callback)):
+        module._pending_states.add("theirs")
+        app = web.Application()
+        app.router.add_get("/cb", handler)
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        resp = await client.get("/cb?code=c&state=theirs", allow_redirects=False)
+        assert resp.status == 400, module.__name__
+        assert "theirs" in module._pending_states  # refused before it was spent
+        module._pending_states.clear()
+        await client.close()

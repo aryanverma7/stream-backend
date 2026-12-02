@@ -22,8 +22,8 @@ Sessions live in the `sessions` table of the app database (db.py), so a
 power cut on the Mac Mini does not log anyone out. Each row expires
 SESSION_MAX_AGE_SECONDS after login and is deleted when found expired or on
 POST /auth/logout. Only sha256(cookie) is stored, so a copy of app.db (a
-backup, a stray file) holds no usable login. Pending logins stay in memory: one
-in flight across a restart is already handled by "start over".
+backup, a stray file) holds no usable login. A login in flight lives in a signed
+cookie in the browser that started it (oauth_state.py); nothing is kept here.
 """
 import hashlib
 import re
@@ -34,7 +34,7 @@ from urllib.parse import urlencode
 import aiohttp
 from aiohttp import web
 
-from core import db
+from core import db, oauth_state
 from core.config import config
 from core.logger import get_logger
 
@@ -109,41 +109,9 @@ def session_for(request: web.Request, now: float | None = None) -> dict | None:
         return None
     return {"username": row["username"], "role": role}
 
-# Logins in flight, keyed by the random `state` value handed to GitHub and
-# mapping to the path the person was originally trying to reach. This does
-# two jobs at once: it carries the destination across the round trip to
-# GitHub (which otherwise loses it entirely), and it is the OAuth `state`
-# CSRF check - a callback whose state we did not issue is rejected.
-# Values are (next_path, created_at).
-_pending_logins: dict[str, tuple[str, float]] = {}
-
-# A login that never completes leaves its entry behind, so entries expire and
-# the dict is capped. The cap is generous because /auth/login is open: a few
-# anonymous hits must not evict the streamer's login while he is at GitHub.
-_MAX_PENDING_LOGINS = 256
-PENDING_LOGIN_MAX_AGE_SECONDS = 600
-
-
-def _remember_login(state: str, next_path: str, now: float | None = None) -> None:
-    now = time.time() if now is None else now
-    for key, (_, created) in list(_pending_logins.items()):
-        if now - created > PENDING_LOGIN_MAX_AGE_SECONDS:
-            del _pending_logins[key]
-    while len(_pending_logins) >= _MAX_PENDING_LOGINS:
-        del _pending_logins[min(_pending_logins, key=lambda k: _pending_logins[k][1])]
-    _pending_logins[state] = (next_path, now)
-
-
-def _take_login(state: str, now: float | None = None) -> str | None:
-    """The path a login started from, once; None for a state we did not issue or one past its age."""
-    now = time.time() if now is None else now
-    entry = _pending_logins.get(state)
-    if entry is None:
-        return None
-    del _pending_logins[state]
-    return entry[0] if now - entry[1] <= PENDING_LOGIN_MAX_AGE_SECONDS else None
 
 DEFAULT_POST_LOGIN_PATH = "/admin"
+_MAX_NEXT_CHARS = 2000  # browsers drop a cookie over about 4 KB, and the path travels in one
 
 
 def _safe_next_path(candidate: str) -> str:
@@ -180,8 +148,9 @@ async def handle_login(request: web.Request) -> web.Response:
     client_id = config.get("github_client_id", "")
 
     next_path = _safe_next_path(request.query.get("next", DEFAULT_POST_LOGIN_PATH))
+    if len(next_path) > _MAX_NEXT_CHARS:
+        next_path = DEFAULT_POST_LOGIN_PATH
     state = secrets.token_urlsafe(24)
-    _remember_login(state, next_path)
 
     params = {
         "client_id": client_id,
@@ -191,7 +160,8 @@ async def handle_login(request: web.Request) -> web.Response:
     }
     # urlencode, not manual joining: redirect_uri and next_path both contain
     # characters ("/", ":") that have to be escaped to survive the round trip.
-    raise web.HTTPFound(f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}")
+    raise oauth_state.attach(web.HTTPFound(f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}"),
+                             "login", state, next_path)
 
 
 async def handle_callback(request: web.Request) -> web.Response:
@@ -199,14 +169,21 @@ async def handle_callback(request: web.Request) -> web.Response:
     if not code:
         return web.Response(status=400, text="Missing code parameter")
 
-    next_path = _take_login(request.query.get("state", ""))
+    next_path = oauth_state.check(request, "login")
     if next_path is None:
-        # Either a genuine CSRF attempt, or a stale callback: the pending
-        # logins live in memory, so a backend restart mid-login lands here
-        # too. Both cases want the same answer - start over.
-        log.warning("Rejected an OAuth callback whose state we did not issue")
+        # Another browser's state (someone trying to log this browser into their account), or a stale
+        # callback. Both cases want the same answer - start over.
+        log.warning("Rejected an OAuth callback whose state this browser did not start")
         return web.Response(status=400, text="Login session expired - visit /auth/login again")
 
+    response = await _finish_login(code, _safe_next_path(next_path))
+    oauth_state.clear(response, "login")  # whatever the outcome, this state is spent
+    if isinstance(response, web.HTTPException):
+        raise response
+    return response
+
+
+async def _finish_login(code: str, next_path: str) -> web.Response:
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
         # Exchange the code for an access token
         async with session.post(
@@ -256,7 +233,7 @@ async def handle_callback(request: web.Request) -> web.Response:
         SESSION_COOKIE_NAME, session_token, httponly=True, samesite="Lax",
         secure=True, max_age=SESSION_MAX_AGE_SECONDS,
     )
-    raise response
+    return response
 
 
 def is_authenticated(request: web.Request) -> bool:

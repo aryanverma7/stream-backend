@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 import aiohttp
 from aiohttp import web
 
+from core import oauth_state
 from core.config import config
 from core.logger import get_logger
 from stream import twitch_client
@@ -49,7 +50,7 @@ async def twitch_login(request: web.Request) -> web.Response:
         "state": state,
         "force_verify": "true",  # always show the consent screen, so the right account is picked
     }
-    raise web.HTTPFound(f"{AUTHORIZE_URL}?{urlencode(params)}")
+    raise oauth_state.attach(web.HTTPFound(f"{AUTHORIZE_URL}?{urlencode(params)}"), "twitch", state)
 
 
 async def twitch_callback(request: web.Request) -> web.Response:
@@ -61,7 +62,7 @@ async def twitch_callback(request: web.Request) -> web.Response:
     state = request.query.get("state")
     if not code:
         return web.json_response({"error": "Missing code parameter"}, status=400)
-    if not state or state not in _pending_states:
+    if not state or state not in _pending_states or oauth_state.check(request, "twitch") is None:
         log.warning("Twitch callback with an unrecognized or reused state - rejecting")
         return web.json_response({"error": "Invalid or expired state parameter"}, status=400)
     _pending_states.discard(state)

@@ -9,7 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from aioresponses import aioresponses, CallbackResult
 from urllib.parse import parse_qs, urlparse
 
-from core import db
+from core import db, oauth_state
 from editor import gdrive
 from editor import gdrive_oauth
 from core.config import config
@@ -29,11 +29,12 @@ def _env(tmp_path, monkeypatch):
     gdrive.forget_token()
 
 
-async def make_client():
+async def make_client(state="s1"):
     app = web.Application()
     app.router.add_get("/auth/gdrive/login", gdrive_oauth.gdrive_login)
     app.router.add_get("/auth/gdrive/callback", gdrive_oauth.gdrive_callback)
-    client = TestClient(TestServer(app))
+    client = TestClient(TestServer(app), cookies={
+        oauth_state.cookie_name("gdrive"): oauth_state.seal("gdrive", state)})
     await client.start_server()
     return client
 
@@ -262,3 +263,13 @@ async def test_ensure_layout_waits_for_the_shared_folder_lock(monkeypatch):
         await asyncio.sleep(0.01)
         assert not task.done()
     assert (await task)["gdrive_root"] == "x-gdrive_root"
+
+
+@pytest.mark.asyncio
+async def test_callback_rejects_a_state_started_in_another_browser():
+    gdrive_oauth._pending_states["s1"] = None
+    client = await make_client(state="someone-elses")
+    resp = await client.get("/auth/gdrive/callback?code=c&state=s1", allow_redirects=False)
+    assert resp.status == 400
+    assert "s1" in gdrive_oauth._pending_states  # the real one is not spent
+    await client.close()
