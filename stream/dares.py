@@ -157,12 +157,16 @@ async def synthesize(text: str) -> "bytes | None":
         voice = str(config.get("dare_tts_voice", "") or "").strip()
         if voice:
             args[1:1] = ["-v", voice]
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL,
                                                         stderr=asyncio.subprocess.PIPE)
             _, err = await asyncio.wait_for(proc.communicate(), TTS_TIMEOUT_SECONDS)
         except Exception as e:
-            log.warning(f"Text-to-speech failed: {e}")
+            log.warning(f"Text-to-speech failed: {type(e).__name__} {e}")
+            if proc is not None and proc.returncode is None:
+                proc.kill()  # wait_for only stops waiting; `say` itself would keep running
+                await proc.wait()
             return None
         if proc.returncode != 0 or not os.path.exists(out):
             log.warning(f"`say` exited {proc.returncode}: {err.decode(errors='replace')[:200]}")
@@ -218,7 +222,9 @@ async def submit_dare(username: str, text: str, platform: str = "twitch") -> dic
         dare_id = _state.dare["id"]
         _state.timer = asyncio.create_task(_expire_after(decision, dare_id, "pending"))
 
-    spoken = f"{username} dares you: {text}"
+    # The text was refused with brackets (check_text); a name is not checked, and a YouTube
+    # display name can carry `say`'s [[...]] commands, so they are dropped from it here.
+    spoken = f"{re.sub(r'[\[\]{}]', '', username)} dares you: {text}"
     audio = await synthesize(spoken)
     if not _state.dare or _state.dare["id"] != dare_id or _state.dare["phase"] != "pending":
         # Answered (or skipped) while the voice was rendering: chat and the
