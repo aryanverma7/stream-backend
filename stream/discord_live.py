@@ -67,7 +67,7 @@ YOUTUBE_RETRY_SECONDS = 15
 
 _state: "dict | None" = None
 # The Twitch poll's last successful answer, for the gaming-PC uploader. Memory only.
-_live = {"live": None, "checked_at": 0.0, "title": "", "title_at": 0.0}
+_live = {"live": None, "checked_at": 0.0, "title": "", "title_at": 0.0, "game": ""}
 _poll_task: "asyncio.Task | None" = None
 _announce_lock = asyncio.Lock()
 
@@ -129,7 +129,7 @@ def reset() -> None:
     """Drops the cached state. Exists for the tests."""
     global _state
     _state = None
-    _live.update(live=None, checked_at=0.0, title="", title_at=0.0)
+    _live.update(live=None, checked_at=0.0, title="", title_at=0.0, game="")
 
 
 def live_state(now: "float | None" = None) -> dict:
@@ -141,7 +141,8 @@ def live_state(now: "float | None" = None) -> dict:
     """
     now = time.time() if now is None else now
     fresh = now - _live["checked_at"] <= 3 * _poll_seconds()
-    return {"live": _live["live"] if fresh and _live["checked_at"] else None, "title": _live["title"]}
+    live = _live["live"] if fresh and _live["checked_at"] else None
+    return {"live": live, "title": _live["title"], "game": _live["game"] if live else ""}
 
 
 def last_live_title(on_date: str) -> str:
@@ -431,7 +432,7 @@ async def poll_once(stream_info=None) -> bool:
     _live.update(live=bool(info), checked_at=now)
     if not info:
         return False
-    _live.update(title=str(info.get("title", "") or ""), title_at=now)
+    _live.update(title=str(info.get("title", "") or ""), title_at=now, game=str(info.get("game_name", "") or ""))
     # Twitch hands back a templated URL; the cache-buster is because
     # Discord caches an embed image by URL, so without it every stream
     # would show the first stream's screenshot forever.

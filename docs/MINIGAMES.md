@@ -12,12 +12,21 @@ to their stakes. If nobody picked the result, everyone gets their stake back.
 |---|---|---|
 | streamer / mod | `!bet open win` | open a preset (`win`, `lane`, `die10`, `deaths`, `firsttry`, `wanted`) |
 | streamer / mod | `!bet open Top 3? \| yes \| no` | open a custom bet with 2 to 4 one-word options |
+| viewer | `!bet open win yes 500` | start a preset bet, backed by your own stake (below) |
 | viewer | `!bet yes 500` (or `!bet 1 500`) | stake points; topping up the same side is allowed |
 | anyone | `!bet` | the bet and how it stands |
 | streamer / mod | `!bet lock` | stop stakes early (the window locks the bet itself after `bet_window_seconds`) |
 | streamer / mod | `!bet result yes` | call it and pay the winners |
 | streamer / mod | `!bet +1`, `!bet -1`, `!bet finish` | counted bets (below) |
 | streamer / mod | `!bet cancel` | refund everyone |
+
+**Viewers start bets.** Any viewer can open a preset with their own stake on one side, then everyone else joins
+in. Guardrails: presets only (no custom questions on stream), at least `bet_viewer_open_min_stake` (100) on their
+side, `bet_viewer_open_cooldown_seconds` (300) between viewer-opened bets, and one bet at a time. A preset's
+`"game"` must match the Twitch category when the backend knows it (it does while Discord live announcements are
+on), so nobody opens a GTA bet during Deadlock. `bet_viewer_presets` limits which presets viewers may open, and
+`bet_viewer_open: false` turns it off. Viewers can't lock or call a bet: the screen, the buttons or a mod settles
+it, and a bet nobody settles is refunded.
 
 **Counted bets** (`deaths`, `die10`) settle themselves. Tap +1 for each death. When the count passes the line,
 the bet pays "over" right away. Tap Finish when the mission ends (or at 10:00) and it pays "under". Add your
