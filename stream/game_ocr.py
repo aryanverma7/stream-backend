@@ -172,12 +172,13 @@ def read_text(image_bytes: bytes) -> str:
     return "\n".join(texts)
 
 
-def _save_frame(event: str, image_bytes: bytes) -> "str | None":
+def _save_frame(event: str, image_bytes: bytes, folder=None) -> "str | None":
+    folder = FRAMES_DIR if folder is None else folder
     try:
-        FRAMES_DIR.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
         name = f"{time.strftime('%Y%m%d-%H%M%S')}-{event}.png"
-        (FRAMES_DIR / name).write_bytes(image_bytes)
-        frames = sorted(FRAMES_DIR.glob("*.png"))
+        (folder / name).write_bytes(image_bytes)
+        frames = sorted(folder.glob("*.png"))
         for old in frames[:-MAX_SAVED_FRAMES]:
             old.unlink(missing_ok=True)
         return name
@@ -201,7 +202,7 @@ async def process_frame(image_bytes: bytes) -> dict:
     if event is None:
         if any(mode(e) == "log" for e in bets.auto_events()) and _now() - _state.last_sample_at >= SAMPLE_EVERY_SECONDS:
             _state.last_sample_at = _now()
-            _save_frame("sample", image_bytes)
+            _save_frame("sample", image_bytes, FRAMES_DIR / "samples")  # own folder and cap: never pushes out event frames
         return {"event": None}
 
     debounce = float(config.get("gta_ocr_debounce_seconds", DEFAULT_DEBOUNCE_SECONDS))

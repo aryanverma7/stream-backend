@@ -96,7 +96,7 @@ A preset can carry its own `"auto": {"wasted": "+1", "passed": "finish"}`. Each 
 or `finish`.
 
 **`gta_ocr_mode` starts at `log`.** It spots and logs events, shows them in `/api/status` → `game_ocr`, and
-saves each matched frame to `logs/gta-ocr/` (the last 60, plus a `...-sample.png` every 30 s so a missed banner can be found too), but it never touches a bet. After a stream, look at
+saves each matched frame to `logs/gta-ocr/` (the last 60, plus a sample every 30 s in `logs/gta-ocr/samples/`, kept apart, so a missed banner can be found too), but it never touches a bet. After a stream, look at
 those frames and the log lines (`Game screen: WASTED ...`). Adjust `gta_ocr_keywords` if needed (the pass screen's
 exact words weren't public at launch). Only the events you list change, and `[]` turns one off, then set `gta_ocr_mode` to `act`. Set it to `off` to stop the watching
 entirely. The desk-panel buttons work in every mode.

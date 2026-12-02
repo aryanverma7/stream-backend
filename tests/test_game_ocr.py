@@ -215,11 +215,29 @@ async def test_log_mode_keeps_a_sample_frame_every_30s_so_misses_can_be_tuned(mo
     await game_ocr.process_frame(b"png")
     clock[0] += 10
     await game_ocr.process_frame(b"png")
-    assert len(list(game_ocr.FRAMES_DIR.glob("*-sample.png"))) == 1
+    assert len(list(game_ocr.FRAMES_DIR.glob("samples/*-sample.png"))) == 1
     clock[0] += 25
     await game_ocr.process_frame(b"png")
-    assert len(list(game_ocr.FRAMES_DIR.glob("*-sample.png"))) == 2
+    assert len(list(game_ocr.FRAMES_DIR.glob("samples/*-sample.png"))) == 2
     config._data["deadlock_ocr_mode"] = "act"  # act mode keeps no samples
     clock[0] += 60
     await game_ocr.process_frame(b"png")
-    assert len(list(game_ocr.FRAMES_DIR.glob("*-sample.png"))) == 2
+    assert len(list(game_ocr.FRAMES_DIR.glob("samples/*-sample.png"))) == 2
+
+
+@pytest.mark.asyncio
+async def test_samples_never_push_out_event_frames(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(game_ocr, "_now", lambda: clock[0])
+    monkeypatch.setattr(game_ocr.time, "strftime", lambda f: str(int(clock[0])))
+    text = ["WASTED"]
+    monkeypatch.setattr(game_ocr, "read_text", lambda b: text[0])
+    await bets.open_bet("Deaths?", ["over", "under"], counter=bets.preset_counter("deaths"),
+                        auto=bets.preset_auto("deaths"))
+    await game_ocr.process_frame(b"png")
+    text[0] = "just driving"
+    for _ in range(game_ocr.MAX_SAVED_FRAMES + 1):
+        clock[0] += 31
+        await game_ocr.process_frame(b"png")
+    assert len(list(game_ocr.FRAMES_DIR.glob("*-wasted.png"))) == 1
+    assert len(list(game_ocr.FRAMES_DIR.glob("samples/*.png"))) == game_ocr.MAX_SAVED_FRAMES
