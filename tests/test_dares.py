@@ -249,3 +249,42 @@ async def test_synthesize_without_say_is_silent(monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(dares.shutil, "which", lambda name: None)
     assert await dares.synthesize("hello") is None
+
+
+@pytest.mark.asyncio
+async def test_a_bracketed_name_is_not_spoken_as_say_commands(ledger):
+    """A YouTube display name can hold [[inpt PHON]] or [[slnc 99999]]; `say` would obey it."""
+    assert (await dares.submit_dare("[[slnc 99999]]Bob{x}", "win a 1v1", platform="twitch"))["ok"]
+    spoken = last_broadcast()["speak"]
+    assert not any(c in spoken for c in "[]{}") and "Bob" in spoken
+    assert dares.synthesize.await_args.args[0] == spoken
+
+
+@pytest.mark.asyncio
+async def test_a_say_that_times_out_is_killed(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(config, "_data", {})
+    monkeypatch.setattr(dares.shutil, "which", lambda name: "/usr/bin/say")
+    monkeypatch.setattr(dares, "TTS_TIMEOUT_SECONDS", 0.01)
+
+    class Hung:
+        returncode = None
+        killed = False
+
+        async def communicate(self):
+            await asyncio.sleep(10)
+
+        def kill(self):
+            self.killed = True
+
+        async def wait(self):
+            return -9
+
+    proc = Hung()
+
+    async def spawn(*args, **kwargs):
+        return proc
+
+    monkeypatch.setattr(dares.asyncio, "create_subprocess_exec", spawn)
+    assert await dares.synthesize("hello") is None
+    assert proc.killed
