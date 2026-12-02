@@ -21,6 +21,7 @@ from stream import points
 from stream import points_cloudbot
 from stream import bets
 from stream import dares
+from stream import game_ocr
 from stream import roulette
 from stream import spotify
 from stream import stream_stats
@@ -340,6 +341,8 @@ async def get_status(request: web.Request) -> web.Response:
         "public_url": health_checks.status(),
         # LibreHardwareMonitor on the gaming PC, which feeds the iPad desk panel.
         "pc_stats": pc_stats.status(),
+        # GTA screen events for bets (off / log / act, and what it saw last).
+        "game_ocr": game_ocr.status(),
     }, headers={"Cache-Control": "no-store"})
 
 

@@ -65,3 +65,29 @@ Without the key the desk panel looks the same as before.
 
 Stakes and a waiting dare are saved in `app.db`. If the backend restarts in the middle, they are refunded
 once Streamer.bot reconnects. If it doesn't reconnect within two minutes, the log says who is owed what.
+
+## GTA 6: settling from the screen (`stream/game_ocr.py`)
+
+GTA 6 comes from the PS5 through the capture card and Veyra, so the PC agent (pc-ocr) can screenshot it. While
+a bet that settles from the screen is open (`deaths`, `firsttry`, `wanted`), the heartbeat answer tells the
+agent to watch. It then sends the middle band of the screen about once a second. The Mac mini reads it with
+Tesseract and looks for:
+
+| Event | Default words | deaths | firsttry | wanted |
+|---|---|---|---|---|
+| wasted | WASTED | +1 | | no |
+| busted | BUSTED | | | no |
+| failed | MISSION FAILED, FAILED | | no | |
+| passed | MISSION PASSED, MISSION COMPLETE, PASSED | finish | yes | |
+
+The deaths count runs across retries: a death shows WASTED and then the Failed screen, so `failed` leaves it
+alone and only the pass settles it.
+
+A preset can carry its own `"auto": {"wasted": "+1", "passed": "finish"}`. Each action is an option name, `+1`
+or `finish`.
+
+**`gta_ocr_mode` starts at `log`.** It spots and logs events, shows them in `/api/status` → `game_ocr`, and
+saves each matched frame to `logs/gta-ocr/` (the last 60), but it never touches a bet. After a stream, look at
+those frames and the log lines (`GTA screen: WASTED ...`). Adjust `gta_ocr_keywords` if needed (the pass screen's
+exact words weren't public at launch), then set `gta_ocr_mode` to `act`. Set it to `off` to stop the watching
+entirely. The desk-panel buttons work in every mode.
