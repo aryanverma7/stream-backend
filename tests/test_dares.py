@@ -23,6 +23,7 @@ async def fresh(tmp_path, monkeypatch):
     monkeypatch.setattr(dares.widget_hub, "broadcast", AsyncMock())
     monkeypatch.setattr(minigames_common, "announce", AsyncMock())
     monkeypatch.setattr(minigames_common, "reply_in_chat", AsyncMock())
+    monkeypatch.setattr(minigames_common, "_owed_lock", asyncio.Lock())
     monkeypatch.setattr(dares, "synthesize", AsyncMock(return_value=b"RIFFfake"))
     yield
     dares._cancel_timer()
@@ -61,6 +62,11 @@ class TestCheckText:
         assert dares.check_text("badwordless dare") is None
 
 
+async def drain():
+    while minigames_common._tasks:
+        await asyncio.gather(*list(minigames_common._tasks))
+
+
 class TestFlow:
     @pytest.mark.asyncio
     async def test_submit_charges_reads_aloud_and_accept_keeps_points(self, ledger):
@@ -79,6 +85,7 @@ class TestFlow:
         _, paid = ledger
         await dares.submit_dare("a", "no peeking")
         assert (await dares.decline_dare())["ok"]
+        await drain()
         assert paid == [("a", 5000)]
         assert "points are back" in minigames_common.reply_in_chat.await_args.args[1]
 
@@ -88,6 +95,7 @@ class TestFlow:
         config._data["dare_decision_seconds"] = 0
         await dares.submit_dare("a", "melee only")
         await asyncio.sleep(0.01)
+        await drain()
         assert paid == [("a", 5000)] and dares._state.dare is None
 
     @pytest.mark.asyncio
@@ -123,6 +131,54 @@ class TestFlow:
         assert not result["ok"] and "120" in result["reason"] and dares._state.dare is None
 
 
+class TestRaces:
+    @pytest.mark.asyncio
+    async def test_timeout_and_decline_together_refund_once(self, ledger, monkeypatch):
+        _, paid = ledger
+        await dares.submit_dare("a", "one")
+
+        async def slow(*a, **k):
+            await asyncio.sleep(0.01)
+        monkeypatch.setattr(dares.widget_hub, "broadcast", slow)
+        r = await asyncio.gather(dares.decline_dare("timeout"), dares.decline_dare(), dares.accept_dare())
+        await drain()
+        assert [x["ok"] for x in r] == [True, False, False] and paid == [("a", 5000)]
+
+    @pytest.mark.asyncio
+    async def test_answered_while_the_voice_renders_is_not_announced(self, ledger, monkeypatch):
+        async def slow_voice(text):
+            await dares.decline_dare()
+            return b"RIFF"
+        monkeypatch.setattr(dares, "synthesize", slow_voice)
+        await dares.submit_dare("a", "one")
+        kinds = [c.args[0]["type"] for c in dares.widget_hub.broadcast.await_args_list]
+        assert "dare_new" not in kinds
+        minigames_common.announce.assert_not_awaited()
+
+
+class TestSafety:
+    @pytest.mark.parametrize("text", ["[[inpt PHON]] word", "[[slnc 99999]]", "hi {x}"])
+    def test_say_commands_are_refused(self, text):
+        assert dares.check_text(text) is not None
+
+    @pytest.mark.asyncio
+    async def test_disabled_dares_say_nothing(self, ledger):
+        config._data["dares_enabled"] = False
+        await dares.handle_chat_command(chat("!dare"))
+        minigames_common.reply_in_chat.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_youtube_controller_is_matched_on_channel_id_not_name(self, ledger):
+        config._data["minigame_controller_users"] = ["youtube:UCmodchannel", "youtube:somemod"]
+        await dares.submit_dare("a", "one")
+        fake = chat("!dare accept", user="somemod", platform="youtube")
+        await dares.handle_chat_command(fake)
+        assert dares._state.dare["phase"] == "pending"
+        fake["data"]["user"]["id"] = "UCmodchannel"
+        await dares.handle_chat_command(fake)
+        assert dares._state.dare["phase"] == "accepted"
+
+
 class TestAudioRoute:
     @pytest.mark.asyncio
     async def test_serves_only_the_current_token(self, ledger):
@@ -145,7 +201,8 @@ class TestRecovery:
         dares._cancel_timer()
         dares._state = dares.DareState()
         monkeypatch.setattr(minigames_common, "wait_for_chat", AsyncMock(return_value=True))
-        await dares.recover_on_startup()
+        dares.recover_on_startup()
+        await minigames_common.recover_owed()
         assert paid == [("a", 5000)]
 
     @pytest.mark.asyncio
@@ -156,7 +213,8 @@ class TestRecovery:
         dares._cancel_timer()
         dares._state = dares.DareState()
         monkeypatch.setattr(minigames_common, "wait_for_chat", AsyncMock(return_value=True))
-        await dares.recover_on_startup()
+        dares.recover_on_startup()
+        await minigames_common.recover_owed()
         assert paid == []
 
 

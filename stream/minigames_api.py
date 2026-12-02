@@ -20,6 +20,7 @@ from aiohttp import web
 from core.config import config
 from core.logger import get_logger
 from stream import bets, dares
+from stream import minigames_common as common
 from stream.widget_hub import widget_hub
 
 log = get_logger("MiniGames")
@@ -153,5 +154,8 @@ async def start() -> None:
     global _task
     if _task is None or _task.done():
         _task = asyncio.create_task(_rebroadcast_loop())
-    asyncio.create_task(bets.recover_on_startup())
-    asyncio.create_task(dares.recover_on_startup())
+    # Interrupted stakes and dares become refunds owed, then everything
+    # owed (including payouts a restart cut short) is paid once chat is up.
+    bets.recover_on_startup()
+    dares.recover_on_startup()
+    common.spawn(common.recover_owed())

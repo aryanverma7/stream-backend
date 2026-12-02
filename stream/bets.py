@@ -58,7 +58,10 @@ DEFAULT_MAX_STAKE = 5000
 DEFAULT_AUTO_CANCEL_MINUTES = 45
 MAX_OPTIONS = 4
 MAX_QUESTION_LENGTH = 100
-OPTION_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,19}$")
+# An option starts with a letter, so "!bet 1 100" can only ever mean the
+# first option, and is never one of the words the !bet command itself uses.
+OPTION_RE = re.compile(r"^[a-z][a-z0-9_-]{0,19}$")
+SUBCOMMANDS = {"open", "lock", "result", "cancel", "finish", "+1", "-1"}
 
 DEFAULT_PRESETS = {
     # Deadlock
@@ -102,9 +105,41 @@ def _now() -> float:
     return time.time()
 
 
+def option_problem(options: "list[str]") -> "str | None":
+    """Why these options cannot make a bet, or None."""
+    if not 2 <= len(options) <= MAX_OPTIONS:
+        return f"A bet needs 2 to {MAX_OPTIONS} options"
+    if len(set(options)) != len(options):
+        return "Each option has to be different"
+    for o in options:
+        if not OPTION_RE.match(o):
+            return f"Options are one word starting with a letter (letters, digits, - or _): {o!r} isn't"
+        if o in SUBCOMMANDS:
+            return f"{o!r} is a !bet command word - pick another option"
+    return None
+
+
 def presets() -> dict:
+    """
+    config's bet_presets, with any entry that could not make a working bet
+    left out (and logged), names lowercased; the built-in ones when none.
+    """
     custom = config.get("bet_presets", None)
-    return custom if isinstance(custom, dict) and custom else DEFAULT_PRESETS
+    if not isinstance(custom, dict) or not custom:
+        return DEFAULT_PRESETS
+    good = {}
+    for name, preset in custom.items():
+        if not isinstance(preset, dict) or not isinstance(preset.get("options"), list):
+            log.warning(f"bet_presets: {name!r} needs a question and an options list - skipped")
+            continue
+        options = [str(o).lower() for o in preset["options"]]
+        question = str(preset.get("question") or "").strip()
+        problem = option_problem(options) or (None if question else "no question")
+        if problem:
+            log.warning(f"bet_presets: {name!r} skipped - {problem}")
+            continue
+        good[str(name).lower()] = {**preset, "question": question, "options": options}
+    return good or DEFAULT_PRESETS
 
 
 def _window() -> int:
@@ -233,13 +268,9 @@ def parse_open_args(args: str) -> "tuple[str, list[str]] | str":
         return "The question goes before the first |"
     if len(question) > MAX_QUESTION_LENGTH:
         return f"Keep the question under {MAX_QUESTION_LENGTH} characters"
-    if not 2 <= len(options) <= MAX_OPTIONS:
-        return f"A bet needs 2 to {MAX_OPTIONS} options"
-    if len(set(options)) != len(options):
-        return "Each option has to be different"
-    bad = [o for o in options if not OPTION_RE.match(o)]
-    if bad:
-        return f"Options are one word each (letters, digits, - or _): {bad[0]!r} isn't"
+    problem = option_problem(options)
+    if problem:
+        return problem
     return question, options
 
 
@@ -299,6 +330,21 @@ async def lock_bet() -> dict:
     return {"ok": True, "bet": _snapshot()}
 
 
+def _stake_problem(key: str, option: str, amount: int) -> "str | None":
+    low, high = _limits()
+    existing = _state.stakes.get(key)
+    if existing and existing["option"] != option:
+        return f"You already bet on {existing['option']} - one side per bet"
+    already = existing["amount"] if existing else 0
+    if amount <= 0:
+        return "Bet a positive number of points"
+    if amount < low and not existing:
+        return f"Minimum bet is {low}"
+    if already + amount > high:
+        return f"Max is {high} per bet (you have {already} on it)"
+    return None
+
+
 async def place_bet(username: str, option: str, amount: int, platform: str = "twitch") -> dict:
     refusal = no_wallet_reply(platform, "bet")
     if refusal:
@@ -310,18 +356,10 @@ async def place_bet(username: str, option: str, amount: int, platform: str = "tw
         option = _state.options[int(option) - 1]
     if option not in _state.options:
         return {"ok": False, "reason": f"Pick one of: {', '.join(_state.options)}"}
-    low, high = _limits()
     key = f"{(platform or 'twitch').lower()}:{username.lower()}"
-    existing = _state.stakes.get(key)
-    if existing and existing["option"] != option:
-        return {"ok": False, "reason": f"You already bet on {existing['option']} - one side per bet"}
-    already = existing["amount"] if existing else 0
-    if amount < low and not existing:
-        return {"ok": False, "reason": f"Minimum bet is {low}"}
-    if amount <= 0:
-        return {"ok": False, "reason": "Bet a positive number of points"}
-    if already + amount > high:
-        return {"ok": False, "reason": f"Max is {high} per bet (you have {already} on it)"}
+    problem = _stake_problem(key, option, amount)
+    if problem:
+        return {"ok": False, "reason": problem}
     unreachable = common.unreachable_wallet(platform)
     if unreachable:
         return {"ok": False, "reason": unreachable}
@@ -339,9 +377,17 @@ async def place_bet(username: str, option: str, amount: int, platform: str = "tw
             return {"ok": False, "reason": "Couldn't take your points right now - try again in a moment"}
         if not paid:
             return {"ok": False, "reason": common.too_poor(amount, balance)}
+        # Everything is checked again now the points are taken: the spend
+        # awaited a chat round-trip, and this viewer's other !bet lines,
+        # a lock or a result may have landed meanwhile.
         if _state.phase != "open" or _state.id != bet_id:
-            await common.pay(username, amount, platform, "bet locked before the stake landed")
+            common.settle([{"username": username, "platform": platform, "amount": amount,
+                            "why": "bet locked before the stake landed"}])
             return {"ok": False, "reason": "Bets locked before yours landed - your points are back"}
+        problem = _stake_problem(key, option, amount)
+        if problem:
+            common.settle([{"username": username, "platform": platform, "amount": amount, "why": problem}])
+            return {"ok": False, "reason": f"{problem} - your points are back"}
         stake = _state.stakes.setdefault(key, {"username": username, "platform": platform, "option": option, "amount": 0})
         stake["amount"] += amount
         _persist()
@@ -359,8 +405,6 @@ async def bump_counter(delta: int = 1) -> dict:
     c["value"] = max(0, c["value"] + int(delta))
     _persist()
     if c["value"] > c["line"]:
-        if _state.phase == "open":
-            await lock_bet()
         return await resolve_bet(c["over"])
     await _broadcast("bet_updated")
     return {"ok": True, "bet": _snapshot()}
@@ -395,10 +439,14 @@ async def resolve_bet(winner: str) -> dict:
         "ended_at": _now(),
     }
     _state.last_result = result
-    await _broadcast("bet_resolved", winner=winner, pot=pot, refunded=refunded,
-                     top=[{"username": w["username"], "payout": w["payout"]} for w in result["winners"][:3]])
+    snapshot = _snapshot()
+    # From here to settle() there is no await: a second !bet result or a
+    # cancel arriving meanwhile finds no bet, so nobody is paid twice.
     _clear()
-    _state.payout_task = asyncio.create_task(_pay_out(payouts, result["id"]))
+    _state.payout_task = _settle(payouts, result["id"])
+    await widget_hub.broadcast({"type": "bet_resolved", **snapshot, "winner": winner, "pot": pot, "refunded": refunded,
+                                "top": [{"username": w["username"], "payout": w["payout"]} for w in result["winners"][:3]]},
+                               tag=TAG)
 
     if not stakes:
         await common.announce(f"Result: {winner.upper()}. Nobody bet this time.")
@@ -419,36 +467,38 @@ async def cancel_bet(reason: str = "cancelled") -> dict:
         return {"ok": False, "reason": "No bet is running"}
     stakes = list(_state.stakes.values())
     bet_id = _state.id
-    await _broadcast("bet_cancelled")
-    _clear()
-    _state.payout_task = asyncio.create_task(
-        _pay_out([{**s, "payout": s["amount"], "refund": True} for s in stakes], bet_id))
+    snapshot = _snapshot()
+    _clear()  # before any await - see resolve_bet
+    _state.payout_task = _settle([{**s, "payout": s["amount"], "refund": True} for s in stakes], bet_id)
+    await widget_hub.broadcast({"type": "bet_cancelled", **snapshot}, tag=TAG)
     await common.announce("Bet cancelled - every stake is being refunded.")
     log.info(f"Bet {bet_id} cancelled ({reason}), refunding {len(stakes)} stake(s)")
     return {"ok": True}
 
 
-async def _pay_out(payouts: "list[dict]", bet_id: str) -> None:
-    """One !addpoints per winner, one at a time: Cloudbot's replies are matched by order."""
-    for p in payouts:
-        why = f"bet {bet_id} {'refund' if p['refund'] else 'winnings'}"
-        await common.pay(p["username"], p["payout"], p["platform"], why)
+def _settle(payouts: "list[dict]", bet_id: str) -> asyncio.Task:
+    """Writes every payment down as owed, then pays them in the background (minigames_common.settle)."""
+    return common.settle([
+        {"username": p["username"], "platform": p["platform"], "amount": p["payout"],
+         "why": f"bet {bet_id} {'refund' if p['refund'] else 'winnings'}"}
+        for p in payouts
+    ])
 
 
-async def recover_on_startup() -> None:
-    """Refunds a bet a restart interrupted. Stakes are held for a whole match, so this is not rare."""
+def recover_on_startup() -> None:
+    """
+    A bet a restart interrupted: its stakes become refunds owed, which
+    minigames_common.recover_owed pays once chat is back. Stakes are held
+    for a whole match, so this is not rare.
+    """
     saved = common.load_state(STATE_KEY)
+    common.save_state(STATE_KEY, None)
     if not saved or not saved.get("stakes"):
-        common.save_state(STATE_KEY, None)
         return
     stakes = list(saved["stakes"].values())
     log.warning(f"Bet {saved.get('id')} was interrupted by a restart - refunding {len(stakes)} stake(s)")
-    if not await common.wait_for_chat():
-        log.error("Streamer.bot never connected, so the interrupted bet's stakes could not be refunded "
-                  f"automatically. Refund by hand: {stakes}")
-        return
-    common.save_state(STATE_KEY, None)
-    await _pay_out([{**s, "payout": s["amount"], "refund": True} for s in stakes], saved.get("id", "?"))
+    common.owe([{"username": s["username"], "platform": s["platform"], "amount": s["amount"],
+                 "why": f"bet {saved.get('id')} interrupted by a restart"} for s in stakes])
 
 
 def status() -> dict:
@@ -489,7 +539,7 @@ async def handle_chat_command(event: dict) -> None:
     reply = None
 
     if sub in ("open", "lock", "result", "cancel", "+1", "-1", "finish"):
-        if not common.is_controller(username, platform):
+        if not common.is_controller(username, platform, chat.get("user_id")):
             reply = "Only the streamer or a mod can do that"
         elif sub == "open":
             parsed = parse_open_args(parts[2] if len(parts) > 2 else "")

@@ -22,6 +22,7 @@ async def fresh(tmp_path, monkeypatch):
     monkeypatch.setattr(bets.widget_hub, "broadcast", AsyncMock())
     monkeypatch.setattr(minigames_common, "announce", AsyncMock())
     monkeypatch.setattr(minigames_common, "reply_in_chat", AsyncMock())
+    monkeypatch.setattr(minigames_common, "_owed_lock", asyncio.Lock())
     yield
     bets._clear()
 
@@ -44,8 +45,8 @@ def ledger(monkeypatch):
 
 
 async def drain():
-    if bets._state.payout_task:
-        await bets._state.payout_task
+    while minigames_common._tasks:
+        await asyncio.gather(*list(minigames_common._tasks))
 
 
 class TestPayouts:
@@ -159,21 +160,89 @@ class TestRecovery:
         bets._state.expire_task.cancel()
         bets._state = bets.BetState()  # the process died
         monkeypatch.setattr(minigames_common, "wait_for_chat", AsyncMock(return_value=True))
-        await bets.recover_on_startup()
+        bets.recover_on_startup()
+        await minigames_common.recover_owed()
         assert paid == [("a", 100)]
         assert minigames_common.load_state(bets.STATE_KEY) is None
+        assert minigames_common.owed() == []
 
     @pytest.mark.asyncio
-    async def test_no_chat_keeps_the_record(self, ledger, monkeypatch):
+    async def test_no_chat_keeps_what_is_owed_for_next_start(self, ledger, monkeypatch):
+        _, paid = ledger
         await bets.open_bet("Win?", ["yes", "no"])
         await bets.place_bet("a", "yes", 100)
         bets._state.close_task.cancel()
         bets._state.expire_task.cancel()
         bets._state = bets.BetState()
         monkeypatch.setattr(minigames_common, "wait_for_chat", AsyncMock(return_value=False))
-        await bets.recover_on_startup()
-        assert minigames_common.load_state(bets.STATE_KEY) is not None
-        minigames_common.save_state(bets.STATE_KEY, None)
+        bets.recover_on_startup()
+        await minigames_common.recover_owed()
+        assert paid == [] and len(minigames_common.owed()) == 1
+
+    @pytest.mark.asyncio
+    async def test_payout_cut_short_by_a_restart_is_finished(self, ledger, monkeypatch):
+        _, paid = ledger
+        minigames_common.owe([{"username": "a", "platform": "twitch", "amount": 50, "why": "x"},
+                              {"username": "b", "platform": "twitch", "amount": 70, "why": "x"}])
+        monkeypatch.setattr(minigames_common, "wait_for_chat", AsyncMock(return_value=True))
+        await minigames_common.recover_owed()
+        assert paid == [("a", 50), ("b", 70)] and minigames_common.owed() == []
+
+
+class TestRaces:
+    @pytest.mark.asyncio
+    async def test_two_results_at_once_pay_once(self, ledger, monkeypatch):
+        _, paid = ledger
+        await bets.open_bet("Win?", ["yes", "no"])
+        await bets.place_bet("a", "yes", 100)
+        await bets.place_bet("b", "no", 100)
+
+        async def slow_broadcast(*a, **k):
+            await asyncio.sleep(0.01)
+        monkeypatch.setattr(bets.widget_hub, "broadcast", slow_broadcast)
+        results = await asyncio.gather(bets.resolve_bet("yes"), bets.resolve_bet("yes"), bets.cancel_bet())
+        await drain()
+        assert [r["ok"] for r in results] == [True, False, False]
+        assert paid == [("a", 200)]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_stakes_respect_the_max_and_one_side(self, ledger, monkeypatch):
+        spent, paid = ledger
+
+        async def slow_spend(user, amount, platform=""):
+            await asyncio.sleep(0.01)
+            spent.append((user, amount))
+            return True, None
+        monkeypatch.setattr(bets, "try_spend", slow_spend)
+        config._data["bet_max_stake"] = 5000
+        await bets.open_bet("Win?", ["yes", "no"])
+        r = await asyncio.gather(bets.place_bet("a", "yes", 4000), bets.place_bet("a", "yes", 4000),
+                                 bets.place_bet("b", "yes", 100), bets.place_bet("b", "no", 100))
+        await drain()
+        assert bets._state.stakes["twitch:a"]["amount"] == 4000
+        assert bets._state.stakes["twitch:b"] == {"username": "b", "platform": "twitch", "option": "yes", "amount": 100}
+        assert sorted(paid) == [("a", 4000), ("b", 100)]  # the rejected ones were refunded
+        assert [x["ok"] for x in r] == [True, False, True, False]
+
+
+class TestOptions:
+    @pytest.mark.parametrize("args", ["Q? | finish | quit", "Q? | 3 | 1", "Q? | open | no"])
+    def test_command_words_and_numbers_are_not_options(self, args):
+        assert isinstance(bets.parse_open_args(args), str)
+
+    def test_broken_presets_are_skipped(self, monkeypatch):
+        config._data["bet_presets"] = {
+            "Good": {"question": "Q?", "options": ["Yes", "no"]},
+            "empty": {"question": "Q?", "options": []},
+            "noq": {"options": ["yes", "no"]},
+            "notadict": 5,
+        }
+        assert list(bets.presets()) == ["good"]
+        assert bets.parse_open_args("GOOD") == ("Q?", ["yes", "no"])
+
+    def test_all_broken_falls_back_to_built_in(self):
+        config._data["bet_presets"] = {"x": {"options": []}}
+        assert "win" in bets.presets()
 
 
 class TestChat:

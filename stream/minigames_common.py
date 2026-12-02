@@ -40,16 +40,23 @@ def _normalized(entries) -> set:
     return {(n if ":" in n else f"twitch:{n}") for n in (str(x).lower() for x in (entries or []))}
 
 
-def is_controller(username: str, platform: str = "twitch") -> bool:
+def is_controller(username: str, platform: str = "twitch", user_id: "str | None" = None) -> bool:
     """
     Who may open and settle bets and answer dares from chat.
 
     The streamer (the roulette's !agent allowlist, which defaults to the
-    channel owner) plus `minigame_controller_users`, for mods. Entries use
-    the roulette's "platform:name" form; a bare name is a Twitch login.
+    channel owner) plus `minigame_controller_users`, for mods. A bare name
+    is a Twitch login (unique, so safe to match on).
+
+    YouTube is matched on the channel id only ("youtube:UC..."), never on a
+    name: a YouTube chat name is a display name anyone can copy, and these
+    controls move points. Without an id, nobody on YouTube is a controller.
     """
-    me = f"{(platform or 'twitch').lower()}:{(username or '').lower()}"
-    if me in _normalized(config.get("minigame_controller_users", [])):
+    platform = (platform or "twitch").lower()
+    entries = _normalized(config.get("minigame_controller_users", []))
+    if platform == "youtube":
+        return bool(user_id) and f"youtube:{str(user_id).lower()}" in entries
+    if f"{platform}:{(username or '').lower()}" in entries:
         return True
     return roulette._agent_command_is_allowed(username, platform)
 
@@ -72,6 +79,73 @@ def load_state(key: str) -> "dict | None":
     except Exception:
         log.exception(f"Could not read {key}")
         return None
+
+
+# Tasks the event loop only holds weakly: kept here so one cannot be
+# collected halfway through paying people.
+_tasks: set = set()
+
+
+def spawn(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return task
+
+
+# Points owed to viewers (bet winnings, refunds) are written down BEFORE
+# any is sent and crossed off one by one, so a restart halfway through a
+# 40-winner payout finishes the job instead of forgetting it.
+OWED_KEY = "minigame_payments_owed"
+_owed_lock = asyncio.Lock()
+
+
+def owed() -> "list[dict]":
+    return (load_state(OWED_KEY) or {}).get("payments", [])
+
+
+def _save_owed(payments: "list[dict]") -> None:
+    save_state(OWED_KEY, {"payments": payments} if payments else None)
+
+
+def owe(payments: "list[dict]") -> None:
+    """Records payments ({username, platform, amount, why}) as owed. Synchronous, so callers do it before any await."""
+    payments = [p for p in payments if int(p.get("amount", 0)) > 0]
+    if payments:
+        _save_owed(owed() + payments)
+
+
+async def pay_owed() -> None:
+    """Pays everything owed, one !addpoints at a time (Cloudbot's replies are matched by order)."""
+    async with _owed_lock:
+        while True:
+            pending = owed()
+            if not pending:
+                return
+            p = pending[0]
+            await pay(p["username"], int(p["amount"]), p["platform"], p.get("why", ""))
+            # Crossed off paid or not: a failed one is logged for a human
+            # (pay() says so), and retrying it forever would block the rest.
+            remaining = owed()
+            if remaining and remaining[0] == p:
+                remaining.pop(0)
+            _save_owed(remaining)
+
+
+def settle(payments: "list[dict]") -> asyncio.Task:
+    """owe() then pay in the background."""
+    owe(payments)
+    return spawn(pay_owed())
+
+
+async def recover_owed() -> None:
+    """At startup: pays whatever a restart left owed, once chat is back."""
+    if not owed():
+        return
+    if not await wait_for_chat():
+        log.error(f"Streamer.bot never connected; still owed (kept for the next start): {owed()}")
+        return
+    await pay_owed()
 
 
 async def pay(username: str, amount: int, platform: str, why: str) -> bool:

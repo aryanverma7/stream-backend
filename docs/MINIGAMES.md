@@ -43,7 +43,7 @@ through OBS. Change the voice with `dare_tts_voice` (`say -v '?'` lists the voic
 ## Who counts as a mod
 
 The streamer (`streamlabs_channel`, or the roulette's `roulette_agent_command_users`) plus anyone in
-`minigame_controller_users`. Write `youtube:<name>` for a YouTube account. Streamer.bot does not pass chat
+`minigame_controller_users`. For YouTube, add `youtube:<channel id>` (the UC... id, never a name, because anyone can copy a YouTube name). Streamer.bot does not pass chat
 roles through, so mods have to be listed here.
 
 ## The iPad / phone buttons

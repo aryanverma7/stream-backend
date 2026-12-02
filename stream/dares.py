@@ -92,6 +92,11 @@ def check_text(text: str) -> "str | None":
         return f"Keep dares under {limit} characters"
     if _LINK_RE.search(text):
         return "No links in dares"
+    # macOS `say` obeys embedded commands written in double brackets
+    # ([[inpt PHON]] spells words by sound, [[slnc 99999]] goes quiet,
+    # [[rate 1]] drags), which would walk straight past the word filter.
+    if "[" in text or "]" in text or "{" in text or "}" in text:
+        return "No brackets in dares"
     lowered = text.lower()
     words = set(re.findall(r"[a-z0-9']+", lowered))
     for blocked in config.get("dare_blocked_words", []) or []:
@@ -115,8 +120,9 @@ def _public(d: "dict | None") -> "dict | None":
     return out
 
 
-async def _broadcast(kind: str, **extra) -> None:
-    await widget_hub.broadcast({"type": kind, "dare": _public(_state.dare), **extra}, tag=TAG)
+async def _broadcast(kind: str, dare: "dict | None" = None, **extra) -> None:
+    await widget_hub.broadcast({"type": kind, "dare": _public(dare if dare is not None else _state.dare), **extra},
+                               tag=TAG)
 
 
 def _cancel_timer() -> None:
@@ -200,7 +206,8 @@ async def submit_dare(username: str, text: str, platform: str = "twitch") -> dic
         if not paid:
             return {"ok": False, "reason": common.too_poor(price, balance)}
         if _state.dare is not None:
-            await common.pay(username, price, platform, "another dare landed first")
+            common.settle([{"username": username, "platform": platform, "amount": price,
+                            "why": "another dare landed first"}])
             return {"ok": False, "reason": "Another dare landed first - your points are back"}
         decision = int(config.get("dare_decision_seconds", DEFAULT_DECISION_SECONDS))
         _state.dare = {
@@ -213,8 +220,12 @@ async def submit_dare(username: str, text: str, platform: str = "twitch") -> dic
 
     spoken = f"{username} dares you: {text}"
     audio = await synthesize(spoken)
+    if not _state.dare or _state.dare["id"] != dare_id or _state.dare["phase"] != "pending":
+        # Answered (or skipped) while the voice was rendering: chat and the
+        # overlay have already been told how it ended.
+        return {"ok": True, "id": dare_id}
     audio_url = None
-    if audio and _state.dare and _state.dare["id"] == dare_id:
+    if audio:
         _state.audio, _state.audio_token = audio, secrets.token_urlsafe(12)
         audio_url = f"/api/public/dare-audio/{_state.audio_token}.wav"
     log.info(f"Dare {dare_id} from {username} ({platform}) for {price}: {text!r} (voice: {bool(audio_url)})")
@@ -231,8 +242,8 @@ async def _expire_after(seconds: float, dare_id: str, phase: str) -> None:
     if phase == "pending":
         await decline_dare("timeout")
     else:
-        await _broadcast("dare_cleared")
         _finish("expired")
+        await _broadcast("dare_cleared", dare=d)
 
 
 async def accept_dare() -> dict:
@@ -254,9 +265,11 @@ async def decline_dare(why: str = "declined") -> dict:
     if not d or d["phase"] != "pending":
         return {"ok": False, "reason": "No dare is waiting for an answer"}
     username, platform, price = d["username"], d["platform"], d["cost"]
-    await _broadcast("dare_declined", why=why)
+    # No await until the dare is gone and the refund written down, so a
+    # timeout and a tap landing together refund once.
     _finish(why)
-    await common.pay(username, price, platform, f"dare {why}")
+    common.settle([{"username": username, "platform": platform, "amount": price, "why": f"dare {why}"}])
+    await _broadcast("dare_declined", dare=d, why=why)
     said = "wasn't answered in time" if why == "timeout" else "was declined"
     await common.reply_in_chat(platform, f"@{username} your dare {said} - your {price} points are back")
     return {"ok": True}
@@ -267,24 +280,24 @@ async def finish_dare(success: bool) -> dict:
     if not d or d["phase"] != "accepted":
         return {"ok": False, "reason": "No accepted dare to finish"}
     outcome = "done" if success else "failed"
-    await _broadcast("dare_finished", outcome=outcome)
-    await common.announce(f"Dare {'COMPLETED' if success else 'FAILED'}: {d['text']}")
     _finish(outcome)
+    await _broadcast("dare_finished", dare=d, outcome=outcome)
+    await common.announce(f"Dare {'COMPLETED' if success else 'FAILED'}: {d['text']}")
     return {"ok": True}
 
 
-async def recover_on_startup() -> None:
-    """A dare waiting for an answer when the process stopped is refunded; an accepted one is simply dropped."""
+def recover_on_startup() -> None:
+    """
+    A dare waiting for an answer when the process stopped becomes a refund
+    owed (paid by minigames_common.recover_owed); an accepted one is dropped.
+    """
     saved = common.load_state(STATE_KEY)
     common.save_state(STATE_KEY, None)
     if not saved or saved.get("phase") != "pending":
         return
     log.warning(f"Dare {saved.get('id')} was interrupted by a restart - refunding {saved.get('username')}")
-    if not await common.wait_for_chat():
-        log.error(f"Streamer.bot never connected; refund {saved.get('cost')} points to "
-                  f"{saved.get('username')} ({saved.get('platform')}) by hand")
-        return
-    await common.pay(saved["username"], int(saved["cost"]), saved["platform"], "dare interrupted by a restart")
+    common.owe([{"username": saved["username"], "platform": saved["platform"], "amount": int(saved["cost"]),
+                 "why": "dare interrupted by a restart"}])
 
 
 def status() -> dict:
@@ -321,12 +334,14 @@ async def handle_chat_command(event: dict) -> None:
     text, username, platform = chat["text"].strip(), chat["username"], chat["platform"]
     if not username or not text.lower().startswith("!dare") or (len(text) > 5 and not text[5].isspace()):
         return
+    if not enabled():
+        return
     rest = text[5:].strip()
     sub = rest.lower()
     reply = None
     if not rest:
         reply = _status_line()
-    elif sub in CONTROL and common.is_controller(username, platform):
+    elif sub in CONTROL and common.is_controller(username, platform, chat.get("user_id")):
         if sub == "accept":
             result = await accept_dare()
         elif sub in ("decline", "skip"):

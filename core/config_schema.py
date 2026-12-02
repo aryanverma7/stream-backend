@@ -134,7 +134,7 @@ _ROWS = {
     "follower_goal_title": (_FG, "text", "Goal title", "Shown above the follower goal bar, e.g. Road to 10K."),
     "follower_goal_target": (_FG, "number", "Goal", "Twitch followers plus YouTube subscribers to reach; 0 hides the bar.", {"unit": "followers", "min": 0}),
     "pc_stats_url": (_DP, "text", "PC stats address", "LibreHardwareMonitor's data.json on the gaming PC, e.g. http://192.168.1.20:8085/data.json; empty turns the desk panel's stats off. On the PC: LHM Options > Remote Web Server > Run, and allow TCP 8085 in Windows Firewall for the private network. Leave LHM's web server password off (LAN only): this address is shown in Settings."),
-    "minigame_controller_users": (_MG, "list", "Mods who run games", "Who besides the streamer may open, lock and call bets and answer dares from chat. A bare name is a Twitch login; write youtube:<name> for a YouTube one."),
+    "minigame_controller_users": (_MG, "list", "Mods who run games", "Who besides the streamer may open, lock and call bets and answer dares from chat. A bare name is a Twitch login. For YouTube write youtube:<channel id> (UC...), never a name: YouTube names can be copied by anyone."),
     "bets_enabled": (_MG, "bool", "Bets", "Let chat bet points with !bet."),
     "bet_window_seconds": (_MG, "number", "Betting window", "How long a bet takes stakes before it locks itself.", {"unit": "seconds", "min": 10}),
     "bet_min_stake": (_MG, "number", "Smallest bet", "Least a viewer can stake.", {"unit": "points", "min": 1}),
