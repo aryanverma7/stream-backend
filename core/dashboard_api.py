@@ -16,6 +16,7 @@ from aiohttp import web
 from stream import credit_ocr
 from core import health_checks
 from stream import ocr_agent
+from stream import pc_stats
 from stream import points
 from stream import roulette
 from stream import spotify
@@ -321,9 +322,8 @@ async def get_status(request: web.Request) -> web.Response:
         # round trip out through Cloudflare and back, run on its own timer
         # so opening this panel never waits on the network.
         "public_url": health_checks.status(),
-        # Still a placeholder - OBS runs on the gaming PC and nothing here
-        # connects to it yet (Task #13's territory).
-        "obs_websocket_connected": None,
+        # LibreHardwareMonitor on the gaming PC, which feeds the iPad desk panel.
+        "pc_stats": pc_stats.status(),
     }, headers={"Cache-Control": "no-store"})
 
 
