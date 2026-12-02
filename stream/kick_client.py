@@ -90,6 +90,17 @@ async def live_viewers() -> "int | None":
     return viewers
 
 
+def _followers_from(data: dict) -> int:
+    """kick.com's v2 channel carries the count as followersCount; followers_count is there too but can be null."""
+    for key in ("followersCount", "followers_count"):
+        value = data.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+            return int(value)
+    raise KickError("no follower count in kick.com's answer")
+
+
 async def follower_count(now: "float | None" = None) -> "int | None":
     """Kick followers, asked at most every FOLLOWERS_EVERY_SECONDS. Never raises: None means unknown (no channel set,
     or kick.com refused). A failure keeps the last count until the next ask."""
@@ -107,7 +118,7 @@ async def follower_count(now: "float | None" = None) -> "int | None":
                 if resp.status >= 400:
                     raise KickError(f"HTTP {resp.status}")
                 data = await resp.json(content_type=None)
-        fresh = int(data["followers_count"])
+        fresh = _followers_from(data)
     except Exception as e:
         if not _followers_failing:
             log.warning(f"Kick followers unavailable: {type(e).__name__} {e if isinstance(e, KickError) else ''}")
