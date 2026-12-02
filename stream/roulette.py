@@ -1298,7 +1298,7 @@ def _help_message() -> str:
 
     games = ""
     if bets.enabled():
-        games += " !bet shows the open bet; !bet <option> <amount> joins it."
+        games += " !bet shows the open bet; !bet <option> <amount> joins it; !bet open <preset> <option> <amount> starts one."
     if dares.enabled():
         games += f" !dare <what> ({dares.cost()} points) dares me - refunded if I decline."
     # Deliberately does NOT start with "!". Chat replies come back down
