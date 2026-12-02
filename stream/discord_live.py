@@ -344,8 +344,15 @@ async def _youtube_thumbnail_with_wait(fetch=None, sleep=asyncio.sleep) -> str:
         waited += YOUTUBE_RETRY_SECONDS
 
 
+# A browser's headers and YouTube's "consent answered" cookie: without them YouTube can serve a consent or bot page
+# that has no canonical link, which reads as "not live".
+_YT_HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                             "Version/15.6 Safari/605.1.15",
+               "Accept-Language": "en-US,en;q=0.9", "Cookie": "SOCS=CAI"}
+
+
 async def _live_video_match(session, page: str):
-    async with session.get(page) as resp:
+    async with session.get(page, headers=_YT_HEADERS) as resp:
         html = await resp.text()
     return re.search(r'<link rel="canonical" href="https://www\.youtube\.com/watch\?v=([\w-]{11})"', html)
 

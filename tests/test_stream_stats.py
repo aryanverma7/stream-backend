@@ -114,8 +114,47 @@ async def test_subscribers_send_the_key_in_a_header_not_the_url():
         assert calls[0].kwargs["headers"]["X-goog-api-key"] == "YTKEY"
 
 
+UPLOADS = "https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=UU1&maxResults=10"
+
+
+@pytest.fixture(autouse=True)
+def _known_uploads(monkeypatch):
+    monkeypatch.setattr(youtube_client, "_uploads", ("UC1", "UU1"))
+
+
+def _uploads(m, *ids, live=None):
+    m.get(UPLOADS, payload={"items": [{"contentDetails": {"videoId": i}} for i in ids]})
+    if ids:
+        m.get(f"https://www.googleapis.com/youtube/v3/videos?part=snippet&id={','.join(ids)}",
+              payload={"items": [{"id": i, "snippet": {"liveBroadcastContent": "live" if i == live else
+                                                        ("upcoming" if i == "upcomingxxx" else "none")}} for i in ids]})
+
+
 @pytest.mark.asyncio
-async def test_live_viewers_zero_when_not_live_and_the_page_is_not_refetched(monkeypatch):
+async def test_the_live_broadcast_is_found_from_uploads_not_a_scheduled_one(monkeypatch):
+    page = AsyncMock(return_value="upcomingxxx")  # /live pointing at a scheduled stream
+    monkeypatch.setattr(discord_live, "youtube_live_video_id", page)
+    with aioresponses() as m:
+        _uploads(m, "upcomingxxx", "livelivelive", "oldvideo123", live="livelivelive")
+        m.get("https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&id=livelivelive",
+              payload={"items": [{"liveStreamingDetails": {"concurrentViewers": "31"}}]})
+        assert await youtube_client.live_viewers(now=1000) == 31
+    page.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_with_nothing_live_in_uploads_the_live_page_is_still_asked(monkeypatch):
+    monkeypatch.setattr(discord_live, "youtube_live_video_id", AsyncMock(return_value="abcdefghijk"))
+    with aioresponses() as m:
+        _uploads(m, "oldvideo123")
+        m.get("https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&id=abcdefghijk",
+              payload={"items": [{"liveStreamingDetails": {"concurrentViewers": "5"}}]})
+        assert await youtube_client.live_viewers(now=1000) == 5
+
+
+@pytest.mark.asyncio
+async def test_live_viewers_zero_when_not_live_and_the_page_is_not_refetched(monkeypatch, cfg):
+    cfg["youtube_channel_id"] = ""
     lookup = AsyncMock(return_value="")
     monkeypatch.setattr(discord_live, "youtube_live_video_id", lookup)
     assert await youtube_client.live_viewers(now=1000) == 0
@@ -124,7 +163,8 @@ async def test_live_viewers_zero_when_not_live_and_the_page_is_not_refetched(mon
 
 
 @pytest.mark.asyncio
-async def test_live_viewers_read_concurrent_viewers(monkeypatch):
+async def test_live_viewers_read_concurrent_viewers(monkeypatch, cfg):
+    cfg["youtube_channel_id"] = ""
     monkeypatch.setattr(discord_live, "youtube_live_video_id", AsyncMock(return_value="abcdefghijk"))
     with aioresponses() as m:
         m.get("https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&id=abcdefghijk",
