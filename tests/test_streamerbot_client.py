@@ -155,16 +155,19 @@ async def test_subscribe_asks_for_the_chat_events_by_default():
 
 
 @pytest.mark.asyncio
-async def test_subscribe_honours_a_configured_event_set(monkeypatch):
+async def test_a_configured_event_set_adds_to_the_chat_events(monkeypatch):
+    """A Settings value saved before Kick existed (Twitch + YouTube only) silently dropped Kick chat."""
     from core.config import config
 
-    monkeypatch.setitem(config._data, "streamerbot_subscribe_events", {"Twitch": ["Cheer"]})
+    monkeypatch.setitem(config._data, "streamerbot_subscribe_events",
+                        {"Twitch": ["ChatMessage", "Cheer"], "YouTube": ["Message"], "Other": "Thing", "Bad": 5})
     client = streamerbot_client.StreamerBotClient()
     ws = AsyncMock()
 
     await client._subscribe(ws)
 
-    assert ws.send_json.await_args.args[0]["events"] == {"Twitch": ["Cheer"]}
+    assert ws.send_json.await_args.args[0]["events"] == {
+        "Twitch": ["ChatMessage", "Cheer"], "YouTube": ["Message"], "Kick": ["ChatMessage"], "Other": ["Thing"]}
 
 
 @pytest.mark.asyncio

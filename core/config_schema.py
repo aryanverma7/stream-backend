@@ -47,7 +47,7 @@ _ROWS = {
     "streamerbot_ws_password": (_SB, "secret", "WebSocket password", "Password for Streamer.bot's WebSocket authentication.", {"needed": True}),
     "streamerbot_send_as_bot": (_SB, "bool", "Send chat as bot", "Send chat replies from the bot account instead of the broadcaster."),
     "streamerbot_log_raw_chat": (_SB, "bool", "Log raw chat events", "Write every whole chat event to the log, to learn what a Streamer.bot build sends."),
-    "streamerbot_subscribe_events": (_SB, "json", "Subscribed events", "Streamer.bot events to subscribe to, per platform."),
+    "streamerbot_subscribe_events": (_SB, "json", "Subscribed events", "Extra Streamer.bot events to subscribe to, per platform. Twitch, YouTube and Kick chat are always subscribed."),
     "streamlabs_client_id": (_TY, "text", "Streamlabs client ID", "Client ID of the Streamlabs OAuth app."),
     "streamlabs_client_secret": (_TY, "secret", "Streamlabs client secret", "Client secret of the Streamlabs OAuth app."),
     "streamlabs_redirect_uri": (_TY, "text", "Streamlabs redirect URI", "OAuth callback URL registered with the Streamlabs app."),

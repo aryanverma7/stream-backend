@@ -78,6 +78,23 @@ DEFAULT_SUBSCRIPTIONS = {
     "Kick": ["ChatMessage"],
 }
 
+def subscriptions(configured) -> dict:
+    """
+    The chat events plus whatever Settings adds. Never replaces them: a value saved before
+    Kick was added listed only Twitch and YouTube, and Kick chat then never arrived.
+    """
+    out = {k: list(v) for k, v in DEFAULT_SUBSCRIPTIONS.items()}
+    if isinstance(configured, dict):
+        for source, names in configured.items():
+            if isinstance(names, str):
+                names = [names]
+            elif not isinstance(names, list):
+                log.warning(f"streamerbot_subscribe_events: {source!r} needs a list of event names; ignored")
+                continue
+            out[str(source)] = list(dict.fromkeys(out.get(str(source), []) + [str(n) for n in names]))
+    return out
+
+
 # Event type names that mean "somebody said something in chat", across the
 # platforms above.
 CHAT_EVENT_TYPES = {"ChatMessage", "Message"}
@@ -577,7 +594,7 @@ class StreamerBotClient:
         })
 
     async def _subscribe(self, ws) -> None:
-        events = config.get("streamerbot_subscribe_events", DEFAULT_SUBSCRIPTIONS)
+        events = subscriptions(config.get("streamerbot_subscribe_events"))
         request_id = _next_request_id("subscribe")
         log.info(f"Subscribing to Streamer.bot events: {events}")
         await ws.send_json({"request": "Subscribe", "id": request_id, "events": events})
