@@ -306,6 +306,20 @@ async def test_followers_are_read_and_asked_at_most_every_10_minutes(fresh_follo
         assert sum(len(v) for v in m.requests.values()) == 1
 
 
+@pytest.mark.parametrize("body,count", [
+    ({"followersCount": 321, "followers_count": None}, 321),
+    ({"followers_count": "45"}, 45),
+    ({"followersCount": "1200"}, 1200),
+])
+def test_the_follower_count_is_read_from_either_field(body, count):
+    assert kick_client._followers_from(body) == count
+
+
+def test_a_null_follower_count_is_an_error_not_zero():
+    with pytest.raises(kick_client.KickError):
+        kick_client._followers_from({"followers_count": None})
+
+
 @pytest.mark.asyncio
 async def test_a_refused_follower_read_keeps_the_last_count_and_logs_once(fresh_followers, monkeypatch):
     monkeypatch.setattr(config, "_data", {"kick_channel": "dualbladex"})
