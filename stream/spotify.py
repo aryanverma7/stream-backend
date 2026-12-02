@@ -70,7 +70,7 @@ import aiohttp
 
 from core.config import config
 from core.logger import get_logger
-from stream.points import UnknownUser, UnusableName, grant_points, try_spend
+from stream.points import UnknownUser, UnusableName, grant_points, no_wallet_reply, try_spend
 
 log = get_logger("Spotify")
 
@@ -552,6 +552,9 @@ async def request_song(username: str, query: str, platform: str = "twitch") -> d
         return {"ok": False, "reason": "Song requests are switched off right now"}
     if not is_configured():
         return {"ok": False, "reason": "Song requests aren't set up yet"}
+    refusal = no_wallet_reply(platform, "song") if request_cost() > 0 else None
+    if refusal:
+        return {"ok": False, "reason": refusal}
     if not query.strip():
         return {"ok": False, "reason": f"Give me a song - !song <name or Spotify link> (costs {request_cost()} points)"}
 

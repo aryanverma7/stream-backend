@@ -15,7 +15,7 @@ SECRET_MASK = "•" * 8
 FIELD_TYPES = ("number", "text", "bool", "list", "table", "json", "secret")
 SECTIONS = [
     "Streamer.bot", "Points (Cloudbot)", "Roulette", "Credit OCR", "Spotify",
-    "Rank (!rank)", "Greeter", "Discord go-live", "Twitch & YouTube",
+    "Rank (!rank)", "Greeter", "Discord go-live", "Twitch, YouTube & Kick",
     "Break screen", "Login & site", "Editor app", "Follower goal", "Desk panel", "Other",
 ]
 
@@ -127,6 +127,9 @@ _ROWS = {
     "twitch_user_access_token": (_TY, "secret", "Twitch user token", "Twitch user access token for channel queries."),
     "twitch_channel": (_TY, "text", "Twitch channel", "Twitch channel name, used for live checks and the embed.", {"needed": True}),
     "twitch_refresh_token": (_TY, "secret", "Twitch refresh token", "Written by Connect Twitch; lets the follower goal read the follower count."),
+    "kick_channel": (_TY, "text", "Kick channel", "Kick channel name as in its link (the slug), for the viewer count."),
+    "kick_client_id": (_TY, "text", "Kick client ID", "Client ID of the Kick app (Kick > Settings > Developer)."),
+    "kick_client_secret": (_TY, "secret", "Kick client secret", "Client secret of the Kick app."),
     "youtube_api_key": (_TY, "secret", "YouTube API key", "YouTube Data API v3 key (not the Drive key) for subscriber and live viewer counts."),
     "follower_goal_title": (_FG, "text", "Goal title", "Shown above the follower goal bar, e.g. Road to 10K."),
     "follower_goal_target": (_FG, "number", "Goal", "Twitch followers plus YouTube subscribers to reach; 0 hides the bar.", {"unit": "followers", "min": 0}),

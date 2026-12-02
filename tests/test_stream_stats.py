@@ -145,6 +145,7 @@ async def test_snapshot_marks_failures_null_and_offline_zero(monkeypatch):
     assert snap == {"type": "stream_stats",
                     "twitch": {"viewers": 0, "followers": None},
                     "youtube": {"viewers": 12, "subscribers": 340},
+                    "kick_viewers": None,
                     "goal": {"title": "Road to 1K", "target": 1000}}
 
 

@@ -39,7 +39,7 @@ import time
 from stream import credit_ocr
 from core.config import config
 from core.logger import get_logger
-from stream.points import UnknownUser, UnusableName, grant_points, try_spend
+from stream.points import UnknownUser, UnusableName, grant_points, no_wallet_reply, try_spend
 from stream.streamerbot_client import parse_chat_message, streamerbot
 from stream.widget_hub import widget_hub
 
@@ -625,6 +625,9 @@ async def trigger_roulette(username: str, platform: str = "twitch") -> dict:
     in the chat the trigger came from; it defaults to Twitch, which is
     where every existing caller speaks.
     """
+    refusal = no_wallet_reply(platform, "roulette")
+    if refusal:
+        return {"ok": False, "reason": refusal}
     if _state.is_active:
         return {"ok": False, "reason": "A roulette is already in progress"}
     if is_on_cooldown():
@@ -740,6 +743,9 @@ async def _open_session(username: str, platform: str, cost: int) -> dict:
 
 async def vote(username: str, weapon: str, platform: str = "twitch") -> dict:
     weapon = weapon.lower()
+    refusal = no_wallet_reply(platform, weapon) if weapon in WEAPONS else None
+    if refusal:
+        return {"ok": False, "reason": refusal}
     if not _state.is_active:
         return {"ok": False, "reason": "No roulette is currently active"}
     if weapon not in WEAPONS:
@@ -1190,6 +1196,11 @@ async def handle_chat_command(event: dict):
         # the one command a viewer needs to be able to reach at any time,
         # since it's the only way they find out !roulette exists at all.
         await _reply_in_chat(platform, _help_message())
+    elif no_wallet_reply(platform, command):
+        # Nobody here can vote, so an unknown word is not a mistaken vote. Cloudbot answers
+        # !points on the other platforms; here nothing would.
+        if command == "points":
+            await _reply_in_chat(platform, f"@{username} {no_wallet_reply(platform, command)}")
     elif command and _state.is_active and len(text.split()) == 1:
         # Only treated as a likely mistaken vote attempt (worth feedback)
         # while a session is actually active - otherwise, an unrelated

@@ -58,6 +58,26 @@ class UnusableName(UnknownUser):
     A subclass of UnknownUser so a caller that only knows that one still charges nothing."""
 
 
+class NoWallet(Exception):
+    """Cloudbot does not run on this platform, so nobody there has points."""
+
+
+NO_WALLET_PLATFORMS = {"kick"}
+
+
+def no_wallet_reply(platform: str, command: str) -> "str | None":
+    """What a viewer on a platform without points is told, or None where points exist."""
+    if (platform or "").lower() in NO_WALLET_PLATFORMS:
+        return f"Points live on Twitch & YouTube - use !{command} there"
+    return None
+
+
+def _require_wallet(platform: str) -> None:
+    """The backstop: no !addpoints/!removepoints is ever posted where Cloudbot cannot answer."""
+    if (platform or "").lower() in NO_WALLET_PLATFORMS:
+        raise NoWallet(f"no points on {platform}")
+
+
 _grant_lock = asyncio.Lock()
 
 # The same protection for spends. Cloudbot's spend never reads before it
@@ -79,6 +99,7 @@ async def get_user_points(username: str, platform: str = "") -> int:
     about someone else. Nothing that charges points may depend on this -
     use try_spend(), which needs no read.
     """
+    _require_wallet(platform)
     return await points_cloudbot.get_user_points(username, platform)
 
 
@@ -87,6 +108,7 @@ async def subtract_points(username: str, amount: int, platform: str = "") -> Non
     Decrement, without the grant lock: this is not a read-modify-write, so
     it has nothing to interleave (see _grant_lock's comment).
     """
+    _require_wallet(platform)
     return await points_cloudbot.subtract_points(username, amount, platform)
 
 
@@ -115,6 +137,7 @@ async def try_spend(username: str, amount: int, platform: str = "") -> "tuple[bo
     (points_cloudbot.try_spend). Folding both steps into one call is what
     lets the ledger answer the question the only way it can.
     """
+    _require_wallet(platform)
     async with _spend_lock:
         try:
             return await points_cloudbot.try_spend(username, amount, platform)
@@ -138,6 +161,7 @@ async def grant_points(username: str, amount: int, platform: str = "") -> "int |
     total back. Callers must render that as "granted", not as a balance of
     zero.
     """
+    _require_wallet(platform)
     async with _grant_lock:
         try:
             return await points_cloudbot.grant_points(username, amount, platform)

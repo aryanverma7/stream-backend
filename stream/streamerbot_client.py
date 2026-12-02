@@ -45,6 +45,7 @@ import base64
 import hashlib
 import itertools
 import json
+import re
 import time
 from collections import deque
 
@@ -74,6 +75,7 @@ HEARTBEAT_SECONDS = 20
 DEFAULT_SUBSCRIPTIONS = {
     "Twitch": ["ChatMessage"],
     "YouTube": ["Message"],
+    "Kick": ["ChatMessage"],
 }
 
 # Event type names that mean "somebody said something in chat", across the
@@ -94,7 +96,7 @@ SENT_MESSAGE_TTL_SECONDS = 30
 # !help text is 269 characters, which is why it worked on Twitch and
 # vanished on YouTube while shorter replies from the same code path
 # arrived fine.
-PLATFORM_MESSAGE_LIMITS = {"twitch": 500, "youtube": 200}
+PLATFORM_MESSAGE_LIMITS = {"twitch": 500, "youtube": 200, "kick": 500}
 # Used for a platform not listed above. The lower number, deliberately -
 # a reply split into two is a cosmetic problem, a reply silently dropped
 # is the bug this exists to stop.
@@ -197,8 +199,8 @@ def parse_chat_message(event: dict) -> "dict | None":
     not fail loudly - it just means no command ever fires, which is
     indistinguishable from "nobody used the command."
     """
-    envelope = event.get("event", {})
-    if envelope.get("type") not in CHAT_EVENT_TYPES:
+    envelope = event.get("event")
+    if not isinstance(envelope, dict) or envelope.get("type") not in CHAT_EVENT_TYPES:
         return None
 
     data = event.get("data", {})
@@ -207,10 +209,11 @@ def parse_chat_message(event: dict) -> "dict | None":
 
     user = data.get("user") if isinstance(data.get("user"), dict) else {}
     legacy = data.get("message") if isinstance(data.get("message"), dict) else {}
+    sender = data.get("sender") if isinstance(data.get("sender"), dict) else {}  # Kick's own webhook shape
 
     username = _first_string(user, "login", "name", "displayName") or _first_string(
         legacy, "username", "displayName"
-    )
+    ) or _first_string(sender, "username")
     display_name = (
         _first_string(user, "name", "displayName")
         or _first_string(legacy, "displayName", "username")
@@ -221,7 +224,7 @@ def parse_chat_message(event: dict) -> "dict | None":
     if not text and isinstance(data.get("message"), str):
         text = data["message"]
     if not text:
-        text = _first_string(legacy, "message", "text")
+        text = _first_string(legacy, "message", "text") or _first_string(data, "content")
 
     # The platform lives on the envelope (`event.source`) in every current
     # build. The nested lookup is the older shape this module first read.
@@ -229,20 +232,56 @@ def parse_chat_message(event: dict) -> "dict | None":
         data.get("source", {}).get("platform") if isinstance(data.get("source"), dict) else None
     )
 
-    user_id = next((v for v in (user.get("id"), legacy.get("userId"), legacy.get("userID"), data.get("userId"))
+    user_id = next((v for v in (user.get("id"), legacy.get("userId"), legacy.get("userID"), data.get("userId"),
+                                sender.get("id"), sender.get("user_id"))
                     if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v)), None)
 
+    platform = str(platform).lower() if platform else "unknown"
+    emotes = _parse_emotes(data, platform)
+    if platform == "kick":
+        if not username or not text:
+            return None  # a shape we do not know
+        text, tagged = _kick_emote_tags(text)
+        emotes = tagged or emotes
+
     return {
-        "platform": str(platform).lower() if platform else "unknown",
+        "platform": platform,
         "username": username,
         "display_name": display_name,
         "text": text,
-        "emotes": _parse_emotes(data),
+        "emotes": emotes,
         "user_id": str(user_id) if user_id is not None else None,
     }
 
 
-def _parse_emotes(data: dict) -> list:
+_KICK_EMOTE_RE = re.compile(r"\[emote:(\d+):([^\]\s]+)\]")
+
+
+def _kick_emote_tags(text: str) -> "tuple[str, list]":
+    """
+    Kick writes emotes into the text as [emote:<id>:<name>]. Returns the text
+    with each tag replaced by its name, and the emotes. Offsets count UTF-16
+    units with an inclusive end, because the overlays slice JavaScript strings.
+    """
+    out, length, pos, emotes = [], 0, 0, []
+
+    def add(piece: str) -> None:
+        nonlocal length
+        out.append(piece)
+        length += len(piece.encode("utf-16-le", "surrogatepass")) // 2
+
+    for m in _KICK_EMOTE_RE.finditer(text):
+        add(text[pos:m.start()])
+        start = length
+        add(m[2])
+        emotes.append({"name": m[2], "url": f"https://files.kick.com/emotes/{m[1]}/fullsize",
+                       "start": start, "end": length - 1})
+        pos = m.end()
+    add(text[pos:])
+    return "".join(out), emotes
+
+
+def _parse_emotes(data: dict, platform: str = "") -> list:
     """
     Whatever emote data the payload happens to carry, as a list of
     {name, url, start, end}.
@@ -260,6 +299,8 @@ def _parse_emotes(data: dict) -> list:
     worse than a word.
     """
     raw = data.get("emotes")
+    if platform == "kick" and not raw:
+        raw = data.get("parts")  # Streamer.bot's Kick event: emote parts carry text + imageUrl
     if not isinstance(raw, list):
         return []
 
@@ -269,7 +310,7 @@ def _parse_emotes(data: dict) -> list:
             continue
         url = _first_string(item, "imageUrl", "url", "image")
         name = _first_string(item, "name", "text", "code")
-        if not url:
+        if not url and platform != "kick":
             # Twitch ships an id and no URL on some builds; the CDN path
             # is documented and stable, so this one is a formula rather
             # than a guess.
