@@ -247,9 +247,15 @@ class TestOptions:
 
 class TestChat:
     @pytest.mark.asyncio
-    async def test_viewer_cannot_open(self, ledger):
-        await bets.handle_chat_command(chat("!bet open win", user="rando"))
+    async def test_viewer_cannot_open_when_switched_off(self, ledger):
+        config._data["bet_viewer_open"] = False
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="rando"))
         assert bets._state.phase is None
+        assert "streamer or a mod" in minigames_common.reply_in_chat.await_args.args[1]
+
+    @pytest.mark.asyncio
+    async def test_viewer_cannot_lock_or_call_it(self, ledger):
+        await bets.handle_chat_command(chat("!bet result yes", user="rando"))
         assert "streamer or a mod" in minigames_common.reply_in_chat.await_args.args[1]
 
     @pytest.mark.asyncio
@@ -324,3 +330,75 @@ class TestCounter:
     async def test_plain_bet_has_no_counter(self, ledger):
         await bets.open_bet("Win?", ["yes", "no"])
         assert not (await bets.bump_counter(1))["ok"]
+
+
+class TestViewerOpen:
+    @pytest.mark.asyncio
+    async def test_a_viewer_opens_a_preset_with_their_own_stake_and_others_join(self, ledger):
+        spent, _ = ledger
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="rando"))
+        assert bets._state.phase == "open" and bets._state.auto == {"victory": "yes", "defeat": "no"}
+        assert spent == [("rando", 500)]
+        await bets.handle_chat_command(chat("!bet no 300", user="other"))
+        assert bets.pools()["no"]["total"] == 300 and bets.pools()["yes"]["total"] == 500
+
+    @pytest.mark.asyncio
+    async def test_needs_a_side_and_a_big_enough_stake(self, ledger):
+        await bets.handle_chat_command(chat("!bet open win", user="rando"))
+        assert "!bet open win <yes/no>" in minigames_common.reply_in_chat.await_args.args[1]
+        await bets.handle_chat_command(chat("!bet open win yes 50", user="rando"))
+        assert "at least 100" in minigames_common.reply_in_chat.await_args.args[1]
+        assert bets._state.phase is None
+
+    @pytest.mark.asyncio
+    async def test_only_presets_no_custom_questions(self, ledger):
+        await bets.handle_chat_command(chat("!bet open Am I bad? | yes | no", user="rando"))
+        assert bets._state.phase is None
+        assert "Open one of these" in minigames_common.reply_in_chat.await_args.args[1]
+
+    @pytest.mark.asyncio
+    async def test_viewer_presets_limits_which_ones(self, ledger):
+        config._data["bet_viewer_presets"] = ["win"]
+        await bets.handle_chat_command(chat("!bet open lane yes 500", user="rando"))
+        assert bets._state.phase is None
+        assert "Open one of these: win" in minigames_common.reply_in_chat.await_args.args[1]
+
+    @pytest.mark.asyncio
+    async def test_wrong_game_is_refused_when_the_category_is_known(self, ledger, monkeypatch):
+        monkeypatch.setattr(bets, "_current_game", lambda: "deadlock")
+        await bets.handle_chat_command(chat("!bet open deaths over 500", user="rando"))
+        assert bets._state.phase is None
+        assert "Grand Theft Auto" in minigames_common.reply_in_chat.await_args.args[1]
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="rando"))
+        assert bets._state.phase == "open"
+
+    @pytest.mark.asyncio
+    async def test_cooldown_between_viewer_bets(self, ledger, monkeypatch):
+        clock = [1000.0]
+        monkeypatch.setattr(bets, "_now", lambda: clock[0])
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="rando"))
+        await bets.cancel_bet("test")
+        clock[0] += 60
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="other"))
+        assert bets._state.phase is None
+        assert "Next viewer bet in" in minigames_common.reply_in_chat.await_args.args[1]
+        clock[0] += 300
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="other"))
+        assert bets._state.phase == "open"
+
+    @pytest.mark.asyncio
+    async def test_mods_skip_the_cooldown(self, ledger, monkeypatch):
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="rando"))
+        await bets.cancel_bet("test")
+        await bets.handle_chat_command(chat("!bet open win", user="dualbladex"))
+        assert bets._state.phase == "open"
+
+    @pytest.mark.asyncio
+    async def test_a_failed_opening_stake_closes_the_empty_bet(self, ledger, monkeypatch):
+        async def broke(user, amount, platform=""):
+            return False, 20
+        monkeypatch.setattr(bets, "try_spend", broke)
+        await bets.handle_chat_command(chat("!bet open win yes 500", user="rando"))
+        assert bets._state.phase is None
+        assert bets.viewer_open_problem("win") is None  # no cooldown from a failed opening
+        assert bets.viewer_open_problem("win") is None  # no cooldown from a failed opening

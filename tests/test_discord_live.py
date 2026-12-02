@@ -199,7 +199,7 @@ async def _offline_info(_channel):
 
 def test_live_state_none_before_any_check(monkeypatch, tmp_path):
     _enable(monkeypatch, tmp_path)
-    assert discord_live.live_state() == {"live": None, "title": ""}
+    assert discord_live.live_state() == {"live": None, "title": "", "game": ""}
 
 
 @pytest.mark.asyncio
@@ -207,7 +207,7 @@ async def test_live_state_true_after_live_poll(monkeypatch, tmp_path):
     _enable(monkeypatch, tmp_path)
     monkeypatch.setattr(discord_live, "announce", _recording_announce(FakeSession()))
     await discord_live.poll_once(stream_info=_live_info)
-    assert discord_live.live_state() == {"live": True, "title": "Ranked grind"}
+    assert discord_live.live_state() == {"live": True, "title": "Ranked grind", "game": "VALORANT"}
 
 
 @pytest.mark.asyncio
@@ -228,7 +228,7 @@ async def test_live_state_false_after_offline_poll(monkeypatch, tmp_path):
     monkeypatch.setattr(discord_live, "announce", _recording_announce(FakeSession()))
     await discord_live.poll_once(stream_info=_live_info)
     await discord_live.poll_once(stream_info=_offline_info)
-    assert discord_live.live_state() == {"live": False, "title": "Ranked grind"}
+    assert discord_live.live_state() == {"live": False, "title": "Ranked grind", "game": ""}
 
 
 @pytest.mark.asyncio

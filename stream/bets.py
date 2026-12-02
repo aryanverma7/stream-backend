@@ -56,6 +56,10 @@ DEFAULT_MAX_STAKE = 5000
 # A bet nobody calls is cancelled and refunded after this long, so a
 # forgotten one never keeps viewers' points.
 DEFAULT_AUTO_CANCEL_MINUTES = 45
+# Viewers opening bets (bet_viewer_open): the opener backs it with a stake
+# of at least this, and the next viewer bet waits this long after the last.
+DEFAULT_VIEWER_OPEN_MIN_STAKE = 100
+DEFAULT_VIEWER_OPEN_COOLDOWN_SECONDS = 300
 MAX_OPTIONS = 4
 MAX_QUESTION_LENGTH = 100
 # An option starts with a letter, so "!bet 1 100" can only ever mean the
@@ -65,10 +69,12 @@ SUBCOMMANDS = {"open", "lock", "result", "cancel", "finish", "+1", "-1"}
 
 DEFAULT_PRESETS = {
     # Deadlock
-    "win": {"question": "Do we win this match?", "options": ["yes", "no"],
+    # "game" is matched against the Twitch category, so a viewer cannot open a
+    # GTA bet during Deadlock (when the category is known; see viewer_open).
+    "win": {"question": "Do we win this match?", "options": ["yes", "no"], "game": "Deadlock",
             "auto": {"victory": "yes", "defeat": "no"}},
-    "lane": {"question": "Do we win lane?", "options": ["yes", "no"]},
-    "die10": {"question": "Do I die before 10:00?", "options": ["yes", "no"],
+    "lane": {"question": "Do we win lane?", "options": ["yes", "no"], "game": "Deadlock"},
+    "die10": {"question": "Do I die before 10:00?", "options": ["yes", "no"], "game": "Deadlock",
               "counter": {"label": "Deaths", "line": 0.5, "over": "yes", "under": "no"}},
     # GTA 6
     # "auto" maps what game_ocr spots on screen to what the bet does: an
@@ -76,11 +82,14 @@ DEFAULT_PRESETS = {
     # deaths ignores "failed": dying in a mission shows WASTED and then the
     # Failed screen, and the count runs across retries until the pass.
     "deaths": {"question": "Deaths this mission: over or under 2.5?", "options": ["over", "under"],
+               "game": "Grand Theft Auto",
                "counter": {"label": "Deaths", "line": 2.5, "over": "over", "under": "under"},
                "auto": {"wasted": "+1", "passed": "finish"}},
     "firsttry": {"question": "Does this mission pass first try?", "options": ["yes", "no"],
+                 "game": "Grand Theft Auto",
                  "auto": {"passed": "yes", "failed": "no"}},
     "wanted": {"question": "Survive 2 minutes at 5 stars?", "options": ["yes", "no"],
+               "game": "Grand Theft Auto",
                "auto": {"wasted": "no", "busted": "no"}},
 }
 
@@ -105,6 +114,8 @@ class BetState:
         self.expire_task: "asyncio.Task | None" = None
         self.last_result: "dict | None" = None
         self.payout_task: "asyncio.Task | None" = None
+        # When a viewer last opened a bet, or any bet last ended: the viewer cooldown counts from the later.
+        self.last_viewer_open_at = 0.0
 
 
 _state = BetState()
@@ -577,6 +588,8 @@ def status() -> dict:
 
 def _status_line() -> str:
     if _state.phase is None:
+        if config.get("bet_viewer_open", True):
+            return f"No bet running. Start one: !bet open <{'/'.join(presets())}> <side> <amount>"
         return f"No bet running. Presets: {', '.join(presets())}"
     standing = ", ".join(f"{o} {p['total']}" for o, p in pools().items())
     if _state.counter:
@@ -586,6 +599,70 @@ def _status_line() -> str:
         return (f"{_state.question} {standing}. {max(0, round(_state.closes_at - _now()))}s left - "
                 f"!bet <{'/'.join(_state.options)}> <amount>")
     return f"{_state.question} Locked: {standing}. Waiting on the result."
+
+
+def _current_game() -> str:
+    """The Twitch category while live, lowercased, or "" when unknown (the poll only runs with Discord announcements on)."""
+    try:
+        from stream import discord_live
+        return str(discord_live.live_state().get("game") or "").lower()
+    except Exception:
+        return ""
+
+
+def viewer_open_problem(name: str) -> "str | None":
+    """Why a viewer may not open preset `name` right now, or None."""
+    if not config.get("bet_viewer_open", True):
+        return "Only the streamer or a mod can open bets"
+    all_presets = presets()
+    allowed = config.get("bet_viewer_presets", None)
+    names = [n for n in all_presets if not isinstance(allowed, list) or n in [str(a).lower() for a in allowed]]
+    if name not in all_presets or name not in names:
+        return f"Open one of these: {', '.join(names)}" if names else "Viewers can't open bets right now"
+    game, playing = str(all_presets[name].get("game") or "").lower(), _current_game()
+    if game and playing and game not in playing:
+        return f"That bet is for {all_presets[name]['game']} - pick one for what's on stream"
+    cooldown = int(config.get("bet_viewer_open_cooldown_seconds", DEFAULT_VIEWER_OPEN_COOLDOWN_SECONDS))
+    last_end = (_state.last_result or {}).get("ended_at", 0.0)
+    wait = cooldown - (_now() - max(_state.last_viewer_open_at, last_end))
+    if _state.phase is None and wait > 0:
+        return f"Next viewer bet in {int(wait) + 1}s"
+    return None
+
+
+async def viewer_open(username: str, platform: str, args: str) -> "str | None":
+    """
+    `!bet open <preset> <option> <amount>` from a viewer: opens a preset bet
+    backed by their own stake. Returns the chat reply, or None when it opened.
+    """
+    words = args.lower().split()
+    name = words[0] if words else ""
+    problem = viewer_open_problem(name)
+    if problem:
+        return problem
+    if _state.phase is not None:
+        return "A bet is already running - !bet to see it"
+    preset = presets()[name]
+    min_stake = max(_limits()[0], int(config.get("bet_viewer_open_min_stake", DEFAULT_VIEWER_OPEN_MIN_STAKE)))
+    usage = f"Open it with your own bet: !bet open {name} <{'/'.join(preset['options'])}> <amount, at least {min_stake}>"
+    if len(words) < 3 or words[1] not in preset["options"] or not words[2].isdigit():
+        return usage
+    if int(words[2]) < min_stake:
+        return f"Opening a bet takes at least {min_stake} on your side"
+    result = await open_bet(preset["question"], preset["options"], opened_by=username,
+                            counter=preset_counter(name), auto=preset_auto(name))
+    if not result["ok"]:
+        return result["reason"]
+    before, _state.last_viewer_open_at = _state.last_viewer_open_at, _now()
+    staked = await place_bet(username, words[1], int(words[2]), platform=platform)
+    if not staked["ok"]:
+        # Nobody else is in yet (or they are, and the bet stands for them).
+        if not _state.stakes:
+            await cancel_bet(f"{username}'s opening bet didn't go through")
+            # A viewer who could not pay must not start everyone's cooldown.
+            _state.last_viewer_open_at = before
+        return staked["reason"]
+    return None
 
 
 async def handle_chat_command(event: dict) -> None:
@@ -601,8 +678,11 @@ async def handle_chat_command(event: dict) -> None:
     sub = parts[1].lower() if len(parts) > 1 else ""
     reply = None
 
-    if sub in ("open", "lock", "result", "cancel", "+1", "-1", "finish"):
-        if not common.is_controller(username, platform, chat.get("user_id")):
+    controller = common.is_controller(username, platform, chat.get("user_id"))
+    if sub == "open" and not controller:
+        reply = await viewer_open(username, platform, parts[2] if len(parts) > 2 else "")
+    elif sub in ("open", "lock", "result", "cancel", "+1", "-1", "finish"):
+        if not controller:
             reply = "Only the streamer or a mod can do that"
         elif sub == "open":
             parsed = parse_open_args(parts[2] if len(parts) > 2 else "")
