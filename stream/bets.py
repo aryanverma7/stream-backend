@@ -65,7 +65,8 @@ SUBCOMMANDS = {"open", "lock", "result", "cancel", "finish", "+1", "-1"}
 
 DEFAULT_PRESETS = {
     # Deadlock
-    "win": {"question": "Do we win this match?", "options": ["yes", "no"]},
+    "win": {"question": "Do we win this match?", "options": ["yes", "no"],
+            "auto": {"victory": "yes", "defeat": "no"}},
     "lane": {"question": "Do we win lane?", "options": ["yes", "no"]},
     "die10": {"question": "Do I die before 10:00?", "options": ["yes", "no"],
               "counter": {"label": "Deaths", "line": 0.5, "over": "yes", "under": "no"}},
@@ -260,7 +261,7 @@ def preset_counter(name: str) -> "dict | None":
     return clean_counter(preset.get("counter"), [str(o).lower() for o in preset.get("options", [])])
 
 
-AUTO_EVENTS = {"wasted", "busted", "failed", "passed"}
+AUTO_EVENTS = {"wasted", "busted", "failed", "passed", "victory", "defeat"}
 
 
 def clean_auto(auto, options: "list[str]", has_counter: bool) -> "dict | None":
@@ -442,6 +443,11 @@ async def bump_counter(delta: int = 1) -> dict:
         return await resolve_bet(c["over"])
     await _broadcast("bet_updated")
     return {"ok": True, "bet": _snapshot()}
+
+
+def auto_events() -> set:
+    """The screen events the running bet settles from (empty when none)."""
+    return set(_state.auto or {}) if _state.phase is not None else set()
 
 
 def wants_events() -> bool:

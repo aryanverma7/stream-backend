@@ -88,6 +88,16 @@ or `finish`.
 
 **`gta_ocr_mode` starts at `log`.** It spots and logs events, shows them in `/api/status` → `game_ocr`, and
 saves each matched frame to `logs/gta-ocr/` (the last 60), but it never touches a bet. After a stream, look at
-those frames and the log lines (`GTA screen: WASTED ...`). Adjust `gta_ocr_keywords` if needed (the pass screen's
-exact words weren't public at launch), then set `gta_ocr_mode` to `act`. Set it to `off` to stop the watching
+those frames and the log lines (`Game screen: WASTED ...`). Adjust `gta_ocr_keywords` if needed (the pass screen's
+exact words weren't public at launch). Only the events you list change, and `[]` turns one off, then set `gta_ocr_mode` to `act`. Set it to `off` to stop the watching
 entirely. The desk-panel buttons work in every mode.
+
+## Deadlock: settling the `win` bet from the screen
+
+Deadlock runs on the gaming PC itself, so the same PC agent reads it. While a `win` bet is open, the agent sends
+the middle of the screen, and the Mac mini looks for **VICTORY** (pays `yes`) or **DEFEAT** (pays `no`) on the
+end-of-match screen. The other Deadlock presets (`lane`, `die10`) stay on the buttons.
+
+It has its own switch, **`deadlock_ocr_mode`**, which also starts at `log`, so GTA can be on `act` while Deadlock is
+still being checked. Matched frames go to the same `logs/gta-ocr/` folder (`...-victory.png`, `...-defeat.png`).
+Deadlock has to run borderless or windowed, because Windows screenshots of exclusive full screen can come out black.
