@@ -62,19 +62,26 @@ class NoWallet(Exception):
     """Cloudbot does not run on this platform, so nobody there has points."""
 
 
-NO_WALLET_PLATFORMS = {"kick"}
+# Points run on Kick only once a Cloudbot account for Kick is listed ("kick:<name>" in
+# cloudbot_reply_usernames): until then nothing there could confirm a spend.
+WALLET_NEEDS_ACCOUNT = {"kick"}
+
+
+def _no_wallet(platform: str) -> bool:
+    p = (platform or "").lower()
+    return p in WALLET_NEEDS_ACCOUNT and not points_cloudbot.accounts_configured(p)
 
 
 def no_wallet_reply(platform: str, command: str) -> "str | None":
     """What a viewer on a platform without points is told, or None where points exist."""
-    if (platform or "").lower() in NO_WALLET_PLATFORMS:
+    if _no_wallet(platform):
         return f"Points live on Twitch & YouTube - use !{command} there"
     return None
 
 
 def _require_wallet(platform: str) -> None:
     """The backstop: no !addpoints/!removepoints is ever posted where Cloudbot cannot answer."""
-    if (platform or "").lower() in NO_WALLET_PLATFORMS:
+    if _no_wallet(platform):
         raise NoWallet(f"no points on {platform}")
 
 

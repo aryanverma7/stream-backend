@@ -13,6 +13,7 @@ import asyncio
 from core.config import config
 from core.logger import get_logger
 from stream import twitch_client
+from stream.streamerbot_client import streamerbot
 from stream.widget_hub import widget_hub
 
 log = get_logger("StreamTitle")
@@ -23,13 +24,29 @@ TAG = "title"
 _task: "asyncio.Task | None" = None
 
 
+# Kick: the go-live in OBS sets Twitch and YouTube only, so the Twitch title and game are
+# copied to Kick by a Streamer.bot action (its Kick "Set Channel Title" / "Set Channel
+# Category" sub-actions use %title% and %game%), named in kick_title_sync_action.
+_kick_sent: "tuple | None" = None
+
+
 async def tick() -> None:
+    global _kick_sent
     channel = config.get("twitch_channel", "")
-    if not channel or widget_hub.connected_count(TAG) == 0:
+    action = str(config.get("kick_title_sync_action", "") or "").strip()
+    overlay = widget_hub.connected_count(TAG) > 0
+    if not channel or not (overlay or action):
         return
-    title = await twitch_client.channel_title(channel)
-    if title:
+    info = await twitch_client.channel_info(channel) or {}
+    title, game = info.get("title") or "", info.get("game_name") or ""
+    if title and overlay:
         await widget_hub.broadcast({"type": "stream_title", "title": title}, tag=TAG)
+    # Sent on change only, and again after a restart (the first tick); a send while
+    # Streamer.bot is down is retried next tick.
+    if action and title and (title, game) != _kick_sent:
+        if await streamerbot.do_action(action, {"title": title, "game": game}):
+            _kick_sent = (title, game)
+            log.info(f"Kick title sync: {title!r} / {game!r}")
 
 
 async def _loop() -> None:

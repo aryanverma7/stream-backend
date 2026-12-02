@@ -469,6 +469,15 @@ class StreamerBotClient:
             log.info(f"Reconnecting to Streamer.bot in {delay}s (attempt {self._attempt})")
             await asyncio.sleep(delay)
 
+    async def do_action(self, name: str, args: dict) -> bool:
+        """Runs a Streamer.bot action by name; `args` become its %variables%. False when not connected."""
+        ws = self._ws
+        if ws is None:
+            return False
+        await ws.send_json({"request": "DoAction", "id": _next_request_id("action"),
+                            "action": {"name": name}, "args": args})
+        return True
+
     async def send_chat_message(self, message: str, platform: str = "twitch") -> bool:
         """
         Sends a chat message back out through Streamer.bot. Returns whether

@@ -58,6 +58,9 @@ DEADLOCK_EVENTS = {"victory", "defeat"}
 DEFAULT_DEBOUNCE_SECONDS = 8
 FRAMES_DIR = LOG_DIR / "gta-ocr"
 MAX_SAVED_FRAMES = 60
+# In log mode a frame is also kept this often with no event in it, so a banner the OCR
+# missed still leaves something to tune the keywords from.
+SAMPLE_EVERY_SECONDS = 30
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 # Big banner text, not a paragraph: one block, and a bigger image reads better.
 _TESSERACT_CONFIG = "--psm 6"
@@ -69,6 +72,7 @@ class GameOcrState:
         self.recent: deque = deque(maxlen=20)
         self.frames_seen = 0
         self.last_frame_at: "float | None" = None
+        self.last_sample_at = 0.0
 
 
 _state = GameOcrState()
@@ -195,6 +199,9 @@ async def process_frame(image_bytes: bytes) -> dict:
         return {"event": None}
     event = detect(text)
     if event is None:
+        if any(mode(e) == "log" for e in bets.auto_events()) and _now() - _state.last_sample_at >= SAMPLE_EVERY_SECONDS:
+            _state.last_sample_at = _now()
+            _save_frame("sample", image_bytes)
         return {"event": None}
 
     debounce = float(config.get("gta_ocr_debounce_seconds", DEFAULT_DEBOUNCE_SECONDS))
