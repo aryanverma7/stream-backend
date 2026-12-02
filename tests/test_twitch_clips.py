@@ -150,6 +150,11 @@ async def test_patch_source(monkeypatch):
         assert es.get_project(p["id"])["name"] == "y"
         assert (await a.admin("PATCH", path, {}))[0] == 400
         assert (await a.admin("PATCH", f"/api/editor/projects/{vod['id']}", {"source_url": VOD}))[0] == 400
+        # the editor makes these clips, so he may fix the link, but never rename, nor touch a VOD project
+        assert (await a.editor("PATCH", path, {"source_url": VOD}))[0] == 200
+        assert (await a.editor("PATCH", path, {"source_url": VOD, "name": "q"}))[0] == 403
+        assert (await a.editor("PATCH", path, {"name": "q"}))[0] == 403
+        assert (await a.editor("PATCH", f"/api/editor/projects/{vod['id']}", {"source_url": VOD}))[0] == 403
 
 
 @pytest.mark.asyncio

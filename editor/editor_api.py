@@ -288,10 +288,12 @@ async def get_project(request, me):
 
 @_route
 async def update_project(request, me):
-    """name, or source_url of a clip from Twitch, or both."""
-    _admin(me)
+    """name, or source_url of a clip from Twitch, or both. Renaming is the streamer's; either role may fix the
+    source link of a clip from Twitch (the editor is the one who makes those)."""
     p = _project(_id(request))
     body = await _body(request)
+    if not (p["kind"] == "twitch" and set(body) == {"source_url"}):
+        _admin(me)
     name = _text(body, "name", required="source_url" not in body)
     if "source_url" in body:
         await twitch_clips.set_source(p["id"], body["source_url"])
