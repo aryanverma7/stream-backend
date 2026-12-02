@@ -327,8 +327,13 @@ def _reply_accounts() -> "tuple[set, set]":
     return {n for n in names if n and ":" not in n}, ids
 
 
-def accounts_configured() -> bool:
-    return any(_reply_accounts())
+def accounts_configured(platform: "str | None" = None) -> bool:
+    """Any Cloudbot account at all, or (with `platform`) one whose replies on that platform can be believed:
+    a bare name for Twitch, an `id:UC...` entry for YouTube."""
+    names, ids = _reply_accounts()
+    if platform is None:
+        return bool(names or ids)
+    return bool(ids) if platform.lower() == "youtube" else bool(names)
 
 
 def _is_cloudbot(chat: dict) -> bool:
@@ -427,19 +432,21 @@ async def _await_reply(waiters: dict, key: tuple, command: str):
 _warned_no_accounts = False
 
 
-def _require_accounts() -> None:
+def _require_accounts(platform: "str | None" = None) -> None:
     """
     Refuses a write before it is sent while no reply could be believed: on
     Twitch it would charge the viewer and then time out, and on a silent
     platform a rejection would be missed and read as success.
     """
     global _warned_no_accounts
-    if accounts_configured():
+    # Per platform: on YouTube silence is success, so with no YouTube id a rejection would be missed and read as paid.
+    if accounts_configured(platform):
         _warned_no_accounts = False
         return
     if not _warned_no_accounts:
         _warned_no_accounts = True
-        log.error("Cloudbot account names not set (cloudbot_reply_usernames) - refusing every points change")
+        log.error(f"Cloudbot account names not set for {platform or 'any platform'} (cloudbot_reply_usernames)"
+                  " - refusing those points changes")
     raise RuntimeError("Cloudbot account names not set")
 
 
@@ -458,7 +465,7 @@ async def _await_write(key: tuple, command: str):
     like any other, so a platform that starts answering is handled
     correctly without a config change.
     """
-    _require_accounts()
+    _require_accounts(key[0] or default_platform())
     if writes_are_confirmed(key[0]):
         return await _await_reply(_pending_writes, key, command)
 

@@ -19,7 +19,7 @@ _real_accounts_configured = points_cloudbot.accounts_configured
 def clean_state(monkeypatch):
     # Who may answer as Cloudbot is tested on its own (real_accounts); everything else here is about what it says.
     monkeypatch.setattr(points_cloudbot, "_is_cloudbot", lambda chat: True)
-    monkeypatch.setattr(points_cloudbot, "accounts_configured", lambda: True)
+    monkeypatch.setattr(points_cloudbot, "accounts_configured", lambda platform=None: True)
     points_cloudbot.reset()
     yield
     points_cloudbot.reset()
@@ -852,4 +852,16 @@ class TestNoAccountsListed:
         monkeypatch.setattr(config, "_data", {})
         assert await warning() == "Cloudbot account names not set"
         monkeypatch.setattr(config, "_data", {"cloudbot_reply_usernames": ["cloudbot"]})
+        assert "YouTube" in await warning()
+        monkeypatch.setattr(config, "_data", {"cloudbot_reply_usernames": ["cloudbot", "id:UCNL8jaJ9hId96P13QmQXNtA"]})
         assert await warning() is None
+
+    @pytest.mark.asyncio
+    async def test_twitch_names_alone_never_let_a_youtube_write_pass_on_silence(self, monkeypatch):
+        # On YouTube silence is success, so with no YouTube id a rejection would be missed and read as paid.
+        monkeypatch.setattr(config, "_data", {"cloudbot_reply_usernames": ["cloudbot"]})
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send)
+        with pytest.raises(RuntimeError, match="account names not set"):
+            await points_cloudbot.grant_points("v", 10, "youtube")
+        assert send.await_count == 0
