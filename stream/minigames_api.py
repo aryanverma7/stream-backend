@@ -42,15 +42,19 @@ def _reply(result: dict) -> web.Response:
 
 
 async def get_minigames(request: web.Request) -> web.Response:
-    return web.json_response({"bets": bets.status(), "dares": dares.status()}, headers={"Cache-Control": "no-store"})
+    from stream import game_ocr  # imports bets; kept local so this module's import order stays simple
+
+    return web.json_response({"bets": bets.status(), "dares": dares.status(), "game_ocr": game_ocr.status()},
+                             headers={"Cache-Control": "no-store"})
 
 
 async def open_bet(request: web.Request) -> web.Response:
     body = await _json(request)
-    counter = None
+    counter = auto = None
     if body.get("preset"):
         parsed = bets.parse_open_args(str(body["preset"]))
         counter = bets.preset_counter(str(body["preset"]))
+        auto = bets.preset_auto(str(body["preset"]))
     else:
         question = str(body.get("question", "")).strip()
         options = body.get("options")
@@ -67,7 +71,7 @@ async def open_bet(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "reason": parsed}, status=400)
     window = body.get("window_seconds")
     window = int(window) if isinstance(window, (int, float)) and 10 <= window <= 3600 else None
-    return _reply(await bets.open_bet(*parsed, opened_by="dashboard", window=window, counter=counter))
+    return _reply(await bets.open_bet(*parsed, opened_by="dashboard", window=window, counter=counter, auto=auto))
 
 
 async def bump_counter(request: web.Request) -> web.Response:

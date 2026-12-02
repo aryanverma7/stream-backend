@@ -164,5 +164,7 @@
   "dare_accepted_max_minutes": 30,
   "dare_tts_enabled": true,
   "dare_tts_voice": "",
-  "desk_control_key": ""
+  "desk_control_key": "",
+  "gta_ocr_mode": "log",
+  "gta_ocr_debounce_seconds": 8
 }

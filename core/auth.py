@@ -283,6 +283,7 @@ OPEN_PATHS = (
                                 # middleware for its own auth to ever
                                 # be reached at all.
     "/api/ocr/reset",  # same reasoning as above - also called by the agent, no GitHub session
+    "/api/ocr/game-frame",  # GTA screen frames from the same agent, same X-Agent-Secret check
     "/api/ocr/heartbeat",  # and again - the agent's liveness ping, same X-Agent-Secret check
     "/api/uploader",  # the gaming-PC VOD uploader, same X-Agent-Secret check, same reason
     "/api/transcriber",  # the gaming-PC transcriber, same X-Agent-Secret check, same reason

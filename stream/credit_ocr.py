@@ -706,7 +706,12 @@ async def handle_heartbeat(request: web.Request) -> web.Response:
         return web.json_response({"error": "Invalid or missing agent secret"}, status=401)
 
     ocr_agent.record_heartbeat()
-    return web.json_response({"status": "ok", "tesseract_available": tesseract_available()})
+    # game_watch: whether the agent should screenshot GTA for a bet that
+    # settles itself (game_ocr). Imported here: game_ocr imports this module.
+    from stream import game_ocr
+
+    return web.json_response({"status": "ok", "tesseract_available": tesseract_available(),
+                              "game_watch": game_ocr.should_watch()})
 
 
 async def handle_credit_report(request: web.Request) -> web.Response:
