@@ -74,8 +74,8 @@ async def test_without_a_panel_only_a_quiet_status_check_every_30_s(hub, monkeyp
     await pc_stats.tick(now=1029.0)
     assert fetch.await_count == 1
     hub.assert_not_called()
-    assert pc_stats.status() == {"configured": True, "ok": False, "error": "PC unreachable",
-                                 "checked_at": 1000.0, "panel_connected": False}
+    assert pc_stats.status(now=1029.0) == {"configured": True, "ok": False, "error": "PC unreachable",
+                                           "checked_age_seconds": 29, "panel_connected": False}
     await pc_stats.tick(now=1030.0)
     assert fetch.await_count == 2
 

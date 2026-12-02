@@ -205,12 +205,15 @@ async def tick(now: "float | None" = None) -> None:
         await widget_hub.broadcast(payload, tag=TAG)
 
 
-def status() -> dict:
-    """For /api/status: configured, the last check's answer (ok null = not checked yet) and whether a panel is open."""
+def status(now: "float | None" = None) -> dict:
+    """For /api/status: configured, the last check's answer (ok null = not checked yet), how long ago, and
+    whether a panel is open."""
+    now = time.time() if now is None else now
     url = str(config.get("pc_stats_url", "") or "").strip()
     last = _last if url else None
     return {"configured": bool(url), "ok": last["ok"] if last else None, "error": last["error"] if last else None,
-            "checked_at": last["at"] if last else None, "panel_connected": widget_hub.connected_count(TAG) > 0}
+            "checked_age_seconds": max(0, round(now - last["at"])) if last else None,
+            "panel_connected": widget_hub.connected_count(TAG) > 0}
 
 
 async def _loop() -> None:
