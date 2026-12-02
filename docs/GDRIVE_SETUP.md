@@ -29,8 +29,8 @@ site.
    Do **not** upload a logo; a logo makes Google insist on a full verification review. Press **Save**.
 6. **Data Access** (optional). Press **Add or remove scopes**, filter for `drive.file`, tick the one ending
    in `.../auth/drive.file` ("See, edit, create and delete only the specific Google Drive files you use
-   with this app"), press **Update**, then **Save**. Do not add any other scope. If you skip this, the
-   connect step in Part 3 asks for the same permission anyway.
+   with this app"), press **Update**, then **Save**. Part 5 adds one more scope;
+   add no others. If you skip this, the connect step in Part 3 asks for the same permission anyway.
 7. **Publish the app.** Open **Audience**. Under "Publishing status: Testing" press **Publish app**, then
    confirm. If the button is grayed out, Google says which Branding field is still missing. This step
    matters:
@@ -42,7 +42,7 @@ site.
 8. **Clients.** Press **Create client**.
    - Application type: **Web application**.
    - Name: anything, for example "DualBladeX backend".
-   - Leave **Authorized JavaScript origins** empty.
+   - Under **Authorized JavaScript origins**, add `https://hub.dualbladex.org` (Part 5 needs it).
    - Under **Authorized redirect URIs**, add this exact address, with nothing before or after it:
      `https://hub.dualbladex.org/auth/gdrive/callback`
    - Create it. Google shows a **Client ID** and a **Client secret**. Copy both now: Google may not
@@ -89,6 +89,22 @@ While a link is live, that one file is viewable by anyone who has the link. Goog
 a public file can be downloaded, so links suit a few viewers, not an audience. If the Mac Mini is off
 when a link expires, the file stays shared until it is back on; if it starts with a clock it cannot
 trust, it revokes every live link at once, and you make a new one.
+
+## Part 5: The editor's own Google sign-in
+
+The editor watches and downloads files with their own Google account, so the site never gives their
+browser the key to every file the app made. Do this once, in the same Google Cloud project:
+
+1. Open **Google Auth Platform > Clients** (older consoles: **Credentials**) and open the client from
+   Part 1. Under **Authorized JavaScript origins** add `https://hub.dualbladex.org`. Save. Google can
+   take a while to apply it.
+2. Open **Data Access > Add or remove scopes**, tick the one ending in `.../auth/drive.readonly`, press
+   **Update**, then **Save**.
+3. If the app is still in **Testing**, open **Audience** and add the editor's Google email under **Test users**.
+4. In the dashboard's **Settings > Editor app**, check that **Editor Google account** is that same email.
+
+Google calls `drive.readonly` a restricted scope. Until Google reviews the app, the editor sees a
+"Google hasn't verified this app" page and continues with **Advanced**.
 
 ## What lives where
 

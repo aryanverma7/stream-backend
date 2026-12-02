@@ -16,6 +16,7 @@ from aiohttp import web
 
 from core import auth
 from core import db
+from core.config import config
 from editor import deletions
 from editor import editor_bell
 from editor import editor_comments as ec
@@ -224,8 +225,12 @@ def _iteration_view(it, with_upload_url=False):
 @_route
 async def me(request, me):
     kit = db.meta_get("gdrive_brand_kit")
-    return _ok({"username": me["username"], "role": me["role"],
-                "brand_kit_url": f"https://drive.google.com/drive/folders/{kit}" if kit else None})
+    view = {"username": me["username"], "role": me["role"],
+            "brand_kit_url": f"https://drive.google.com/drive/folders/{kit}" if kit else None}
+    if me["role"] == "editor":  # for the browser's own Google sign-in; a client id is public
+        view["google_client_id"] = config.get("gdrive_client_id", "")
+        view["editor_google_email"] = config.get("editor_google_email", "")
+    return _ok(view)
 
 
 # -- home and the fix list (projects in project-delete limbo show in neither) --
@@ -553,14 +558,14 @@ async def put_media(request, me):
 @_route
 async def media_link(request, me):
     it = _iteration(_id(request))
-    return _no_store(_ok(await svc.media_link(iteration_id=it["id"])))
+    return _no_store(_ok(await svc.media_link(me["role"], iteration_id=it["id"])))
 
 
 @_route
 async def project_media_link(request, me):
-    """The VOD (or tape source) for the site's Fast download: both roles, token in the body only."""
+    """The VOD (or tape source) for the site's Fast download: both roles, but only the admin gets a token (in the body)."""
     p = _project(_id(request))
-    return _no_store(_ok(await svc.media_link(project_id=p["id"])))
+    return _no_store(_ok(await svc.media_link(me["role"], project_id=p["id"])))
 
 
 @_route
@@ -682,7 +687,7 @@ async def complete_attachment(request, me):
 
 @_route
 async def attachment_link(request, me):
-    return _no_store(_ok(await svc.attachment_media_link(_id(request))))
+    return _no_store(_ok(await svc.attachment_media_link(_id(request), me["role"])))
 
 
 @_route

@@ -199,7 +199,7 @@ async def test_media_link_gives_token_not_url_and_expiry(_env, monkeypatch):
     monkeypatch.setattr(gdrive, "access_token", tok)
     monkeypatch.setattr(gdrive, "token_expires_at", lambda: __import__("time").time() + 100)
     _env["file"] = {**_env["file"], "webViewLink": "W"}
-    r = await svc.media_link(iteration_id=iid)
+    r = await svc.media_link("admin", iteration_id=iid)
     assert r["access_token"] == "TOK" and "TOK" not in r["url"] and 90 < r["expires_in"] <= 100
     assert r["url"].endswith("/files/fid?alt=media") and r["drive_url"] == "W"
 
