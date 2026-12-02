@@ -90,9 +90,33 @@ async def _live_video_id(now: float) -> str:
     at, vid = _video_id
     if now - at < (VIDEO_ID_TTL_SECONDS if vid else NO_VIDEO_TTL_SECONDS):
         return vid
-    vid = await discord_live.youtube_live_video_id()
+    vid = await _live_from_uploads()
+    if not vid:
+        vid = await discord_live.youtube_live_video_id()
     _video_id = (now, vid)
     return vid
+
+
+LIVE_SCAN = 10  # newest uploads checked for a broadcast that is live right now
+
+
+async def _live_from_uploads() -> str:
+    """The broadcast that is live NOW, from the API (2 quota units): the channel's newest uploads, keeping only one
+    whose liveBroadcastContent is "live". The /live page can instead point at a scheduled (upcoming) broadcast,
+    which has no viewer count, or be served without its canonical link; this is checked first for that reason.
+    "" when none is live or no channel is set; API errors (quota, key) are raised."""
+    channel = str(config.get("youtube_channel_id", "") or "").strip()
+    if not channel:
+        return ""
+    page = await _get_page("playlistItems", {"part": "contentDetails", "playlistId": await _uploads_playlist(channel),
+                                             "maxResults": LIVE_SCAN})
+    ids = [i["contentDetails"]["videoId"] for i in page.get("items", []) if i.get("contentDetails", {}).get("videoId")]
+    if not ids:
+        return ""
+    for v in await _get("videos", {"part": "snippet", "id": ",".join(ids)}):
+        if v.get("snippet", {}).get("liveBroadcastContent") == "live":
+            return v["id"]
+    return ""
 
 
 async def live_viewers(now: "float | None" = None) -> "int | None":
