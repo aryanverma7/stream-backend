@@ -155,12 +155,17 @@ async def fetch(url: str) -> dict:
                 body = await resp.text()
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         return {"type": "pc_stats", "ok": False, "error": "PC unreachable"}
+    return payload(body)
+
+
+def payload(body: str) -> dict:
+    """The broadcast payload for one data.json body. Never raises (deep nesting is a RecursionError)."""
     try:
         tree = json.loads(body)
         if not isinstance(tree, dict):
             raise ValueError
         return {"type": "pc_stats", "ok": True, "at": time.time(), **parse_lhm(tree)}
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, RecursionError):
         return {"type": "pc_stats", "ok": False, "error": "Bad data from LibreHardwareMonitor"}
 
 

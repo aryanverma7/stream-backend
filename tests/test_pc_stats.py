@@ -101,3 +101,9 @@ async def test_failures_broadcast_ok_false_and_log_once_per_outage(hub, monkeypa
     config._data["pc_stats_url"] = ""
     await pc_stats.tick()
     assert hub.call_args.args[0] == {"type": "pc_stats", "ok": False, "error": "PC stats address not set"}
+
+
+
+def test_absurdly_nested_json_is_bad_data_not_a_crash():
+    deep = '{"Children":' * 100_000 + "[]" + "}" * 100_000
+    assert pc_stats.payload(deep) == {"type": "pc_stats", "ok": False, "error": "Bad data from LibreHardwareMonitor"}
