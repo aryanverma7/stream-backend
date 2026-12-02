@@ -1,5 +1,9 @@
 """
-GTA 6 screen events for bets: WASTED, BUSTED, a mission failed or passed.
+Screen events for bets: GTA 6's WASTED, BUSTED, a mission failed or
+passed, and Deadlock's VICTORY / DEFEAT at the end of a match.
+
+Deadlock runs on the gaming PC itself, so the same PC agent screenshot
+works for it; the `win` preset maps victory -> yes and defeat -> no.
 
 GTA 6 is console-only and reaches the gaming PC through a capture card,
 shown full screen by Veyra, so the PC agent (pc-ocr) can screenshot it like
@@ -17,8 +21,10 @@ dashboard and their frames saved to logs/gta-ocr/, but no bet is touched.
 After a stream, check those frames, tune the keywords, then set "act". The
 desk-panel buttons stay the backup and override either way.
 
-    gta_ocr_mode               "off" | "log" (default) | "act"
-    gta_ocr_keywords           {"wasted": ["WASTED"], ...} - whole words/phrases, any case
+    gta_ocr_mode               "off" | "log" (default) | "act"  - GTA events
+    deadlock_ocr_mode          "off" | "log" (default) | "act"  - victory / defeat
+    gta_ocr_keywords           {"wasted": ["WASTED"], ...} - whole words/phrases, any case;
+                               merged over the defaults, so it can change one event alone
     gta_ocr_debounce_seconds   one event per this many seconds (a banner stays up for several frames)
 """
 import asyncio
@@ -42,9 +48,13 @@ DEFAULT_KEYWORDS = {
     "busted": ["BUSTED"],
     "failed": ["MISSION FAILED", "FAILED"],
     "passed": ["MISSION PASSED", "MISSION COMPLETE", "PASSED"],
+    "victory": ["VICTORY"],
+    "defeat": ["DEFEAT"],
 }
 # Checked in this order: a mission fail screen after a death can carry both.
-EVENT_ORDER = ("wasted", "busted", "failed", "passed")
+EVENT_ORDER = ("wasted", "busted", "failed", "passed", "victory", "defeat")
+# Which mode key governs an event; anything not listed is GTA's.
+DEADLOCK_EVENTS = {"victory", "defeat"}
 DEFAULT_DEBOUNCE_SECONDS = 8
 FRAMES_DIR = LOG_DIR / "gta-ocr"
 MAX_SAVED_FRAMES = 60
@@ -68,21 +78,33 @@ def _now() -> float:
     return time.time()
 
 
-def mode() -> str:
-    m = str(config.get("gta_ocr_mode", "log") or "log").lower()
+def _mode_of(key: str) -> str:
+    m = str(config.get(key, "log") or "log").lower()
     return m if m in ("off", "log", "act") else "log"
+
+
+def mode(event: "str | None" = None) -> str:
+    """GTA's mode, or the mode governing `event` (Deadlock's for victory / defeat)."""
+    return _mode_of("deadlock_ocr_mode" if event in DEADLOCK_EVENTS else "gta_ocr_mode")
+
+
+def all_off() -> bool:
+    return mode() == "off" and mode("victory") == "off"
 
 
 def keywords() -> dict:
     custom = config.get("gta_ocr_keywords", None)
     if isinstance(custom, dict) and custom:
-        return {str(k).lower(): [str(w) for w in (v if isinstance(v, list) else [v])] for k, v in custom.items()}
+        merged = dict(DEFAULT_KEYWORDS)
+        merged.update({str(k).lower(): [str(w) for w in (v if isinstance(v, list) else [v])]
+                       for k, v in custom.items()})
+        return merged
     return DEFAULT_KEYWORDS
 
 
 def should_watch() -> bool:
     """What the agent's heartbeat answer says: watch the screen only while it could matter."""
-    return mode() != "off" and bets.wants_events()
+    return any(mode(e) != "off" for e in bets.auto_events())
 
 
 def normalize(text: str) -> str:
@@ -181,7 +203,9 @@ async def process_frame(image_bytes: bytes) -> dict:
         return {"event": event, "repeat": True}
     _state.last_event_at[event] = _now()
 
-    current = mode()
+    current = mode(event)
+    if current == "off":
+        return {"event": None}
     acted = None
     if current == "act":
         result = await bets.auto_event(event)
@@ -190,16 +214,16 @@ async def process_frame(image_bytes: bytes) -> dict:
     record = {"event": event, "at": _now(), "mode": current, "acted": acted, "frame": frame,
               "text": normalize(text)[:120]}
     _state.recent.appendleft(record)
-    log.info(f"GTA screen: {event.upper()} ({current} mode{', acted' if acted else ''}) - read {record['text']!r}")
+    log.info(f"Game screen: {event.upper()} ({current} mode{', acted' if acted else ''}) - read {record['text']!r}")
     return {"event": event, "acted": acted}
 
 
 async def handle_frame(request: web.Request) -> web.Response:
-    """POST /api/ocr/game-frame - a screenshot from the PC agent while a GTA bet is open."""
+    """POST /api/ocr/game-frame - a screenshot from the PC agent while a screen-settled bet is open."""
     if not credit_ocr._agent_secret_ok(request):
         return web.json_response({"error": "Invalid or missing agent secret"}, status=401)
-    if mode() == "off":
-        return web.json_response({"error": "gta_ocr_mode is off"}, status=409)
+    if all_off():
+        return web.json_response({"error": "gta_ocr_mode and deadlock_ocr_mode are off"}, status=409)
     body = await request.read()
     if not body or len(body) > MAX_FRAME_BYTES:
         return web.json_response({"error": "No image, or too big"}, status=400)
@@ -212,6 +236,7 @@ def status() -> dict:
     now = _now()
     return {
         "mode": mode(),
+        "deadlock_mode": mode("victory"),
         "watching": should_watch(),
         "frames_seen": _state.frames_seen,
         "last_frame_age_seconds": None if _state.last_frame_at is None else round(now - _state.last_frame_at, 1),
