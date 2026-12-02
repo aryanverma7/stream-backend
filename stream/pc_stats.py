@@ -13,6 +13,7 @@ import re
 import time
 
 import aiohttp
+from yarl import URL
 
 from core.config import config
 from core.logger import get_logger
@@ -143,6 +144,14 @@ def parse_lhm(tree: dict) -> dict:
             "ram": ram or {"load": None, "used_gb": None, "total_gb": None}, "drives": drives}
 
 
+def safe_url(url: str) -> str:
+    """The address for a log line, without any user:password@ (LHM's web server can take basic auth)."""
+    try:
+        return str(URL(url).with_user(None))
+    except (ValueError, TypeError):
+        return "(unparseable address)"
+
+
 async def fetch(url: str) -> dict:
     """One poll as the broadcast payload. Never raises."""
     if not url:
@@ -180,7 +189,7 @@ async def tick() -> None:
             log.info("PC stats are back")
         _failing = None
     elif url and _failing != payload["error"]:
-        log.warning(f"PC stats: {payload['error']} ({url})")
+        log.warning(f"PC stats: {payload['error']} ({safe_url(url)})")
         _failing = payload["error"]
     await widget_hub.broadcast(payload, tag=TAG)
 

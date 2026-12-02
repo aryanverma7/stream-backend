@@ -107,3 +107,7 @@ async def test_failures_broadcast_ok_false_and_log_once_per_outage(hub, monkeypa
 def test_absurdly_nested_json_is_bad_data_not_a_crash():
     deep = '{"Children":' * 100_000 + "[]" + "}" * 100_000
     assert pc_stats.payload(deep) == {"type": "pc_stats", "ok": False, "error": "Bad data from LibreHardwareMonitor"}
+
+
+def test_a_logged_address_never_carries_credentials():
+    assert pc_stats.safe_url("http://me:hunter2@192.168.1.20:8085/data.json") == "http://192.168.1.20:8085/data.json"
