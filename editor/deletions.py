@@ -82,6 +82,8 @@ def _target(kind, target_id, now):
         p = es.get_project(target_id)
         if p is None or p["deleted_at"] is not None:
             raise ValueError("No such project")
+        if p["kind"] == "twitch":
+            raise ValueError("This project has no VOD")
         if p["vod_status"] == "deleted":
             raise ValueError("The VOD is already deleted")
         if not p["vod_file_id"]:

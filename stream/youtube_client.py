@@ -55,6 +55,14 @@ async def subscriber_count() -> "int | None":
     return int(stats.get("subscriberCount", 0))
 
 
+async def video(video_id: str) -> "dict | None":
+    """A video's snippet and liveStreamingDetails; None without a key or when there is no such video."""
+    if not _key():
+        return None
+    items = await _get("videos", {"part": "snippet,liveStreamingDetails", "id": video_id})
+    return items[0] if items else None
+
+
 async def _live_video_id(now: float) -> str:
     global _video_id
     at, vid = _video_id

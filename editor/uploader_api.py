@@ -25,7 +25,7 @@ from editor import gdrive
 from stream import twitch_client
 from core.config import config
 from core.logger import get_logger
-from editor.editor_api import _FILE_ID, _ID, _Fail, _body, _id, _int, _ok, _seconds, _text, map_errors
+from editor.editor_api import _FILE_ID, _ID, _Fail, _body, _date, _id, _int, _ok, _seconds, _text, map_errors
 
 log = get_logger("UploaderAPI")
 
@@ -33,7 +33,6 @@ DELETED = "This VOD was deleted"
 LIVE_CACHE_SECONDS = 60  # Twitch is asked at most this often, however often the PC polls
 _live_cache: "tuple[float, bool] | None" = None
 _JOB_ID = re.compile(r"[0-9a-f]{32}")
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Serialises project creation, so a retry that overlaps a slow first call (both awaiting Drive)
 # cannot make two projects for one job_id.
 _create_lock = asyncio.Lock()
@@ -59,21 +58,11 @@ def _agent(handler):
 def _live_project(pid):
     """The project, or 409 once its VOD is being deleted or gone (the uploader drops the job)."""
     p = es.get_project(pid)
-    if p is None:
+    if p is None or p["kind"] == "twitch":  # never made by the uploader
         raise _Fail(404, "Not found")
     if p["deleted_at"] is not None or p["vod_status"] in ("deleting", "deleted"):
         raise _Fail(409, DELETED)
     return p
-
-
-def _date(v):
-    if not isinstance(v, str) or not _DATE.fullmatch(v):
-        raise _Fail(400, "stream_date must be YYYY-MM-DD")
-    try:
-        time.strptime(v, "%Y-%m-%d")
-    except ValueError:
-        raise _Fail(400, "stream_date must be YYYY-MM-DD")
-    return v
 
 
 @_agent

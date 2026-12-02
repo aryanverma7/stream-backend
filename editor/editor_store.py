@@ -3,6 +3,7 @@
 An edit is any output: a video or a clip (made from a VOD) or a reel (made from a tape). The UI never says "edit".
 A tape (an upload shorter than TAPE_MAX_SECONDS) gets exactly one reel: an edit of kind 'reel'.
 reel_sources maps tapes to the reel they are in; its UNIQUE project_id keeps a tape in one reel.
+A 'twitch' project (twitch_clips.py) has no VOD file: source_url links the stream VOD its edit was cut from.
 """
 import time
 
@@ -21,8 +22,8 @@ CREATE TABLE IF NOT EXISTS projects(
   vod_file_id TEXT,
   vod_status TEXT NOT NULL CHECK (vod_status IN ('uploading','ready','deleting','deleted')),
   vod_upload_url TEXT, drive_folder_id TEXT, download_clicked_at REAL, deleted_at REAL,
-  kind TEXT NOT NULL DEFAULT 'vod' CHECK (kind IN ('vod','tape')), duration_s REAL,
-  created_at REAL NOT NULL, updated_at REAL NOT NULL);
+  kind TEXT NOT NULL DEFAULT 'vod' CHECK (kind IN ('vod','tape','twitch')), duration_s REAL,
+  created_at REAL NOT NULL, updated_at REAL NOT NULL, source_url TEXT, source_title TEXT);
 CREATE TABLE IF NOT EXISTS edits(
   id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id),
   name TEXT NOT NULL, kind TEXT CHECK (kind IN ('video','clip','reel')),
@@ -62,10 +63,15 @@ def _rebuild(conn, table, kinds, extra=()):
         sql = sql.replace(old, new)
     conn.execute(f"CREATE TABLE {table}_new" + sql[sql.index("("):])
     cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
-    case = "CASE kind " + " ".join(f"WHEN '{o}' THEN '{n}'" for o, n in kinds.items()) + " ELSE kind END"
+    case = ("CASE kind " + " ".join(f"WHEN '{o}' THEN '{n}'" for o, n in kinds.items()) + " ELSE kind END"
+            if kinds else "kind")
+    indexes = [r[0] for r in conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=?"
+                                          " AND sql IS NOT NULL", (table,))]
     conn.execute(f"INSERT INTO {table}_new SELECT {', '.join(case if c == 'kind' else c for c in cols)} FROM {table}")
     conn.execute(f"DROP TABLE {table}")
     conn.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+    for index in indexes:  # DROP TABLE took them along
+        conn.execute(index)
 
 
 def _migrate():
@@ -99,10 +105,29 @@ def _migrate():
         conn.execute("PRAGMA foreign_keys=ON")
 
 
+def _migrate_twitch():
+    """An app.db from before 2026-12-02: projects may not be of kind 'twitch' and have no source columns."""
+    conn = db.get()
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'").fetchone()
+    if row is None or "'twitch'" in row[0]:
+        return
+    conn.execute("PRAGMA foreign_keys=OFF")  # as in _migrate
+    try:
+        with db.transaction():
+            _rebuild(conn, "projects", {}, (("kind IN ('vod','tape')", "kind IN ('vod','tape','twitch')"),))
+            conn.execute("ALTER TABLE projects ADD COLUMN source_url TEXT")
+            conn.execute("ALTER TABLE projects ADD COLUMN source_title TEXT")
+            if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise RuntimeError("editor schema migration broke a foreign key; nothing was changed")
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def _c():
     if _DDL in db._ensured:  # the column check below runs once per database, not on every query
         return db.get()
     _migrate()  # before the DDL, which would otherwise create an empty edits table beside tapes
+    _migrate_twitch()
     db.ensure(_DDL)
     conn = db.get()
     have = {r["name"] for r in conn.execute("PRAGMA table_info(edits)")}
@@ -156,6 +181,18 @@ def create_project(name, stream_date, stream_title, vod_filename, vod_size, now=
         if meta_key:
             db.meta_set(meta_key, str(pid))
     return get_project(pid)
+
+
+def create_twitch_project(name, stream_date, source_url, source_title, now) -> int:
+    """A project with no VOD, only the link it was cut from. Returns its id."""
+    return _c().execute(
+        "INSERT INTO projects(name, stream_date, stream_title, vod_filename, vod_status, kind, source_url,"
+        " source_title, created_at, updated_at) VALUES(?,?,?,'','ready','twitch',?,?,?,?)",
+        (name, stream_date, source_title or "", source_url, source_title, now, now)).lastrowid
+
+
+def set_project_source(id, source_url, source_title, now=None):
+    return _set("projects", id, now, source_url=source_url, source_title=source_title, stream_title=source_title or "")
 
 
 def insert_reel(conn, project_id, name, now):
