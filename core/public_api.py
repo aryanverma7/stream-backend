@@ -7,6 +7,7 @@ treatment, rather than having to check each route's registration one by one.
 
 Covers:
   - GET /api/public/clips - lists locally-uploaded highlight clips
+  - GET /api/public/shorts - the channel's best YouTube Shorts
   - GET /clips/{filename} - serves the actual video file bytes
 
 Clips are manually dropped into the `clips/` folder by the streamer (per
@@ -23,6 +24,7 @@ from aiohttp import web
 
 from core.config import config
 from core.logger import get_logger
+from stream import youtube_client
 from stream.twitch_client import is_channel_live
 
 # Deliberately restated rather than imported from dashboard_api, where the
@@ -125,6 +127,12 @@ async def list_videos(request: web.Request) -> web.Response:
     return await _cached("videos", tuple(video_ids), compute)
 
 
+async def list_shorts(request: web.Request) -> web.Response:
+    # youtube_client keeps its own cache, so a visit is not a YouTube call.
+    return web.json_response({"shorts": await youtube_client.top_shorts()},
+                             headers={"Cache-Control": "public, max-age=600"})
+
+
 async def site_config(request: web.Request) -> web.Response:
     return web.json_response(config.public_safe())
 
@@ -133,5 +141,6 @@ def register_public_routes(app: web.Application):
     app.router.add_get("/api/public/clips", list_clips)
     app.router.add_get("/api/public/live-status", live_status)
     app.router.add_get("/api/public/videos", list_videos)
+    app.router.add_get("/api/public/shorts", list_shorts)
     app.router.add_get("/api/public/site-config", site_config)
     app.router.add_static("/clips", CLIPS_DIR, show_index=False)

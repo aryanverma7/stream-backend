@@ -9,6 +9,8 @@ never the URL. Quota: each call costs 1 unit of the free 10,000 a day.
 YouTube's public subscriber count is rounded down to three significant figures
 (documented), so a goal fed by it moves in steps.
 """
+import asyncio
+import re
 import time
 
 import aiohttp
@@ -25,7 +27,16 @@ TIMEOUT = aiohttp.ClientTimeout(total=10)
 VIDEO_ID_TTL_SECONDS = 300
 NO_VIDEO_TTL_SECONDS = 60
 
+TOP_SHORTS_TTL = 6 * 3600
+TOP_SHORTS_RETRY_SECONDS = 300  # after a failed refresh, so visitors can't turn an outage into a call each
+SHORT_MAX_SECONDS = 180
+UPLOAD_PAGES = 4  # of 50 videos, newest first
+
 _video_id: tuple = (0.0, "")
+_uploads: tuple = ("", "")  # (channel, uploads playlist id)
+_shorts: tuple = ("", 0.0, [])  # (channel, refresh when monotonic reaches this, ranked list)
+_shorts_failing = False
+_shorts_lock = asyncio.Lock()
 
 
 class YouTubeError(Exception):
@@ -36,12 +47,16 @@ def _key() -> str:
     return str(config.get("youtube_api_key", "") or "").strip()
 
 
-async def _get(path: str, params: dict) -> list:
+async def _get_page(path: str, params: dict) -> dict:
     async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
         async with session.get(f"{API}/{path}", params=params, headers={"X-goog-api-key": _key()}) as resp:
             if resp.status >= 400:
                 raise YouTubeError(f"YouTube {path} failed: HTTP {resp.status}")
-            return (await resp.json()).get("items", []) or []
+            return await resp.json()
+
+
+async def _get(path: str, params: dict) -> list:
+    return (await _get_page(path, params)).get("items", []) or []
 
 
 async def subscriber_count() -> "int | None":
@@ -84,3 +99,82 @@ async def live_viewers(now: "float | None" = None) -> "int | None":
     details = items[0].get("liveStreamingDetails", {}) if items else {}
     # Absent when the broadcast is scheduled or over.
     return int(details.get("concurrentViewers", 0) or 0)
+
+
+def duration_seconds(iso: str) -> "int | None":
+    """Seconds in an ISO-8601 duration ("PT1M30S"); None when it isn't one."""
+    m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", iso or "")
+    if not m:
+        return None
+    days, hours, minutes, seconds = (int(x or 0) for x in m.groups())
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
+
+
+def _is_short(v: dict) -> bool:
+    seconds = duration_seconds(v.get("contentDetails", {}).get("duration", ""))
+    return (bool(seconds) and seconds <= SHORT_MAX_SECONDS
+            and v.get("status", {}).get("privacyStatus") == "public"
+            and v.get("snippet", {}).get("liveBroadcastContent") == "none")
+
+
+def _short_item(v: dict) -> dict:
+    snippet, stats = v["snippet"], v.get("statistics", {})
+    thumbs = snippet.get("thumbnails", {})
+    return {
+        "id": v["id"],
+        "title": snippet.get("title", ""),
+        "thumbnail": next((thumbs[k]["url"] for k in ("maxres", "high", "medium") if k in thumbs), ""),
+        "views": int(stats.get("viewCount", 0) or 0),
+        "likes": int(stats.get("likeCount", 0) or 0),  # absent when likes are hidden
+        "published_at": snippet.get("publishedAt", ""),
+        "url": f"https://www.youtube.com/shorts/{v['id']}",
+    }
+
+
+async def _uploads_playlist(channel: str) -> str:
+    global _uploads
+    if _uploads[0] != channel:
+        items = await _get("channels", {"part": "contentDetails", "id": channel})
+        if not items:
+            raise YouTubeError("YouTube channel not found")
+        _uploads = (channel, items[0]["contentDetails"]["relatedPlaylists"]["uploads"])
+    return _uploads[1]
+
+
+async def _fetch_shorts(channel: str) -> list:
+    # ponytail: about 1 + 4 + 4 quota units per refresh; only the newest 200 uploads can rank.
+    params = {"part": "contentDetails", "playlistId": await _uploads_playlist(channel), "maxResults": 50}
+    found = []
+    for _ in range(UPLOAD_PAGES):
+        page = await _get_page("playlistItems", params)
+        ids = [i["contentDetails"]["videoId"] for i in page.get("items", [])]
+        if ids:
+            videos = await _get("videos", {"part": "contentDetails,statistics,snippet,status", "id": ",".join(ids)})
+            found += [_short_item(v) for v in videos if _is_short(v)]
+        if not page.get("nextPageToken"):
+            break
+        params = {**params, "pageToken": page["nextPageToken"]}
+    return sorted(found, key=lambda s: s["views"] + 20 * s["likes"], reverse=True)
+
+
+async def top_shorts(limit: int = 4, now: "float | None" = None) -> list:
+    """The channel's best public Shorts by views + 20 * likes. Serves the last good list when YouTube fails."""
+    global _shorts, _shorts_failing
+    channel = str(config.get("youtube_channel_id", "") or "").strip()
+    if not _key() or not channel:
+        return []
+    async with _shorts_lock:
+        now = time.monotonic() if now is None else now
+        cached_channel, due, shorts = _shorts
+        if cached_channel != channel:
+            due, shorts = now, []
+        if now >= due:
+            try:
+                shorts = await _fetch_shorts(channel)
+                due, _shorts_failing = now + TOP_SHORTS_TTL, False
+            except Exception as e:
+                if not _shorts_failing:  # once per outage
+                    log.warning(f"Top Shorts refresh failed: {type(e).__name__} {e if isinstance(e, YouTubeError) else ''}")
+                due, _shorts_failing = now + TOP_SHORTS_RETRY_SECONDS, True
+            _shorts = (channel, due, shorts)
+    return shorts[:limit]
