@@ -160,7 +160,7 @@ async def test_a_configured_event_set_adds_to_the_chat_events(monkeypatch):
     from core.config import config
 
     monkeypatch.setitem(config._data, "streamerbot_subscribe_events",
-                        {"Twitch": ["ChatMessage", "Cheer"], "YouTube": ["Message"], "Other": "Thing"})
+                        {"Twitch": ["ChatMessage", "Cheer"], "YouTube": ["Message"], "Other": "Thing", "Bad": 5})
     client = streamerbot_client.StreamerBotClient()
     ws = AsyncMock()
 

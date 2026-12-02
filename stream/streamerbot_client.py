@@ -86,7 +86,11 @@ def subscriptions(configured) -> dict:
     out = {k: list(v) for k, v in DEFAULT_SUBSCRIPTIONS.items()}
     if isinstance(configured, dict):
         for source, names in configured.items():
-            names = [names] if isinstance(names, str) else list(names or [])
+            if isinstance(names, str):
+                names = [names]
+            elif not isinstance(names, list):
+                log.warning(f"streamerbot_subscribe_events: {source!r} needs a list of event names; ignored")
+                continue
             out[str(source)] = list(dict.fromkeys(out.get(str(source), []) + [str(n) for n in names]))
     return out
 
