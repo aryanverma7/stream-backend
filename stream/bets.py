@@ -70,10 +70,15 @@ DEFAULT_PRESETS = {
     "die10": {"question": "Do I die before 10:00?", "options": ["yes", "no"],
               "counter": {"label": "Deaths", "line": 0.5, "over": "yes", "under": "no"}},
     # GTA 6
+    # "auto" maps what game_ocr spots on screen to what the bet does: an
+    # option settles it, "+1" bumps the counter, "finish" settles on the count.
     "deaths": {"question": "Deaths this mission: over or under 2.5?", "options": ["over", "under"],
-               "counter": {"label": "Deaths", "line": 2.5, "over": "over", "under": "under"}},
-    "firsttry": {"question": "Does this mission pass first try?", "options": ["yes", "no"]},
-    "wanted": {"question": "Survive 2 minutes at 5 stars?", "options": ["yes", "no"]},
+               "counter": {"label": "Deaths", "line": 2.5, "over": "over", "under": "under"},
+               "auto": {"wasted": "+1", "passed": "finish", "failed": "finish"}},
+    "firsttry": {"question": "Does this mission pass first try?", "options": ["yes", "no"],
+                 "auto": {"passed": "yes", "failed": "no"}},
+    "wanted": {"question": "Survive 2 minutes at 5 stars?", "options": ["yes", "no"],
+               "auto": {"wasted": "no", "busted": "no"}},
 }
 
 
@@ -89,6 +94,8 @@ class BetState:
         # the bet settles itself - "over" the moment the count passes the
         # line, "under" when they tap finish. None for an ordinary bet.
         self.counter: "dict | None" = None  # {"label", "line", "over", "under", "value"}
+        # What screen events settle this bet (see DEFAULT_PRESETS' "auto"); None for none.
+        self.auto: "dict | None" = None
         self.opened_at = 0.0
         self.closes_at = 0.0
         self.close_task: "asyncio.Task | None" = None
@@ -186,7 +193,7 @@ def _persist() -> None:
         return
     common.save_state(STATE_KEY, {
         "id": _state.id, "phase": _state.phase, "question": _state.question,
-        "options": _state.options, "stakes": _state.stakes, "counter": _state.counter,
+        "options": _state.options, "stakes": _state.stakes, "counter": _state.counter, "auto": _state.auto,
     })
 
 
@@ -197,6 +204,7 @@ def _snapshot() -> dict:
         "question": _state.question,
         "options": _state.options,
         "counter": _state.counter,
+        "auto": _state.auto,
         "pools": pools(),
         "seconds_left": max(0, round(_state.closes_at - _now())) if _state.phase == "open" else 0,
     }
@@ -225,6 +233,7 @@ def _clear() -> None:
     _state.options = []
     _state.stakes = {}
     _state.counter = None
+    _state.auto = None
     _persist()
 
 
@@ -247,6 +256,28 @@ def preset_counter(name: str) -> "dict | None":
     if not preset:
         return None
     return clean_counter(preset.get("counter"), [str(o).lower() for o in preset.get("options", [])])
+
+
+AUTO_EVENTS = {"wasted", "busted", "failed", "passed"}
+
+
+def clean_auto(auto, options: "list[str]", has_counter: bool) -> "dict | None":
+    """A preset's auto mapping with anything that could not work dropped, or None."""
+    if not isinstance(auto, dict):
+        return None
+    out = {}
+    for event, action in auto.items():
+        event, action = str(event).lower(), str(action).lower()
+        if event in AUTO_EVENTS and (action in options or (has_counter and action in ("+1", "finish"))):
+            out[event] = action
+    return out or None
+
+
+def preset_auto(name: str) -> "dict | None":
+    preset = presets().get((name or "").lower())
+    if not preset:
+        return None
+    return clean_auto(preset.get("auto"), preset["options"], preset_counter(name) is not None)
 
 
 def parse_open_args(args: str) -> "tuple[str, list[str]] | str":
@@ -275,7 +306,7 @@ def parse_open_args(args: str) -> "tuple[str, list[str]] | str":
 
 
 async def open_bet(question: str, options: "list[str]", opened_by: str = "dashboard",
-                   window: "int | None" = None, counter: "dict | None" = None) -> dict:
+                   window: "int | None" = None, counter: "dict | None" = None, auto: "dict | None" = None) -> dict:
     if not enabled():
         return {"ok": False, "reason": "Bets are switched off"}
     if _state.phase is not None:
@@ -286,6 +317,7 @@ async def open_bet(question: str, options: "list[str]", opened_by: str = "dashbo
     _state.options = list(options)
     _state.stakes = {}
     _state.counter = dict(counter) if counter else None
+    _state.auto = dict(auto) if auto else None
     _state.opened_at = _now()
     seconds = int(window if window is not None else _window())
     _state.closes_at = _state.opened_at + seconds
@@ -408,6 +440,29 @@ async def bump_counter(delta: int = 1) -> dict:
         return await resolve_bet(c["over"])
     await _broadcast("bet_updated")
     return {"ok": True, "bet": _snapshot()}
+
+
+def wants_events() -> bool:
+    """Whether the running bet settles from screen events - what tells the PC agent to watch."""
+    return _state.phase is not None and bool(_state.auto)
+
+
+async def auto_event(event: str) -> "dict | None":
+    """
+    game_ocr spotted `event` on screen. Does what the running bet's auto
+    mapping says, or returns None when it says nothing about this event.
+    """
+    if _state.phase is None or not _state.auto:
+        return None
+    action = _state.auto.get(event)
+    if action is None:
+        return None
+    log.info(f"Screen event {event!r} -> {action!r} on bet {_state.id}")
+    if action == "+1":
+        return await bump_counter(1)
+    if action == "finish":
+        return await finish_counter()
+    return await resolve_bet(action)
 
 
 async def finish_counter() -> dict:
@@ -547,7 +602,8 @@ async def handle_chat_command(event: dict) -> None:
                 reply = parsed
             else:
                 name = (parts[2] if len(parts) > 2 else "").strip()
-                result = await open_bet(*parsed, opened_by=username, counter=preset_counter(name))
+                result = await open_bet(*parsed, opened_by=username, counter=preset_counter(name),
+                                        auto=preset_auto(name))
                 reply = None if result["ok"] else result["reason"]
         elif sub == "lock":
             result = await lock_bet()
