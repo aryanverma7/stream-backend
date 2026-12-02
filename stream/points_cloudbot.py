@@ -315,32 +315,36 @@ def _resolve_error(waiters: dict, key: tuple, error: Exception) -> None:
             future.set_exception(error)
 
 
-def _reply_accounts() -> "tuple[set, set]":
+def _reply_accounts() -> "tuple[set, set, set]":
     """
-    (Twitch logins, YouTube channel ids) Cloudbot replies from. A bare name
-    (or "twitch:name") is a Twitch login; "id:UC..." is a YouTube channel id.
-    There is no YouTube name form: anyone can take a display name there.
+    (Twitch logins, YouTube channel ids, Kick usernames) Cloudbot replies from. A bare name
+    (or "twitch:name") is a Twitch login; "id:UC..." is a YouTube channel id; "kick:name" is
+    a Kick username (unique there, like a Twitch login). There is no YouTube name form:
+    anyone can take a display name there.
     """
     entries = [str(e).strip() for e in config.get("cloudbot_reply_usernames", []) or [] if e]
     ids = {e[3:] for e in entries if e.startswith("id:")} - {""}
+    kick = {e[5:].lower().lstrip("@") for e in entries if e.lower().startswith("kick:")} - {""}
     names = {e.lower().removeprefix("twitch:").lstrip("@") for e in entries if not e.startswith("id:")}
-    return {n for n in names if n and ":" not in n}, ids
+    return {n for n in names if n and ":" not in n}, ids, kick
 
 
 def accounts_configured(platform: "str | None" = None) -> bool:
     """Any Cloudbot account at all, or (with `platform`) one whose replies on that platform can be believed:
-    a bare name for Twitch, an `id:UC...` entry for YouTube."""
-    names, ids = _reply_accounts()
+    a bare name for Twitch, an `id:UC...` entry for YouTube, a `kick:name` entry for Kick."""
+    names, ids, kick = _reply_accounts()
     if platform is None:
-        return bool(names or ids)
-    return bool(ids) if platform.lower() == "youtube" else bool(names)
+        return bool(names or ids or kick)
+    return {"youtube": bool(ids), "kick": bool(kick)}.get(platform.lower(), bool(names))
 
 
 def _is_cloudbot(chat: dict) -> bool:
-    names, ids = _reply_accounts()
+    names, ids, kick = _reply_accounts()
     platform = str(chat.get("platform") or "").lower()
     if platform == "twitch":
         return str(chat.get("username") or "").lower().lstrip("@") in names
+    if platform == "kick":
+        return str(chat.get("username") or "").lower().lstrip("@") in kick
     # Channel ids are case-sensitive.
     return platform == "youtube" and chat.get("user_id") in ids
 

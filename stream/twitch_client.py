@@ -133,19 +133,21 @@ async def _user_id(session, login: str) -> "str | None":
     return _user_ids[login]
 
 
-async def channel_title(channel_name: str) -> "str | None":
-    """
-    The channel's current stream title, live or not (unlike stream_info, which
-    only has it while live): the streamer sets it before going live, and the
-    starting-soon screen shows it. None when the channel does not exist.
-    """
+async def channel_info(channel_name: str) -> "dict | None":
+    """The channel's title and game (Helix channels: title, game_name), live or not. None when it does not exist."""
     login = channel_name.strip().lower()
     async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
         uid = await _user_id(session, login)
         if uid is None:
             return None
         channels = await _helix_data(session, CHANNELS_URL, {"broadcaster_id": uid})
-    return (channels[0].get("title") or None) if channels else None
+    return channels[0] if channels else None
+
+
+async def channel_title(channel_name: str) -> "str | None":
+    """The channel's current title, live or not. None when the channel does not exist."""
+    info = await channel_info(channel_name)
+    return (info.get("title") or None) if info else None
 
 
 async def video(video_id: str) -> "dict | None":

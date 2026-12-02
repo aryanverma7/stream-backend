@@ -123,6 +123,7 @@
   "twitch_channel": "",
   "twitch_refresh_token": "",
   "kick_channel": "",
+  "kick_title_sync_action": "",
   "kick_client_id": "",
   "kick_client_secret": "",
   "youtube_api_key": "",

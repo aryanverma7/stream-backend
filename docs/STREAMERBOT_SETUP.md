@@ -171,3 +171,15 @@ That is a degraded mode, not a working one — the replies will be refused.
 To turn replies off on purpose, set `"roulette_chat_replies_enabled": false` in `config.json`.
 The roulette still runs and the overlay still updates; only the viewer-facing announcements and
 refusal messages stop.
+
+## Kick title and category
+
+Going live from OBS sets the title on Twitch and YouTube only. The backend copies the Twitch title and game to Kick
+through one Streamer.bot action:
+
+1. In Streamer.bot, **Actions**, add an action named `Kick: sync title` (no trigger).
+2. Add the sub-action **Kick > Channel > Set Channel Title** with the title `%title%`.
+3. Add the sub-action **Kick > Channel > Set Channel Category** with the category `%game%`.
+4. In the dashboard, **Settings > Twitch, YouTube & Kick > Kick title sync action**, enter `Kick: sync title`.
+
+Within 30 seconds of a title or game change on Twitch, Kick gets the same. Clear the setting to stop it.
