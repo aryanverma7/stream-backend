@@ -1,0 +1,67 @@
+# Bets and dares
+
+Viewer mini games on the same Cloudbot points as the roulette. They work in any game. Deadlock and GTA 6 get
+ready-made bet presets.
+
+## Bets (`stream/bets.py`)
+
+All stakes go into one pot. When the result is called, the viewers who picked it split the pot in proportion
+to their stakes. If nobody picked the result, everyone gets their stake back.
+
+| Who | Chat | What |
+|---|---|---|
+| streamer / mod | `!bet open win` | open a preset (`win`, `lane`, `die10`, `deaths`, `firsttry`, `wanted`) |
+| streamer / mod | `!bet open Top 3? \| yes \| no` | open a custom bet with 2 to 4 one-word options |
+| viewer | `!bet yes 500` (or `!bet 1 500`) | stake points; topping up the same side is allowed |
+| anyone | `!bet` | the bet and how it stands |
+| streamer / mod | `!bet lock` | stop stakes early (the window locks the bet itself after `bet_window_seconds`) |
+| streamer / mod | `!bet result yes` | call it and pay the winners |
+| streamer / mod | `!bet +1`, `!bet -1`, `!bet finish` | counted bets (below) |
+| streamer / mod | `!bet cancel` | refund everyone |
+
+**Counted bets** (`deaths`, `die10`) settle themselves. Tap +1 for each death. When the count passes the line,
+the bet pays "over" right away. Tap Finish when the mission ends (or at 10:00) and it pays "under". Add your
+own by giving a preset `"counter": {"label": "Deaths", "line": 2.5, "over": "over", "under": "under"}`.
+
+A bet nobody calls is cancelled and refunded after `bet_auto_cancel_minutes` (45 by default).
+
+## Dares (`stream/dares.py`)
+
+A viewer types `!dare win a 1v1 against Haze` and pays `dare_cost` (5000 by default). The dare overlay shows it
+and the Mac mini reads it aloud. You answer with `!dare accept` (the points are kept) or `!dare decline` (they
+are refunded). An unanswered dare is declined and refunded after `dare_decision_seconds`. After accepting, use
+`!dare done` or `!dare failed`. `!dare skip` declines it and stops the voice.
+
+Checks run before a dare is charged or spoken: it must fit `dare_max_length`, contain no links, and contain
+none of `dare_blocked_words`. **Fill in `dare_blocked_words` before going live**, because viewer text is read on
+stream.
+
+The voice is macOS `say` on the Mac mini, saved as a WAV file that the dare overlay plays, so the sound goes
+through OBS. Change the voice with `dare_tts_voice` (`say -v '?'` lists the voices). Turn it off with
+`dare_tts_enabled`.
+
+## Who counts as a mod
+
+The streamer (`streamlabs_channel`, or the roulette's `roulette_agent_command_users`) plus anyone in
+`minigame_controller_users`. For YouTube, add `youtube:<channel id>` (the UC... id, never a name, because anyone can copy a YouTube name). Streamer.bot does not pass chat
+roles through, so mods have to be listed here.
+
+## The iPad / phone buttons
+
+Set `desk_control_key` to any long random text (at least 12 characters). Then open
+`https://hub.dualbladex.org/desk#key=<that key>` once on the iPad or phone. The page remembers the key. The
+key is never sent in the URL, so it stays out of logs.
+
+A button bar then appears at the bottom of the desk panel and changes with what is running:
+
+- nothing running: one button per bet preset, to open it
+- a bet: one button per result (tap twice to confirm), Lock, and Cancel & refund
+- a counted bet: − / count / +1 Deaths, and Finish
+- a dare: Accept / Decline, then Done / Failed
+
+Without the key the desk panel looks the same as before.
+
+## Restarts
+
+Stakes and a waiting dare are saved in `app.db`. If the backend restarts in the middle, they are refunded
+once Streamer.bot reconnects. If it doesn't reconnect within two minutes, the log says who is owed what.

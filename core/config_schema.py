@@ -16,7 +16,7 @@ FIELD_TYPES = ("number", "text", "bool", "list", "table", "json", "secret")
 SECTIONS = [
     "Streamer.bot", "Points (Cloudbot)", "Roulette", "Credit OCR", "Spotify",
     "Rank (!rank)", "Greeter", "Discord go-live", "Twitch, YouTube & Kick",
-    "Break screen", "Login & site", "Editor app", "Follower goal", "Desk panel", "Other",
+    "Break screen", "Login & site", "Editor app", "Follower goal", "Desk panel", "Bets & dares", "Other",
 ]
 
 _SECRET_RE = re.compile(r"secret|token|password|api_key|webhook", re.I)
@@ -39,7 +39,7 @@ def clean_discord_id(value) -> "str | None":
 # key: (section, type, label, description, extras)
 # extras "needed": True means the settings page flags the key while it is empty;
 # a key name instead flags it only while that bool setting is on.
-_SB, _PT, _RL, _OC, _SP, _RK, _GR, _DL, _TY, _BR, _LS, _ED, _FG, _DP = SECTIONS[:14]
+_SB, _PT, _RL, _OC, _SP, _RK, _GR, _DL, _TY, _BR, _LS, _ED, _FG, _DP, _MG = SECTIONS[:15]
 _ROWS = {
     "http_host": (_LS, "text", "Listen address", "Network address the backend binds to; 0.0.0.0 means every interface."),
     "http_port": (_LS, "number", "Listen port", "TCP port the backend serves on. Restart to apply.", {"integer": True, "min": 1024, "max": 65535}),
@@ -134,6 +134,23 @@ _ROWS = {
     "follower_goal_title": (_FG, "text", "Goal title", "Shown above the follower goal bar, e.g. Road to 10K."),
     "follower_goal_target": (_FG, "number", "Goal", "Twitch followers plus YouTube subscribers to reach; 0 hides the bar.", {"unit": "followers", "min": 0}),
     "pc_stats_url": (_DP, "text", "PC stats address", "LibreHardwareMonitor's data.json on the gaming PC, e.g. http://192.168.1.20:8085/data.json; empty turns the desk panel's stats off. On the PC: LHM Options > Remote Web Server > Run, and allow TCP 8085 in Windows Firewall for the private network. Leave LHM's web server password off (LAN only): this address is shown in Settings."),
+    "minigame_controller_users": (_MG, "list", "Mods who run games", "Who besides the streamer may open, lock and call bets and answer dares from chat. A bare name is a Twitch login. For YouTube write youtube:<channel id> (UC...), never a name: YouTube names can be copied by anyone."),
+    "bets_enabled": (_MG, "bool", "Bets", "Let chat bet points with !bet."),
+    "bet_window_seconds": (_MG, "number", "Betting window", "How long a bet takes stakes before it locks itself.", {"unit": "seconds", "min": 10}),
+    "bet_min_stake": (_MG, "number", "Smallest bet", "Least a viewer can stake.", {"unit": "points", "min": 1}),
+    "bet_max_stake": (_MG, "number", "Largest bet", "Most a viewer can stake on one bet.", {"unit": "points", "min": 1}),
+    "bet_auto_cancel_minutes": (_MG, "number", "Auto-refund after", "A bet nobody calls is cancelled and refunded after this long; 0 never.", {"unit": "minutes", "min": 0}),
+    "bet_presets": (_MG, "json", "Bet presets", "Ready-made bets for !bet open <name>: {\"win\": {\"question\": \"Do we win?\", \"options\": [\"yes\", \"no\"]}}. Options are one word each. Add \"counter\": {\"label\": \"Deaths\", \"line\": 2.5, \"over\": \"over\", \"under\": \"under\"} for a counted bet that settles itself from +1 taps."),
+    "dares_enabled": (_MG, "bool", "Dares", "Let chat dare the streamer with !dare."),
+    "dare_cost": (_MG, "number", "Dare price", "Points a dare costs; refunded if declined or not answered.", {"unit": "points", "min": 1}),
+    "dare_max_length": (_MG, "number", "Longest dare", "Longest dare text read on stream.", {"unit": "characters", "min": 10}),
+    "dare_blocked_words": (_MG, "list", "Blocked words", "A dare containing any of these is refused before it is charged or read aloud."),
+    "dare_decision_seconds": (_MG, "number", "Time to answer", "A dare not accepted or declined in this time is declined and refunded.", {"unit": "seconds", "min": 10}),
+    "dare_cooldown_seconds": (_MG, "number", "Dare cooldown", "Wait after one dare ends before the next can be sent.", {"unit": "seconds", "min": 0}),
+    "dare_accepted_max_minutes": (_MG, "number", "Accepted dare shown for", "An accepted dare leaves the overlay after this long if not marked done or failed.", {"unit": "minutes", "min": 1}),
+    "dare_tts_enabled": (_MG, "bool", "Read dares aloud", "Speak each dare with the Mac mini's voice through the dare overlay."),
+    "desk_control_key": (_MG, "secret", "Desk panel key", "Lets the iPad desk panel settle bets and answer dares. Any long random text (12+ characters); open the panel once as /desk#key=<this key> and it is remembered."),
+    "dare_tts_voice": (_MG, "text", "Voice", "macOS voice name for dares (e.g. Daniel, Samantha); empty is the system voice."),
     "youtube_channel_id": (_TY, "text", "YouTube channel ID", "YouTube channel checked for a live broadcast and its subscriber count."),
     "youtube_video_ids": (_TY, "list", "Homepage videos", "YouTube video IDs shown on the homepage while offline (the part after v= in a link, or the whole link)."),
     "cloudflare_tunnel_domain": (_LS, "text", "Tunnel domain", "Cloudflare tunnel hostname that reaches this backend."),

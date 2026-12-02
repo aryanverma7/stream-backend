@@ -45,7 +45,8 @@ async def test_desk_does_not_open_anything_beside_it(client):
 
 
 def _script() -> str:
-    return re.search(r"<script>(.*?)</script>", HTML.read_text(encoding="utf-8"), re.S).group(1)
+    # Every inline script: the stats/chat one and the bets & dares controls.
+    return "\n;\n".join(re.findall(r"<script>(.*?)</script>", HTML.read_text(encoding="utf-8"), re.S))
 
 
 def test_desk_script_has_no_es6_and_no_inner_html():

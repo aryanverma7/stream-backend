@@ -277,5 +277,156 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   window.desk = { stats: renderStats, chat: addChat };  // for the screenshot harness
 })();
 </script>
+<!-- Bets & dares controls. Only shown once the panel has the desk key (open /desk#key=<desk_control_key> once). -->
+<style>
+#games { display: none; position: fixed; left: 0; right: 0; bottom: 0; background: #0b0b0b; border-top: 4px solid #e60012; padding: 8px 10px 10px; box-sizing: border-box; }
+#games .gq { font-size: 19px; color: #fff; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#games .gq b { font-family: Anton, Impact, sans-serif; font-weight: normal; color: #e60012; margin-right: 8px; letter-spacing: 1px; }
+#games .gs { font-size: 14px; color: #aaa; margin: -2px 0 6px; }
+#games .row2 { display: flex; flex-wrap: wrap; align-items: center; }
+#games button {
+  font-family: Anton, Impact, "Arial Narrow", sans-serif; text-transform: uppercase; letter-spacing: 1px;
+  font-size: 22px; min-height: 52px; min-width: 64px; padding: 0 16px; margin: 0 8px 6px 0;
+  background: #1a1a1a; color: #fff; border: 2px solid #fff; border-radius: 0; -webkit-appearance: none;
+}
+#games button.win { background: #e60012; border-color: #e60012; }
+#games button.arm { background: #fff; color: #000; }
+#games button.quiet { border-color: #555; color: #bbb; font-size: 17px; }
+#games .count { font-family: Anton, Impact, sans-serif; font-size: 40px; color: #fff; margin: 0 14px 6px 4px; min-width: 40px; text-align: center; }
+#games .msg { color: #ffb000; font-size: 14px; min-height: 16px; }
+</style>
+<div id="games"><div id="g-body"></div><div class="msg" id="g-msg"></div></div>
+<script>
+(function () {
+  "use strict";
+  var KEY_NAME = "deskControlKey", key = "", busy = false, armed = null, armTimer = null, last = null;
+  var m = /(?:^#|&)key=([^&]+)/.exec(location.hash || "");
+  try {
+    if (m) { localStorage.setItem(KEY_NAME, decodeURIComponent(m[1])); history.replaceState(null, "", location.pathname); }
+    key = localStorage.getItem(KEY_NAME) || "";
+  } catch (err) { key = m ? decodeURIComponent(m[1]) : ""; }
+  if (!key) return;
+
+  var games = document.getElementById("games"), body = document.getElementById("g-body"), msg = document.getElementById("g-msg");
+  var wrap = document.getElementById("wrap");
+
+  function request(method, path, data, done) {
+    var x = new XMLHttpRequest();
+    x.open(method, "/api/desk/" + path, true);
+    x.setRequestHeader("X-Desk-Key", key);
+    if (data) x.setRequestHeader("Content-Type", "application/json");
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var out = null;
+      try { out = JSON.parse(x.responseText); } catch (err) { out = null; }
+      done(x.status, out);
+    };
+    x.send(data ? JSON.stringify(data) : null);
+  }
+
+  function act(path, data) {
+    if (busy) return;
+    busy = true; msg.textContent = "…";
+    request("POST", path, data, function (status, out) {
+      busy = false;
+      msg.textContent = status === 200 ? "" : (out && out.reason) || ("Failed (" + status + ")");
+      armed = null;
+      poll();
+    });
+  }
+
+  // Settling pays out points, so it takes two taps: the first arms the button for 3 seconds.
+  function confirmTap(id, label, run) {
+    return function () {
+      if (armed === id) { armed = null; run(); return; }
+      armed = id; render(last);
+      clearTimeout(armTimer);
+      armTimer = setTimeout(function () { armed = null; render(last); }, 3000);
+    };
+  }
+
+  function text(tag, cls, t) { var e = document.createElement(tag); if (cls) e.className = cls; e.textContent = t; return e; }
+  function button(label, cls, onTap) {
+    var b = text("button", cls || "", label);
+    b.addEventListener("click", onTap);
+    return b;
+  }
+  function confirmButton(id, label, armedLabel, cls, run) {
+    return button(armed === id ? armedLabel : label, armed === id ? "arm" : cls, confirmTap(id, label, run));
+  }
+
+  function renderBet(bet, out) {
+    var q = text("div", "gq", bet.question), tag = text("b", "", bet.phase === "open" ? "Bet open" : "Bet locked");
+    q.insertBefore(tag, q.firstChild);
+    out.appendChild(q);
+    var parts = [], o;
+    for (o in bet.pools) if (bet.pools.hasOwnProperty(o)) parts.push(o + " " + bet.pools[o].total + " (" + bet.pools[o].count + ")");
+    out.appendChild(text("div", "gs", parts.join("  ·  ") + (bet.phase === "open" ? "  ·  " + bet.seconds_left + "s left" : "")));
+    var row = document.createElement("div"); row.className = "row2";
+    if (bet.counter) {
+      row.appendChild(button("−", "quiet", function () { act("bets/counter", { delta: -1 }); }));
+      row.appendChild(text("span", "count", String(bet.counter.value)));
+      row.appendChild(button("+1 " + bet.counter.label, "win", function () { act("bets/counter", { delta: 1 }); }));
+      row.appendChild(confirmButton("finish", "Finish", "Tap again: settle", "", function () { act("bets/finish"); }));
+    } else {
+      for (var i = 0; i < bet.options.length; i++) {
+        (function (opt) {
+          row.appendChild(confirmButton("win:" + opt, opt + " won", "Tap again: " + opt, "win", function () { act("bets/resolve", { winner: opt }); }));
+        })(bet.options[i]);
+      }
+    }
+    if (bet.phase === "open") row.appendChild(button("Lock", "quiet", function () { act("bets/lock"); }));
+    row.appendChild(confirmButton("cancel", "Cancel & refund", "Tap again: refund all", "quiet", function () { act("bets/cancel"); }));
+    out.appendChild(row);
+  }
+
+  function renderDare(dare, out) {
+    var q = text("div", "gq", dare.text + "  — " + dare.username);
+    q.insertBefore(text("b", "", dare.phase === "pending" ? "Dare (" + dare.seconds_left + "s)" : "Dare accepted"), q.firstChild);
+    out.appendChild(q);
+    var row = document.createElement("div"); row.className = "row2";
+    if (dare.phase === "pending") {
+      row.appendChild(button("Accept", "win", function () { act("dares/accept"); }));
+      row.appendChild(button("Decline & refund", "", function () { act("dares/decline"); }));
+    } else {
+      row.appendChild(button("Done", "win", function () { act("dares/done"); }));
+      row.appendChild(button("Failed", "", function () { act("dares/failed"); }));
+    }
+    out.appendChild(row);
+  }
+
+  function renderPresets(presets, out) {
+    var row = document.createElement("div"); row.className = "row2";
+    row.appendChild(text("span", "gs", "Open a bet:  "));
+    for (var name in presets) if (presets.hasOwnProperty(name)) {
+      (function (n) { row.appendChild(button(n, "quiet", function () { act("bets/open", { preset: n }); })); })(name);
+    }
+    out.appendChild(row);
+  }
+
+  function render(state) {
+    if (!state) return;
+    var out = document.createDocumentFragment(), bets = state.bets || {}, dares = state.dares || {};
+    if (dares.current) renderDare(dares.current, out);
+    if (bets.active) renderBet(bets.active, out);
+    else if (bets.enabled && bets.presets) renderPresets(bets.presets, out);
+    while (body.firstChild) body.removeChild(body.firstChild);
+    body.appendChild(out);
+    games.style.display = "block";
+    wrap.style.height = (window.innerHeight - games.offsetHeight) + "px";
+  }
+
+  function poll() {
+    request("GET", "minigames", null, function (status, out) {
+      if (status === 403) { msg.textContent = "Desk key refused - open /desk#key=<desk_control_key> again"; return; }
+      if (status === 200 && out) { last = out; if (!armed) render(out); }
+    });
+  }
+
+  setInterval(poll, 2000);
+  window.addEventListener("resize", function () { render(last); });
+  poll();
+})();
+</script>
 </body>
 </html>
