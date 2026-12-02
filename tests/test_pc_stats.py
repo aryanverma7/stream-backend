@@ -130,3 +130,54 @@ def test_absurdly_nested_json_is_bad_data_not_a_crash():
 
 def test_a_logged_address_never_carries_credentials():
     assert pc_stats.safe_url("http://me:hunter2@192.168.1.20:8085/data.json") == "http://192.168.1.20:8085/data.json"
+
+
+@pytest.fixture
+def session(monkeypatch):
+    monkeypatch.setattr(pc_stats, "_session", None)
+
+
+def _reading(cpu_load, gpu_temp=None, ram=None):
+    return {"cpu": {"load": cpu_load, "temp": None}, "gpu": {"temp": gpu_temp}, "ram": {"used_gb": ram}}
+
+
+def test_summary_is_a_time_weighted_average_with_high_and_low(session):
+    assert pc_stats.summary() is None
+    pc_stats.record(_reading(10.0, 60.0), now=1000.0)  # first reading counts for one poll (2 s)
+    pc_stats.record(_reading(90.0, 80.0), now=1002.0)  # 2 s
+    out = pc_stats.record(_reading(50.0, None), now=1006.0)  # 4 s; GPU temp missing is skipped, not 0
+    assert out["since"] == 1000.0
+    assert out["cpu_load"] == {"avg": 50.0, "high": 90.0, "low": 10.0}  # (10*2 + 90*2 + 50*4) / 8
+    assert out["gpu_temp"] == {"avg": 70.0, "high": 80.0, "low": 60.0}
+    assert out["cpu_temp"] is None and out["ram_used"] is None
+    assert set(out) == {"since", *pc_stats.SUMMARY_FIELDS}
+
+
+def test_a_long_gap_between_quiet_checks_counts_for_at_most_30_s(session):
+    pc_stats.record(_reading(0.0), now=1000.0)
+    out = pc_stats.record(_reading(100.0), now=1000.0 + 600)  # 10 min later: still the same session
+    assert out["since"] == 1000.0
+    assert out["cpu_load"]["avg"] == round(100 * 30 / 32, 2)
+
+
+def test_a_new_session_starts_after_15_minutes_without_an_answer(session):
+    pc_stats.record(_reading(100.0), now=1000.0)
+    out = pc_stats.record(_reading(20.0), now=1000.0 + 15 * 60 + 1)
+    assert out["since"] == 1000.0 + 15 * 60 + 1
+    assert out["cpu_load"] == {"avg": 20.0, "high": 20.0, "low": 20.0}
+
+
+@pytest.mark.asyncio
+async def test_the_broadcast_carries_the_summary_and_failures_do_not_touch_it(hub, session, monkeypatch):
+    monkeypatch.setattr(widget_hub, "connected_count", lambda tag=None: 1)
+    body = (FIX / "lhm_data.json").read_text(encoding="utf-8")
+    with aioresponses() as m:
+        m.get(URL, body=body)
+        m.get(URL, exception=__import__("aiohttp").ClientConnectionError("refused"))
+        await pc_stats.tick(now=1000.0)
+        await pc_stats.tick(now=1002.0)
+    first, failed = hub.call_args_list[0].args[0], hub.call_args_list[1].args[0]
+    assert first["summary"]["gpu_temp"] == {"avg": 63.0, "high": 63.0, "low": 63.0}
+    assert first["summary"]["vram_used"] == {"avg": 4.95, "high": 4.95, "low": 4.95}
+    assert "summary" not in failed
+    assert pc_stats.summary()["since"] == 1000.0

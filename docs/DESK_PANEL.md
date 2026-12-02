@@ -46,6 +46,11 @@ panel then says "PC stats address not set".
 
 ## Reading it
 
+- Under each tile, **AVG / HI / LO** is that value's average, highest and lowest this session. The line
+  under RIG says when the session started. A session starts when the PC answers after 15 minutes of
+  silence (so switching the PC off for the night starts fresh). The Mac Mini keeps checking every
+  30 seconds with the iPad off, so the session covers the whole time the PC is on, not just while
+  the panel is open. The average is weighted by time. Restarting the backend also starts a new session.
 - Temperature tiles turn amber at 80 °C, red at 90 °C (CPU) or 85 °C (GPU core) / 100 °C (GPU hot spot).
 - The tiles go grey with a message when the PC has not answered for 6 seconds: "PC unreachable"
   (LHM closed, web server off, firewall, wrong address), "Bad data from LibreHardwareMonitor"

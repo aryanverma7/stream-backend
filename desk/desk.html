@@ -27,6 +27,7 @@ body {
 .title span { display: inline-block; transform: skewX(12deg); }
 .spacer { flex: 1; }
 #clock { font-size: 30px; color: #fff; }
+#pcerr.note { color: #9a9a9a; }
 #pcerr { color: #ffb000; font-size: 13px; margin: 6px 0 0; min-height: 16px; }
 #tiles { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 2px -4px 0; }
 .row { flex: 1; display: flex; min-height: 0; }
@@ -39,6 +40,10 @@ body {
 .tile .value { font-family: Anton, Impact, "Arial Narrow", sans-serif; font-size: 58px; line-height: 64px; color: #fff; white-space: nowrap; }
 .tile .unit { font-size: 24px; color: #aaa; margin-left: 2px; }
 .tile .sub { font-size: 13px; color: #9a9a9a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .range { font-size: 13px; color: #d8d8d8; white-space: nowrap; overflow: hidden; margin-top: 2px; }
+.range i { font-style: normal; color: #e60012; margin: 0 3px 0 0; }
+.range b + i { margin-left: 8px; }
+.range b { font-weight: normal; }
 .meter { height: 6px; background: #2a2a2a; margin-top: 6px; }
 .meter div { height: 100%; width: 0; background: #e60012; }
 .tile.warn { border-left-color: #ffb000; }
@@ -69,7 +74,10 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   #wrap { flex-direction: column; }
   #stats { width: 100%; height: 48%; padding: 10px 10px 4px; }
   #chat { width: 100%; flex: 1; padding: 4px 10px 10px; }
-  .tile .value { font-size: 46px; line-height: 52px; }
+  .tile { padding: 6px 10px; }
+  .tile .label { font-size: 16px; }
+  .tile .value { font-size: 40px; line-height: 44px; }
+  .tile .range { position: absolute; top: 8px; right: 12px; margin-top: 0; }
 }
 </style>
 </head>
@@ -80,16 +88,16 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     <div id="pcerr">Waiting for the PC&hellip;</div>
     <div id="tiles">
       <div class="row">
-        <div class="tile" id="t-cpuload"><div class="label head">CPU load</div><div class="value"><span class="v">&ndash;</span><span class="unit">%</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
-        <div class="tile" id="t-cputemp"><div class="label head">CPU temp</div><div class="value"><span class="v">&ndash;</span><span class="unit">&deg;C</span></div><div class="sub"></div></div>
+        <div class="tile" id="t-cpuload"><div class="label head">CPU load</div><div class="value"><span class="v">&ndash;</span><span class="unit">%</span></div><div class="meter"><div></div></div><div class="sub"></div><div class="range"></div></div>
+        <div class="tile" id="t-cputemp"><div class="label head">CPU temp</div><div class="value"><span class="v">&ndash;</span><span class="unit">&deg;C</span></div><div class="sub"></div><div class="range"></div></div>
       </div>
       <div class="row">
-        <div class="tile" id="t-gpuload"><div class="label head">GPU load</div><div class="value"><span class="v">&ndash;</span><span class="unit">%</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
-        <div class="tile" id="t-gputemp"><div class="label head">GPU temp</div><div class="value"><span class="v">&ndash;</span><span class="unit">&deg;C</span></div><div class="sub"></div></div>
+        <div class="tile" id="t-gpuload"><div class="label head">GPU load</div><div class="value"><span class="v">&ndash;</span><span class="unit">%</span></div><div class="meter"><div></div></div><div class="sub"></div><div class="range"></div></div>
+        <div class="tile" id="t-gputemp"><div class="label head">GPU temp</div><div class="value"><span class="v">&ndash;</span><span class="unit">&deg;C</span></div><div class="sub"></div><div class="range"></div></div>
       </div>
       <div class="row">
-        <div class="tile" id="t-vram"><div class="label head">VRAM</div><div class="value"><span class="v">&ndash;</span><span class="unit">GB</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
-        <div class="tile" id="t-ram"><div class="label head">RAM</div><div class="value"><span class="v">&ndash;</span><span class="unit">GB</span></div><div class="meter"><div></div></div><div class="sub"></div></div>
+        <div class="tile" id="t-vram"><div class="label head">VRAM</div><div class="value"><span class="v">&ndash;</span><span class="unit">GB</span></div><div class="meter"><div></div></div><div class="sub"></div><div class="range"></div></div>
+        <div class="tile" id="t-ram"><div class="label head">RAM</div><div class="value"><span class="v">&ndash;</span><span class="unit">GB</span></div><div class="meter"><div></div></div><div class="sub"></div><div class="range"></div></div>
       </div>
     </div>
     <div id="strip"></div>
@@ -109,7 +117,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 (function () {
   "use strict";
   var STALE_MS = 6000, MAX_LINES = 150;
-  var lastStats = 0, lastError = "Waiting for the PC…";
+  var lastStats = 0, lastError = "Waiting for the PC…", since = "";
   var list = document.getElementById("list");
 
   function el(id) { return document.getElementById(id); }
@@ -118,10 +126,26 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   function level(v, warn, hot) { return !num(v) ? "" : v >= hot ? "hot" : v >= warn ? "warn" : ""; }
   function worse(a, b) { return a === "hot" || b === "hot" ? "hot" : a || b; }
 
-  function tile(id, value, sub, meterPct, cls) {
+  // "AVG 42  HI 88  LO 3" over this session, from the backend's summary (absent on an older backend).
+  function range(t, r, d) {
+    var box = t.querySelector(".range"), parts = [["Avg", "avg"], ["Hi", "high"], ["Lo", "low"]], i;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!r || !num(r.avg)) return;
+    for (i = 0; i < parts.length; i++) {
+      var k = document.createElement("i"), v = document.createElement("b");
+      k.className = "head";
+      k.textContent = parts[i][0];
+      v.textContent = fixed(r[parts[i][1]], d);
+      box.appendChild(k);
+      box.appendChild(v);
+    }
+  }
+
+  function tile(id, value, sub, meterPct, cls, r, d) {
     var t = el(id);
     t.querySelector(".v").textContent = value;
     t.querySelector(".sub").textContent = sub || "";
+    range(t, r, d || 0);
     var m = t.querySelector(".meter div");
     if (m) m.style.width = (num(meterPct) ? Math.max(0, Math.min(100, meterPct)) : 0) + "%";
     t.className = "tile" + (cls ? " " + cls : "");
@@ -130,18 +154,25 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   function renderStats(s) {
     if (!s.ok) { lastError = s.error || "PC stats unavailable"; lastStats = 0; tick(); return; }
     lastStats = Date.now();
-    var cpu = s.cpu || {}, gpu = s.gpu || {}, ram = s.ram || {};
-    tile("t-cpuload", fixed(cpu.load, 0), cpu.name, cpu.load);
-    tile("t-cputemp", fixed(cpu.temp, 0), "", null, level(cpu.temp, 80, 90));
+    var cpu = s.cpu || {}, gpu = s.gpu || {}, ram = s.ram || {}, sum = s.summary || {};
+    tile("t-cpuload", fixed(cpu.load, 0), cpu.name, cpu.load, "", sum.cpu_load);
+    tile("t-cputemp", fixed(cpu.temp, 0), "", null, level(cpu.temp, 80, 90), sum.cpu_temp);
     tile("t-gpuload", fixed(gpu.load, 0),
-      (gpu.name || "") + (num(gpu.power_w) ? " · " + gpu.power_w.toFixed(0) + " W" : ""), gpu.load);
+      (gpu.name || "") + (num(gpu.power_w) ? " · " + gpu.power_w.toFixed(0) + " W" : ""), gpu.load, "", sum.gpu_load);
     tile("t-gputemp", fixed(gpu.temp, 0),
       (num(gpu.hotspot) ? "Hot spot " + gpu.hotspot.toFixed(0) + "°" : "") +
       (num(gpu.fan_rpm) ? "  ·  Fan " + gpu.fan_rpm.toFixed(0) + " rpm" : ""),
-      null, worse(level(gpu.temp, 80, 85), level(gpu.hotspot, 80, 100)));
+      null, worse(level(gpu.temp, 80, 85), level(gpu.hotspot, 80, 100)), sum.gpu_temp);
     tile("t-vram", fixed(gpu.vram_used, 1), num(gpu.vram_total) ? "of " + gpu.vram_total.toFixed(1) + " GB" : "",
-      num(gpu.vram_used) && gpu.vram_total ? gpu.vram_used / gpu.vram_total * 100 : null);
-    tile("t-ram", fixed(ram.used_gb, 1), num(ram.total_gb) ? "of " + ram.total_gb.toFixed(1) + " GB" : "", ram.load);
+      num(gpu.vram_used) && gpu.vram_total ? gpu.vram_used / gpu.vram_total * 100 : null, "", sum.vram_used, 1);
+    tile("t-ram", fixed(ram.used_gb, 1), num(ram.total_gb) ? "of " + ram.total_gb.toFixed(1) + " GB" : "", ram.load,
+      "", sum.ram_used, 1);
+    if (num(sum.since)) {
+      var d = new Date(sum.since * 1000);
+      since = "Avg / high / low since " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+    } else {
+      since = "";
+    }
 
     var strip = el("strip"), chips = [], i;
     var temps = cpu.temps || [], drives = s.drives || [];
@@ -164,7 +195,8 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     var now = new Date(), stale = !lastStats || Date.now() - lastStats > STALE_MS;
     el("clock").textContent = pad(now.getHours()) + ":" + pad(now.getMinutes());
     document.body.className = stale ? "stale" : "";
-    el("pcerr").textContent = stale ? (lastStats ? "No data from the PC" : lastError) : "";
+    el("pcerr").textContent = stale ? (lastStats ? "No data from the PC" : lastError) : since;
+    el("pcerr").className = stale ? "" : "note";
   }
 
   // Chat text and names only ever go in through textContent / text nodes.

@@ -4,9 +4,13 @@ The gaming PC's load and temperatures for the iPad desk panel (desk/desk.html), 
 The PC runs only LibreHardwareMonitor with its web server on; this polls its data.json every
 POLL_SECONDS while a desk panel is connected (otherwise one unbroadcast check every
 STATUS_CHECK_SECONDS for the dashboard's status row) and broadcasts
-  {"type": "pc_stats", "ok": true, "at": epoch, "cpu": {...}, "gpu": {...}, "ram": {...}, "drives": [...]}
+  {"type": "pc_stats", "ok": true, "at": epoch, "cpu": {...}, "gpu": {...}, "ram": {...}, "drives": [...],
+   "summary": {"since": epoch, "cpu_load": {"avg": n, "high": n, "low": n} | null, ...}}
 or {"type": "pc_stats", "ok": false, "error": "<short reason>"}.
-Any value LHM did not report is null, never 0. Setup: docs/DESK_PANEL.md.
+Any value LHM did not report is null, never 0. "summary" is the average, high and low of each tile's
+value over this session: since the PC first answered after SESSION_GAP_SECONDS with no answer (a PC
+switched off for the night starts a new session). The average is time-weighted, so the quiet 30 s checks
+and the 2 s panel polls count for the time they cover. Setup: docs/DESK_PANEL.md.
 """
 import asyncio
 import json
@@ -31,6 +35,13 @@ _failing: "str | None" = None  # the current outage's reason, so it is logged on
 STATUS_CHECK_SECONDS = 30
 _checked_at = 0.0
 _last: "dict | None" = None  # the newest check, for status()
+
+SESSION_GAP_SECONDS = 15 * 60
+# summary key -> (section, field) of the parsed payload
+SUMMARY_FIELDS = {"cpu_load": ("cpu", "load"), "cpu_temp": ("cpu", "temp"), "gpu_load": ("gpu", "load"),
+                  "gpu_temp": ("gpu", "temp"), "gpu_hotspot": ("gpu", "hotspot"), "gpu_power": ("gpu", "power_w"),
+                  "vram_used": ("gpu", "vram_used"), "ram_used": ("ram", "used_gb")}
+_session: "dict | None" = None  # {"since", "last", "stats": {key: [weighted sum, weight, high, low]}}
 
 _NUMBER = re.compile(r"\s*(-?\d+(?:[.,]\d+)?)")
 # Older LHM builds give no Type: the sensor group's Text says it instead.
@@ -182,6 +193,41 @@ def payload(body: str) -> dict:
         return {"type": "pc_stats", "ok": False, "error": "Bad data from LibreHardwareMonitor"}
 
 
+def record(data: dict, now: float) -> dict:
+    """Add one good reading to the session and return the session's summary."""
+    global _session
+    if _session is None or now - _session["last"] > SESSION_GAP_SECONDS or now < _session["last"]:
+        _session = {"since": now, "last": now, "stats": {}}
+        weight = float(POLL_SECONDS)
+    else:
+        weight = min(now - _session["last"], float(STATUS_CHECK_SECONDS))
+    _session["last"] = now
+    for key, (section, field) in SUMMARY_FIELDS.items():
+        v = (data.get(section) or {}).get(field)
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            continue
+        st = _session["stats"].get(key)
+        if st is None:
+            _session["stats"][key] = [v * weight, weight, v, v]
+        else:
+            st[0] += v * weight
+            st[1] += weight
+            st[2] = max(st[2], v)
+            st[3] = min(st[3], v)
+    return summary()
+
+
+def summary() -> "dict | None":
+    if _session is None:
+        return None
+    out = {"since": _session["since"]}
+    for key in SUMMARY_FIELDS:
+        st = _session["stats"].get(key)
+        out[key] = None if st is None else {"avg": round(st[0] / st[1], 2) if st[1] else st[2],
+                                             "high": st[2], "low": st[3]}
+    return out
+
+
 async def tick(now: "float | None" = None) -> None:
     """Every POLL_SECONDS while a desk panel is open; otherwise one quiet check every STATUS_CHECK_SECONDS
     (no broadcast), so the dashboard's status row stays current without the panel."""
@@ -195,6 +241,7 @@ async def tick(now: "float | None" = None) -> None:
     _checked_at = now
     _last = {"ok": payload["ok"], "error": payload.get("error"), "at": now}
     if payload["ok"]:
+        payload["summary"] = record(payload, now)
         if _failing:
             log.info("PC stats are back")
         _failing = None
