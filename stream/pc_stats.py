@@ -9,7 +9,7 @@ STATUS_CHECK_SECONDS for the dashboard's status row) and broadcasts
 or {"type": "pc_stats", "ok": false, "error": "<short reason>"}.
 Any value LHM did not report is null, never 0. "summary" is the average, high and low of each tile's
 value over this session: since the PC first answered after SESSION_GAP_SECONDS with no answer (a PC
-switched off for the night starts a new session). The average is time-weighted, so the quiet 30 s checks
+switched off for the night starts a new session) or since the address changed. The average is time-weighted, so the quiet 30 s checks
 and the 2 s panel polls count for the time they cover. Setup: docs/DESK_PANEL.md.
 """
 import asyncio
@@ -193,14 +193,13 @@ def payload(body: str) -> dict:
         return {"type": "pc_stats", "ok": False, "error": "Bad data from LibreHardwareMonitor"}
 
 
-def record(data: dict, now: float) -> dict:
-    """Add one good reading to the session and return the session's summary."""
+def record(data: dict, now: float, weight: float, source: str = "") -> dict:
+    """Add one good reading, counting for `weight` seconds, to the session and return the session's summary.
+    A new session starts after SESSION_GAP_SECONDS without a good reading, or when the PC address changes."""
     global _session
-    if _session is None or now - _session["last"] > SESSION_GAP_SECONDS or now < _session["last"]:
-        _session = {"since": now, "last": now, "stats": {}}
-        weight = float(POLL_SECONDS)
-    else:
-        weight = min(now - _session["last"], float(STATUS_CHECK_SECONDS))
+    if (_session is None or now - _session["last"] > SESSION_GAP_SECONDS or now < _session["last"]
+            or _session["source"] != source):
+        _session = {"since": now, "last": now, "source": source, "stats": {}}
     _session["last"] = now
     for key, (section, field) in SUMMARY_FIELDS.items():
         v = (data.get(section) or {}).get(field)
@@ -223,7 +222,7 @@ def summary() -> "dict | None":
     out = {"since": _session["since"]}
     for key in SUMMARY_FIELDS:
         st = _session["stats"].get(key)
-        out[key] = None if st is None else {"avg": round(st[0] / st[1], 2) if st[1] else st[2],
+        out[key] = None if st is None else {"avg": round(st[0] / st[1], 2) if st[1] else st[2],  # weight 0: same instant
                                              "high": st[2], "low": st[3]}
     return out
 
@@ -238,10 +237,14 @@ async def tick(now: "float | None" = None) -> None:
     if not panel and (not url or now - _checked_at < STATUS_CHECK_SECONDS):
         return
     payload = await fetch(url)
+    # A reading counts for the time since the previous check (failed ones too, so an outage is not credited
+    # to the first reading after it), at most one quiet-check interval.
+    cadence = POLL_SECONDS if panel else STATUS_CHECK_SECONDS
+    weight = min(max(now - _checked_at, 0.0), float(STATUS_CHECK_SECONDS)) if _checked_at else float(cadence)
     _checked_at = now
     _last = {"ok": payload["ok"], "error": payload.get("error"), "at": now}
     if payload["ok"]:
-        payload["summary"] = record(payload, now)
+        payload["summary"] = record(payload, now, weight, url)
         if _failing:
             log.info("PC stats are back")
         _failing = None

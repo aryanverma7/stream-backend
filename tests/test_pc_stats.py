@@ -59,6 +59,7 @@ def hub(monkeypatch):
     monkeypatch.setattr(pc_stats, "_failing", None)
     monkeypatch.setattr(pc_stats, "_checked_at", 0.0)
     monkeypatch.setattr(pc_stats, "_last", None)
+    monkeypatch.setattr(pc_stats, "_session", None)
     monkeypatch.setattr(config, "_data", {"pc_stats_url": URL})
     sent = AsyncMock()
     monkeypatch.setattr(widget_hub, "broadcast", sent)
@@ -143,9 +144,9 @@ def _reading(cpu_load, gpu_temp=None, ram=None):
 
 def test_summary_is_a_time_weighted_average_with_high_and_low(session):
     assert pc_stats.summary() is None
-    pc_stats.record(_reading(10.0, 60.0), now=1000.0)  # first reading counts for one poll (2 s)
-    pc_stats.record(_reading(90.0, 80.0), now=1002.0)  # 2 s
-    out = pc_stats.record(_reading(50.0, None), now=1006.0)  # 4 s; GPU temp missing is skipped, not 0
+    pc_stats.record(_reading(10.0, 60.0), now=1000.0, weight=2.0)
+    pc_stats.record(_reading(90.0, 80.0), now=1002.0, weight=2.0)
+    out = pc_stats.record(_reading(50.0, None), now=1006.0, weight=4.0)  # GPU temp missing is skipped, not 0
     assert out["since"] == 1000.0
     assert out["cpu_load"] == {"avg": 50.0, "high": 90.0, "low": 10.0}  # (10*2 + 90*2 + 50*4) / 8
     assert out["gpu_temp"] == {"avg": 70.0, "high": 80.0, "low": 60.0}
@@ -153,22 +154,39 @@ def test_summary_is_a_time_weighted_average_with_high_and_low(session):
     assert set(out) == {"since", *pc_stats.SUMMARY_FIELDS}
 
 
-def test_a_long_gap_between_quiet_checks_counts_for_at_most_30_s(session):
-    pc_stats.record(_reading(0.0), now=1000.0)
-    out = pc_stats.record(_reading(100.0), now=1000.0 + 600)  # 10 min later: still the same session
-    assert out["since"] == 1000.0
-    assert out["cpu_load"]["avg"] == round(100 * 30 / 32, 2)
-
-
-def test_a_new_session_starts_after_15_minutes_without_an_answer(session):
-    pc_stats.record(_reading(100.0), now=1000.0)
-    out = pc_stats.record(_reading(20.0), now=1000.0 + 15 * 60 + 1)
+def test_a_new_session_starts_after_15_minutes_without_an_answer_or_a_new_address(session):
+    pc_stats.record(_reading(100.0), now=1000.0, weight=2.0, source="a")
+    out = pc_stats.record(_reading(20.0), now=1000.0 + 15 * 60 + 1, weight=30.0, source="a")
     assert out["since"] == 1000.0 + 15 * 60 + 1
     assert out["cpu_load"] == {"avg": 20.0, "high": 20.0, "low": 20.0}
+    out = pc_stats.record(_reading(70.0), now=2000.0, weight=2.0, source="b")
+    assert out["since"] == 2000.0 and out["cpu_load"]["high"] == 70.0
+
+
+def _ok(cpu_load):
+    return {"type": "pc_stats", "ok": True, **_reading(cpu_load)}
 
 
 @pytest.mark.asyncio
-async def test_the_broadcast_carries_the_summary_and_failures_do_not_touch_it(hub, session, monkeypatch):
+async def test_quiet_checks_count_30_s_and_an_outage_is_not_credited_to_the_next_reading(hub, monkeypatch):
+    panel = {"n": 0}
+    monkeypatch.setattr(widget_hub, "connected_count", lambda tag=None: panel["n"])
+    answers = []
+    monkeypatch.setattr(pc_stats, "fetch", AsyncMock(side_effect=lambda url: answers.pop(0)))
+    answers += [_ok(80.0), _ok(10.0)]
+    await pc_stats.tick(now=1000.0)  # iPad off: the first quiet check counts for 30 s
+    await pc_stats.tick(now=1030.0)
+    assert pc_stats.summary()["cpu_load"]["avg"] == 45.0
+    panel["n"] = 1  # panel open: an outage of failed 2 s polls, then a spike
+    answers += [{"type": "pc_stats", "ok": False, "error": "PC unreachable"}] * 150 + [_ok(100.0)]
+    for k in range(151):
+        await pc_stats.tick(now=1032.0 + 2 * k)
+    assert pc_stats.summary()["cpu_load"]["avg"] == round((80 * 30 + 10 * 30 + 100 * 2) / 62, 2)
+    assert pc_stats.summary()["since"] == 1000.0
+
+
+@pytest.mark.asyncio
+async def test_the_broadcast_carries_the_summary_and_failures_do_not_touch_it(hub, monkeypatch):
     monkeypatch.setattr(widget_hub, "connected_count", lambda tag=None: 1)
     body = (FIX / "lhm_data.json").read_text(encoding="utf-8")
     with aioresponses() as m:
