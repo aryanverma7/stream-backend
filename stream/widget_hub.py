@@ -23,7 +23,7 @@ MAX_WIDGET_SOCKETS = 128
 # One OBS holds ~15 overlays (two themes), all from the home IP, plus the desk panel and reconnect overlap.
 MAX_SOCKETS_PER_CLIENT = 48
 # Every tag something broadcasts to or counts. A new widget's tag must be added here or it gets a 503.
-KNOWN_TAGS = frozenset({"roulette", "badge", "spotify", "chat", "break", "title", "stats", "pcstats"})
+KNOWN_TAGS = frozenset({"roulette", "badge", "spotify", "chat", "break", "title", "stats", "pcstats", "bets", "dares"})
 
 # Close tasks in flight: the loop holds only a weak reference, so an unreferenced task can vanish mid-close.
 _closing: set = set()

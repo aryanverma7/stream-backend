@@ -29,6 +29,7 @@ from editor import editor_api
 from core import health_checks
 from core import public_api
 from core import site_server
+from stream import minigames_api
 from stream import spotify_oauth
 from stream import twitch_oauth
 from editor import gdrive_oauth
@@ -139,6 +140,8 @@ def build_app() -> web.Application:
     break_timer.register_routes(app)
     public_api.register_public_routes(app)
     dashboard_api.register_routes(app)
+    # Bets and dares: admin controls, plus the dare voice the overlay fetches.
+    minigames_api.register_routes(app)
     # The editor app. Both roles reach /api/editor/* through auth.py's
     # EDITOR_PATHS; streamer-only actions are refused inside the handlers.
     editor_api.register_routes(app)

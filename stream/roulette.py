@@ -1201,7 +1201,7 @@ async def handle_chat_command(event: dict):
         # !points on the other platforms; here nothing would.
         if command == "points":
             await _reply_in_chat(platform, f"@{username} {no_wallet_reply(platform, command)}")
-    elif command and _state.is_active and len(text.split()) == 1:
+    elif command and command not in OTHER_GAME_COMMANDS and _state.is_active and len(text.split()) == 1:
         # Only treated as a likely mistaken vote attempt (worth feedback)
         # while a session is actually active - otherwise, an unrelated
         # "!word" command (e.g. an unrelated !discord or !lurk from some
@@ -1218,6 +1218,10 @@ async def handle_chat_command(event: dict):
         result = await vote(username, command, platform=platform)
         if not result.get("ok"):
             await _reply_in_chat(platform, f"@{username} {result['reason']}")
+
+
+# Bare commands that belong to other modules' games - never a mistaken vote.
+OTHER_GAME_COMMANDS = {"bet", "dare"}
 
 
 def _agent_command_is_allowed(username: str, platform: str = "twitch") -> bool:
@@ -1290,6 +1294,13 @@ def _help_message() -> str:
     from stream import valorant_rank
 
     rank = " !rank for my current rank." if valorant_rank.is_configured() else ""
+    from stream import bets, dares
+
+    games = ""
+    if bets.enabled():
+        games += " !bet shows the open bet; !bet <option> <amount> joins it."
+    if dares.enabled():
+        games += f" !dare <what> ({dares.cost()} points) dares me - refunded if I decline."
     # Deliberately does NOT start with "!". Chat replies come back down
     # the subscription as ordinary chat events, and this one used to open
     # with "!roulette", so the bot answered its own !help by parsing it as
@@ -1298,7 +1309,7 @@ def _help_message() -> str:
     # same door, and it costs one word.
     return (
         f"Commands: !roulette ({cost} points) opens a vote for next round's forced buy - "
-        f"vote with !<weapon> while it's open.{songs}{rank} Weapons: {weapons}."
+        f"vote with !<weapon> while it's open.{songs}{rank}{games} Weapons: {weapons}."
     )
 
 

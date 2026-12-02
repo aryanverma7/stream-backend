@@ -31,6 +31,9 @@ from stream import greeter
 from editor import reconcile
 from editor import reminders
 from editor import share_links
+from stream import bets
+from stream import dares
+from stream import minigames_api
 from stream import roulette
 from core import scheduler
 from stream import spotify
@@ -137,6 +140,11 @@ async def main():
     # anyone watching on a phone, or with the overlay cropped out.
     streamerbot.on_event(valorant_rank.handle_chat_command)
 
+    # Bets and dares - viewer mini games for Deadlock, GTA 6 or anything
+    # else, on the same points as the roulette.
+    streamerbot.on_event(bets.handle_chat_command)
+    streamerbot.on_event(dares.handle_chat_command)
+
     # Greets a first-time chatter once with the Discord link. Reacts to
     # every message rather than a command, which is why it is last: a
     # listener that runs on all chat should not sit in front of the ones
@@ -160,6 +168,10 @@ async def main():
     # time has passed, which is a guess about rounds, not a reading of one.
     credit_ocr.on_new_buy_phase(roulette.on_new_buy_phase)
     await streamerbot.start()
+
+    # Overlay catch-up for bets and dares, and refunds for any a restart
+    # interrupted (those wait for the Streamer.bot connection just started).
+    await minigames_api.start()
 
     # Streamlabs tips -> points (Task #6) - genuinely optional at startup:
     # a fresh install has no streamlabs_access_token yet (that only exists
