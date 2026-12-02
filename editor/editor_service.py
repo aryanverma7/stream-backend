@@ -345,6 +345,8 @@ async def media_link(iteration_id: "int | None" = None, project_id: "int | None"
         file_id, status = (it["drive_file_id"], it["status"]) if it else (None, None)
     else:
         p = es.get_project(project_id) if project_id is not None else None
+        if p is not None and p["kind"] == "twitch":
+            raise Unavailable(404, "This project has no VOD")
         file_id, status = (p["vod_file_id"], p["vod_status"]) if p else (None, None)
     if not file_id:
         raise ValueError("No file to open yet")
@@ -367,7 +369,7 @@ async def media_link(iteration_id: "int | None" = None, project_id: "int | None"
 async def storage_view() -> dict:
     files = []
     for p in es.list_projects():
-        if p["vod_status"] in ("ready", "deleting"):
+        if p["kind"] != "twitch" and p["vod_status"] in ("ready", "deleting"):
             files.append({"kind": "vod", "label": f"{p['name']} — VOD", "size": p["vod_size"],
                           "project_id": p["id"], "edit_id": None, "status": p["vod_status"],
                           "project_name": p["name"], "vod_filename": p["vod_filename"], "edit_name": None})

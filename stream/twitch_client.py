@@ -21,6 +21,7 @@ TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 STREAMS_URL = "https://api.twitch.tv/helix/streams"
 USERS_URL = "https://api.twitch.tv/helix/users"
 CHANNELS_URL = "https://api.twitch.tv/helix/channels"
+VIDEOS_URL = "https://api.twitch.tv/helix/videos"
 FOLLOWERS_URL = "https://api.twitch.tv/helix/channels/followers"
 
 TIMEOUT = aiohttp.ClientTimeout(total=15)
@@ -145,6 +146,13 @@ async def channel_title(channel_name: str) -> "str | None":
             return None
         channels = await _helix_data(session, CHANNELS_URL, {"broadcaster_id": uid})
     return (channels[0].get("title") or None) if channels else None
+
+
+async def video(video_id: str) -> "dict | None":
+    """A VOD's own record (title, created_at, ...), or None when Twitch lists no such video."""
+    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+        videos = await _helix_data(session, VIDEOS_URL, {"id": video_id})
+    return videos[0] if videos else None
 
 
 # ---------- the streamer's own user token (Connect Twitch, twitch_oauth.py) ----------

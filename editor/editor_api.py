@@ -29,6 +29,7 @@ from editor import notices
 from editor import notify_outbox
 from editor import share_links as sl
 from editor import transcripts as tr
+from editor import twitch_clips
 from core import scheduler
 
 ONLY_STREAMER = "Only the streamer can do this."
@@ -139,6 +140,19 @@ def _int(body, key):
     return v
 
 
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _date(v):
+    if not isinstance(v, str) or not _DATE.fullmatch(v):
+        raise _Fail(400, "stream_date must be YYYY-MM-DD")
+    try:
+        time.strptime(v, "%Y-%m-%d")
+    except ValueError:
+        raise _Fail(400, "stream_date must be YYYY-MM-DD")
+    return v
+
+
 _CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 
 
@@ -233,7 +247,7 @@ def _open_edits(projects):
 @_route
 async def home(request, me):
     live = _live_projects()
-    ready = [p for p in live if p["vod_status"] == "ready"]
+    ready = [p for p in live if p["vod_status"] == "ready" and p["kind"] != "twitch"]
     open_edits = [{"edit": t, "project_name": p["name"], "latest_iteration_id": it["id"],
                    "latest_version": it["version"], "open_comments": len(cs)} for p, t, it, cs in _open_edits(live)]
     return _ok({"vods_ready": [_project_view(p) for p in ready if p["download_clicked_at"] is None],
@@ -273,15 +287,37 @@ async def get_project(request, me):
 
 
 @_route
-async def rename_project(request, me):
-    _admin(me)
+async def update_project(request, me):
+    """name, or source_url of a clip from Twitch, or both. Renaming is the streamer's; either role may fix the
+    source link of a clip from Twitch (the editor is the one who makes those)."""
     p = _project(_id(request))
-    return _ok(_project_view(es.rename_project(p["id"], _text(await _body(request), "name"))))
+    body = await _body(request)
+    if not (p["kind"] == "twitch" and set(body) == {"source_url"}):
+        _admin(me)
+    name = _text(body, "name", required="source_url" not in body)
+    if "source_url" in body:
+        await twitch_clips.set_source(p["id"], body["source_url"])
+    if name is not None:
+        es.rename_project(p["id"], name)
+    return _ok(_project_view(es.get_project(p["id"])))
+
+
+@_route
+async def create_twitch_clip(request, me):
+    body = await _body(request)
+    stream_date, game = body.get("stream_date"), body.get("game")
+    if game is not None and not isinstance(game, str):
+        raise _Fail(400, "game must be a string or null")
+    got = await twitch_clips.create(_text(body, "name"), body.get("source_url"),
+                                    _date(stream_date) if stream_date not in (None, "") else None, game, me["username"])
+    return _ok({"project": _project_view(got["project"]), "edit": got["edit"]}, 201)
 
 
 @_route
 async def download_project(request, me):
     p = _project(_id(request))
+    if p["kind"] == "twitch":
+        raise _Fail(404, "This project has no VOD")
     if not p["vod_file_id"]:
         raise ValueError("No file to open yet")
     # Only the editor's click counts: it is what lets the editor delete the VOD afterwards. Recorded with no
@@ -882,7 +918,8 @@ def register_routes(app: web.Application) -> None:
     r.add_get(f"{p}/fix-list", fix_list)
     r.add_get(f"{p}/projects", list_projects)
     r.add_get(f"{p}/projects/{{id:{_ID}}}", get_project)
-    r.add_patch(f"{p}/projects/{{id:{_ID}}}", rename_project)
+    r.add_patch(f"{p}/projects/{{id:{_ID}}}", update_project)
+    r.add_post(f"{p}/twitch-clips", create_twitch_clip)
     r.add_post(f"{p}/projects/{{id:{_ID}}}/download", download_project)
     r.add_post(f"{p}/projects/{{id:{_ID}}}/edits", create_edit)
     r.add_post(f"{p}/tapes/combine", combine_tapes)

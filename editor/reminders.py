@@ -19,7 +19,7 @@ _PREFIX = "reminder_next_"
 def _active(now) -> list[dict]:
     out = []
     for p in es.list_projects():  # excludes deleted_at projects
-        if p["download_clicked_at"] is not None and p["vod_status"] == "ready" \
+        if p["kind"] != "twitch" and p["download_clicked_at"] is not None and p["vod_status"] == "ready" \
                 and not deletions.has_live_request("project", p["id"]):
             out.append(p)
     return out
