@@ -65,3 +65,11 @@ async def test_custom_bet_from_dashboard(client):
 def test_desk_api_skips_the_login_but_admin_api_does_not():
     assert any(auth.path_matches("/api/desk/bets/open", p) for p in auth.OPEN_PATHS if p != "/")
     assert not any(auth.path_matches("/api/bets/open", p) for p in auth.OPEN_PATHS if p != "/")
+
+
+@pytest.mark.asyncio
+async def test_custom_bet_without_options_is_not_read_as_a_preset(client):
+    r = await client.post("/api/bets/open", json={"question": "win", "options": []})
+    assert r.status == 400 and bets._state.phase is None
+    r = await client.post("/api/bets/open", json={"question": "Top 3 | top 5?", "options": ["yes", "no"]})
+    assert r.status == 400 and bets._state.phase is None

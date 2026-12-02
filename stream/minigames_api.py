@@ -52,8 +52,17 @@ async def open_bet(request: web.Request) -> web.Response:
         parsed = bets.parse_open_args(str(body["preset"]))
         counter = bets.preset_counter(str(body["preset"]))
     else:
-        options = body.get("options") or []
-        parsed = bets.parse_open_args(" | ".join([str(body.get("question", ""))] + [str(o) for o in options]))
+        question = str(body.get("question", "")).strip()
+        options = body.get("options")
+        # Checked here rather than left to the "Q | a | b" parser: with no
+        # options the question would be looked up as a preset name, and a
+        # "|" inside it would be split into options.
+        if not isinstance(options, list) or not 2 <= len(options) <= bets.MAX_OPTIONS:
+            return web.json_response({"ok": False, "reason": f"A custom bet needs 2 to {bets.MAX_OPTIONS} options"},
+                                     status=400)
+        if "|" in question or any("|" in str(o) for o in options):
+            return web.json_response({"ok": False, "reason": "No | in the question or options"}, status=400)
+        parsed = bets.parse_open_args(" | ".join([question] + [str(o) for o in options]))
     if isinstance(parsed, str):
         return web.json_response({"ok": False, "reason": parsed}, status=400)
     window = body.get("window_seconds")
