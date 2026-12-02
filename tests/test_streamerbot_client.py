@@ -150,7 +150,7 @@ async def test_subscribe_asks_for_the_chat_events_by_default():
 
     payload = ws.send_json.await_args.args[0]
     assert payload["request"] == "Subscribe"
-    assert payload["events"] == {"Twitch": ["ChatMessage"], "YouTube": ["Message"]}
+    assert payload["events"] == {"Twitch": ["ChatMessage"], "YouTube": ["Message"], "Kick": ["ChatMessage"]}
     assert payload["id"].startswith("subscribe")
 
 
@@ -611,7 +611,7 @@ class TestMessageLimit:
 
     def test_an_unknown_platform_gets_the_lower_limit(self):
         """A reply split in two is cosmetic; a reply silently dropped is the bug."""
-        assert streamerbot_client.message_limit("kick") == 200
+        assert streamerbot_client.message_limit("somewhere") == 200
         assert streamerbot_client.message_limit("") == 200
 
 

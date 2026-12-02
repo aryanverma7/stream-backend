@@ -6,6 +6,7 @@ Every INTERVAL_SECONDS while one of them is connected, one payload:
   {"type": "stream_stats",
    "twitch":  {"viewers": n, "followers": n},
    "youtube": {"viewers": n, "subscribers": n},
+   "kick_viewers": n,
    "goal":    {"title": str, "target": n}}
 Any number is null when it could not be read (not connected, no key, an
 error), so a widget can tell "0 watching" from "unknown". Like the break
@@ -17,7 +18,7 @@ import asyncio
 
 from core.config import config
 from core.logger import get_logger
-from stream import twitch_client, youtube_client
+from stream import kick_client, twitch_client, youtube_client
 from stream.widget_hub import widget_hub
 
 log = get_logger("StreamStats")
@@ -57,6 +58,7 @@ async def snapshot() -> dict:
         "type": "stream_stats",
         "twitch": {"viewers": twitch_viewers, "followers": followers},
         "youtube": {"viewers": yt_viewers, "subscribers": subscribers},
+        "kick_viewers": await kick_client.live_viewers(),
         "goal": goal(),
     }
 

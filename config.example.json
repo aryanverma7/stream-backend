@@ -12,6 +12,9 @@
     ],
     "YouTube": [
       "Message"
+    ],
+    "Kick": [
+      "ChatMessage"
     ]
   },
   "_comment_future": "The keys below aren't used yet - they're placeholders for later tasks so this stays ONE evolving config file rather than needing new files created each task. Fill them in when you actually reach that task.",
@@ -119,6 +122,9 @@
   "twitch_user_access_token": "",
   "twitch_channel": "",
   "twitch_refresh_token": "",
+  "kick_channel": "",
+  "kick_client_id": "",
+  "kick_client_secret": "",
   "youtube_api_key": "",
   "follower_goal_title": "Follower goal",
   "follower_goal_target": 0,
