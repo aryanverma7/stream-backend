@@ -9,7 +9,7 @@ from core.config import config
 
 EDITOR_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; "
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-              "img-src 'self' data: blob:; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.comhttps://*.googleusercontent.com; "
+              "img-src 'self' data: blob:; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.com https://*.googleusercontent.com; "
               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
@@ -76,3 +76,12 @@ async def test_media_sw_gets_service_worker_allowed(client):
 async def test_other_editor_files_do_not(client):
     resp = await client.get("/editor/other.js", headers=_cookie("cutguy", "editor"))
     assert resp.status == 200 and "Service-Worker-Allowed" not in resp.headers
+
+
+def test_csp_connect_src_lists_each_google_origin_separately():
+    """A missing space once glued two origins into one token, blocking every Drive fetch."""
+    from core.server import PAGE_CSP
+    connect = next(d for d in PAGE_CSP.split(";") if d.strip().startswith("connect-src")).split()
+    for origin in ("https://www.googleapis.com", "https://*.googleusercontent.com",
+                   "https://oauth2.googleapis.com", "https://accounts.google.com/gsi/"):
+        assert origin in connect
