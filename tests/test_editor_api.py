@@ -304,7 +304,7 @@ async def test_media_link_refuses_files_that_are_not_ready_and_maps_drive_404(dr
         async def offline():
             raise gdrive.DriveNotConnected("no")
         monkeypatch.setattr(gdrive, "access_token", offline)
-        assert (await a.editor("GET", f"/api/editor/iterations/{it['id']}/media-link"))[0] == 503
+        assert (await a.admin("GET", f"/api/editor/iterations/{it['id']}/media-link"))[0] == 503
 
 
 @pytest.mark.asyncio
@@ -367,7 +367,8 @@ async def test_only_the_author_edits_a_comment():
         assert status == 201
         assert (await a.admin("GET", "/api/editor/search?q=agreed"))[1]["hits"][0]["kind"] == "reply"
         assert (await a.editor("GET", "/api/editor/me"))[1] == {"username": "cutguy", "role": "editor",
-                                                               "brand_kit_url": None}
+                                                               "brand_kit_url": None,
+                                                               "google_client_id": "", "editor_google_email": ""}
 
 
 @pytest.mark.asyncio
@@ -714,7 +715,8 @@ async def test_fix_list_is_the_latest_versions_unresolved_comments():
 async def test_me_carries_the_brand_kit_link():
     async with api() as a:
         assert (await a.editor("GET", "/api/editor/me"))[1] == {"username": "cutguy", "role": "editor",
-                                                               "brand_kit_url": None}
+                                                               "brand_kit_url": None,
+                                                               "google_client_id": "", "editor_google_email": ""}
         db.meta_set("gdrive_brand_kit", "BK1")
         assert (await a.admin("GET", "/api/editor/me"))[1]["brand_kit_url"] == \
             "https://drive.google.com/drive/folders/BK1"
@@ -893,7 +895,7 @@ async def test_attachment_link_is_no_store_and_needs_a_ready_one(drive):
                                   headers={"Cookie": f"{auth.SESSION_COOKIE_NAME}={a.tokens['editor']}"})
         body = await resp.json()
         assert resp.headers["Cache-Control"] == "no-store"
-        assert body["url"].endswith("/files/IMG?alt=media") and body["access_token"] == "TOKEN"
+        assert body["url"].endswith("/files/IMG?alt=media")
         assert (await a.editor("GET", "/api/editor/attachments/999/link"))[0] == 404
 
 
@@ -924,9 +926,44 @@ async def test_project_media_link_gives_the_vod_to_both_roles_and_refuses_the_re
     p, _, _, _ = _world()
     async with api() as a:
         status, body = await a.editor("GET", f"/api/editor/projects/{p['id']}/media-link")
-        assert status == 200 and body["url"].endswith("/files/VOD?alt=media") and body["access_token"]
+        assert status == 200 and body["url"].endswith("/files/VOD?alt=media")
         assert (await a.admin("GET", f"/api/editor/projects/{p['id']}/media-link"))[0] == 200
         assert (await a.editor("GET", "/api/editor/projects/999/media-link"))[0] == 404
         db.get().execute("UPDATE projects SET vod_status='deleted' WHERE id=?", (p["id"],))
         assert await a.editor("GET", f"/api/editor/projects/{p['id']}/media-link") == (
             409, {"error": "This file is not available"})
+
+
+@pytest.mark.asyncio
+async def test_only_the_admin_gets_the_backends_drive_token(drive, monkeypatch):
+    p, t, it, c = _world()
+    config._data.update(editor_google_email="ed@x.example", gdrive_client_id="CID")
+    shared = []
+
+    async def share(*args):
+        shared.append(args)
+
+    async def broken(*args):
+        raise gdrive.DriveError("no", 500)
+
+    async with api() as a:
+        aid = await _attachment(a, it, file_id="IMG", drive=drive)
+        monkeypatch.setattr(gdrive, "share_with", share)
+        paths = [f"/api/editor/iterations/{it['id']}/media-link", f"/api/editor/projects/{p['id']}/media-link",
+                 f"/api/editor/attachments/{aid}/link"]
+        for path in paths:
+            status, body = await a.admin("GET", path)
+            assert status == 200 and body["access_token"] == "TOKEN" and body["auth"] == "backend", path
+            assert "expires_in" in body, path
+        assert shared == []
+        for path in paths:
+            status, body = await a.editor("GET", path)
+            assert status == 200 and body["auth"] == "own_google" and body["url"], path
+            assert "access_token" not in body and "expires_in" not in body and "TOKEN" not in str(body), path
+        # every editor link re-shares its file, so files from before the email was set open too
+        assert shared == [(f, "ed@x.example", "reader") for f in (it["drive_file_id"], "VOD", "IMG")]
+        monkeypatch.setattr(gdrive, "share_with", broken)
+        assert (await a.editor("GET", paths[2]))[0] == 200  # a failed share never hides the link
+        me = (await a.editor("GET", "/api/editor/me"))[1]
+        assert (me["google_client_id"], me["editor_google_email"]) == ("CID", "ed@x.example")
+        assert "google_client_id" not in (await a.admin("GET", "/api/editor/me"))[1]

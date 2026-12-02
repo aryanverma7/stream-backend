@@ -298,13 +298,37 @@ async def complete_attachment_upload(aid, author, file_id) -> dict:
     return ea.get(aid)
 
 
-async def attachment_media_link(aid) -> dict:
+async def _credentials(role) -> dict:
+    """
+    The backend's drive.file token can read, share and delete every file this app made, backups
+    included, so only the admin's browser gets it. The editor's browser uses its own Google sign-in.
+    """
+    if role != "admin":
+        return {"auth": "own_google"}
+    return {"auth": "backend", "access_token": await gdrive.access_token(),
+            "expires_in": max(0, int(gdrive.token_expires_at() - time.time()))}
+
+
+async def _share_with_editor(role, file_id):
+    """
+    Shared on every editor link, not only on upload, so files from before the email was set (or
+    whose upload-time share failed) open too. Re-sharing is harmless; a failure never hides the link.
+    """
+    email = config.get("editor_google_email", "")
+    if role == "admin" or not email:
+        return
+    try:
+        await gdrive.share_with(file_id, email, "reader")
+    except Exception as e:
+        log.warning(f"could not share Drive file {file_id} with the editor: {e}")
+
+
+async def attachment_media_link(aid, role) -> dict:
     a = ea.get(aid)
     if a is None or a["status"] != "ready":
         raise Unavailable(404, "This image is not available")
-    # the same drive.file token as media_link, so the same accepted ceiling
-    return {"url": f"{gdrive.API}/files/{a['drive_file_id']}?alt=media", "access_token": await gdrive.access_token(),
-            "expires_in": max(0, int(gdrive.token_expires_at() - time.time()))}
+    await _share_with_editor(role, a["drive_file_id"])
+    return {"url": f"{gdrive.API}/files/{a['drive_file_id']}?alt=media", **await _credentials(role)}
 
 
 async def vod_ready(project_id, file_id, actor) -> dict:
@@ -335,7 +359,7 @@ async def vod_ready(project_id, file_id, actor) -> dict:
     return p
 
 
-async def media_link(iteration_id: "int | None" = None, project_id: "int | None" = None) -> dict:
+async def media_link(role, iteration_id: "int | None" = None, project_id: "int | None" = None) -> dict:
     if iteration_id is not None:
         it = es.get_iteration(iteration_id)
         file_id, status = (it["drive_file_id"], it["status"]) if it else (None, None)
@@ -348,18 +372,15 @@ async def media_link(iteration_id: "int | None" = None, project_id: "int | None"
         raise ValueError("No file to open yet")
     if status not in ("ready", "deleting"):  # deleted (or never finished): Drive would only answer 404
         raise Unavailable(409, "This file is not available")
-    token = await gdrive.access_token()
+    credentials = await _credentials(role)
     try:
         f = await gdrive.get_file(file_id)
     except gdrive.DriveError as e:
         if e.status == 404:
             raise Unavailable(404, "This file is no longer on Drive") from e
         raise
-    # ponytail: a raw drive.file token reaches every file this app made, not just this one;
-    # both users can already open them all. Proxy or per-file links if a third user ever joins.
-    return {"url": f"{gdrive.API}/files/{file_id}?alt=media", "access_token": token,
-            "expires_in": max(0, int(gdrive.token_expires_at() - time.time())),
-            "drive_url": f.get("webViewLink")}
+    await _share_with_editor(role, file_id)
+    return {"url": f"{gdrive.API}/files/{file_id}?alt=media", "drive_url": f.get("webViewLink"), **credentials}
 
 
 async def storage_view() -> dict:
