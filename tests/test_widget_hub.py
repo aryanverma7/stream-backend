@@ -116,3 +116,8 @@ async def test_an_oversized_message_closes_the_socket():
     msg = await asyncio.wait_for(ws.receive(), 5)
     assert msg.data == 1009
     await client.close()
+
+
+def test_one_obs_with_both_themes_fits_under_the_per_client_cap():
+    # ~15 backend-fed overlays in one OBS (Persona + GTA), the desk panel's 2 sockets, and reconnect overlap
+    assert wh.MAX_SOCKETS_PER_CLIENT >= 40 and wh.MAX_WIDGET_SOCKETS >= 2 * wh.MAX_SOCKETS_PER_CLIENT
