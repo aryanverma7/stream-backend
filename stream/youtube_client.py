@@ -51,7 +51,14 @@ async def _get_page(path: str, params: dict) -> dict:
     async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
         async with session.get(f"{API}/{path}", params=params, headers={"X-goog-api-key": _key()}) as resp:
             if resp.status >= 400:
-                raise YouTubeError(f"YouTube {path} failed: HTTP {resp.status}")
+                # Say which: quotaExceeded (the daily 10,000 units are gone until midnight Pacific) needs a
+                # different fix from keyInvalid or a blip.
+                try:
+                    errors = ((await resp.json()).get("error") or {}).get("errors") or [{}]
+                    reason = errors[0].get("reason") or ""
+                except Exception:
+                    reason = ""
+                raise YouTubeError(f"YouTube {path} failed: HTTP {resp.status} {reason}".rstrip())
             return await resp.json()
 
 

@@ -88,3 +88,18 @@ async def test_put_of_the_whole_object_with_unchanged_comments_saves_only_the_ch
         assert saved
     finally:
         await c.close()
+
+
+@pytest.mark.asyncio
+async def test_saving_the_goal_pushes_it_to_the_overlay_now(saved, monkeypatch):
+    from stream import stream_stats
+    pushes = []
+    monkeypatch.setattr(stream_stats, "refresh_soon", lambda: pushes.append(1))
+    c = await _client()
+    try:
+        assert (await c.put("/api/config", json={"http_port": 9001})).status == 200
+        assert pushes == []
+        assert (await c.put("/api/config", json={"follower_goal_title": "Road to 2K"})).status == 200
+        assert pushes == [1]
+    finally:
+        await c.close()

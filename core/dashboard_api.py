@@ -23,6 +23,7 @@ from stream import bets
 from stream import dares
 from stream import roulette
 from stream import spotify
+from stream import stream_stats
 from core.config import config
 from core import config_schema
 from core.logger import LOG_FILE, get_logger
@@ -95,6 +96,9 @@ async def update_config(request: web.Request) -> web.Response:
         config.set(key, value)
     config.save()
     log.info(f"Config updated: {list(updates.keys())}")
+    if any(k.startswith("follower_goal_") for k in updates):
+        # The goal overlay shows the change now, not at the next 30 s tick.
+        stream_stats.refresh_soon()
     return web.json_response({"status": "ok", "updated_keys": list(updates.keys())})
 
 
