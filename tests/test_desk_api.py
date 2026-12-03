@@ -118,7 +118,7 @@ async def test_usage_is_kept_broadcast_and_survives_a_restart(client, tmp_path):
     assert (await (await client.get("/api/desk/claude-usage", headers=H)).json())["usage"] is None
     assert (await client.post("/api/desk/claude-usage", json=USAGE, headers=H)).status == 200
     (payload,), kw = widget_hub.widget_hub.broadcast.await_args
-    assert kw == {"tag": "claude"} and payload["type"] == "claude_usage" and payload["roles"] == USAGE["roles"]
+    assert kw == {"tag": "claude"} and payload == {"type": "claude_usage_changed"}  # public socket: no usage in it
     desk_api._usage = None
     db.use_path_for_tests(tmp_path / "t.db")
     back = (await (await client.get("/api/desk/claude-usage", headers=H)).json())["usage"]

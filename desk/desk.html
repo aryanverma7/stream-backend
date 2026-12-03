@@ -533,13 +533,16 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 
   PAGES.forEach(function (p) { el("tab-" + p).onclick = function () { show(p); }; });
   window.desk.connect("stats", onStats);
-  window.desk.connect("claude", onUsage, function (on) { if (on) loadUsage(); });
+  // This socket is public, so it only says "changed". The numbers come from the keyed GET.
+  window.desk.connect("claude", function (m) { if (m.type === "claude_usage_changed") loadUsage(); }, function (on) { if (on) loadUsage(); });
   setInterval(function () { if (tab === "tunes") progress(); usageAge(); }, 1000);
-  setInterval(function () { loadQueue(); if (tab === "channel") loadUsage(); }, 20000);
+  setInterval(loadQueue, 20000);
+  setInterval(loadUsage, 60000);
   window.desk.start = function () {  // called last, once the controls script has had its chance to set deskRequest
     var saved = "";
     try { saved = localStorage.getItem(TAB_KEY); } catch (err) { saved = ""; }
     show(PAGES.indexOf(saved) >= 0 ? saved : "wrap");
+    loadUsage();
   };
   window.desk.song = onSong; window.desk.channel = onStats; window.desk.claude = onUsage; window.desk.show = show;  // screenshot harness
 })();

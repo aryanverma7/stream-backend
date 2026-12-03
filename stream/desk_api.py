@@ -3,7 +3,8 @@ The desk panel's music controls and Claude usage, behind the same
 X-Desk-Key as the bet and dare buttons (minigames_api._desk).
 
 Claude usage is sent by the PC's duo, kept in memory and in `meta` (so it
-survives a restart) and pushed to the panel on the widget tag "claude".
+survives a restart) and read only through the keyed GET. The widget tag
+"claude" is public, so it only says that something changed.
 Its age is measured on this machine's clock alone, never the PC's.
 """
 import asyncio
@@ -159,7 +160,7 @@ async def post_usage(request: web.Request) -> web.Response:
         return _error("not JSON", 400)
     _usage = {"received_at": time.time(), "usage": usage}
     db.meta_set(USAGE_META, json.dumps(_usage))
-    await widget_hub.broadcast(usage_payload(), tag=USAGE_TAG)
+    await widget_hub.broadcast({"type": "claude_usage_changed"}, tag=USAGE_TAG)
     return web.json_response({"ok": True})
 
 

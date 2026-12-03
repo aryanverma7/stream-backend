@@ -55,7 +55,7 @@ The panel opens on **Live** the first time, then on whichever tab was open last.
 - **Channel & Claude**: followers (YouTube: subscribers), the change over the last 24 hours and live viewers for each
   platform, the follower goal (all three platforms added together), then Claude usage.
 
-The buttons, the queue and Claude usage that was sent before the panel opened need the desk key: open `/desk#key=<key>`
+The buttons, the queue and Claude usage need the desk key: open `/desk#key=<key>`
 once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an open page is taken straight away.
 
 - **Change over 24 hours**: counts are stored every 10 minutes, but only while the panel or a stats overlay is open,
@@ -65,7 +65,8 @@ once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an op
   their volume to be changed from outside; the panel says so.
 - **Claude**: each role's 5-hour and weekly use with the reset times, and whether the week's allowance will last at
   this pace. In solo mode only the primary shows. After 20 minutes without news it goes grey: "the PC is off or duo is
-  not running". The last report survives a backend restart.
+  not running". The last report survives a backend restart. The numbers are only
+  given out with the desk key; the public widget socket just says that they changed.
 
 ### For the PC's duo: sending Claude usage
 
