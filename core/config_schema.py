@@ -295,7 +295,7 @@ def _check_weapon_costs(value, data):
     for name, cost in value.items():
         if name not in WEAPONS:
             return f"{name!r} is not a weapon; use: {', '.join(WEAPONS)}"
-        if not _is_num(cost) or not math.isfinite(cost) or cost != int(cost) or cost < 1:
+        if not _is_num(cost) or not _is_finite(cost) or cost != int(cost) or cost < 1:
             return f"{name}: the cost must be a whole number, 1 or more"
     return None
 
@@ -500,13 +500,20 @@ def _is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def _is_finite(v) -> bool:
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # a whole number too big for a float
+        return False
+
+
 def _check_type(spec: dict, value) -> "str | None":
     t = spec["type"]
     unit = f" {spec['unit']}" if spec.get("unit") else ""
     if t == "number":
         if not _is_num(value):
             return "Must be a number"
-        if not math.isfinite(value):
+        if not _is_finite(value):
             return "Must be a finite number"
         if spec.get("integer") and value != int(value):
             return "Must be a whole number"
@@ -566,7 +573,10 @@ def config_problems(data: dict) -> "list[dict]":
     out = []
     for key, spec in FIELDS.items():
         if data.get(key) is not None:  # null reads as "not set"
-            err = _problem(key, spec, data[key], data)
+            try:
+                err = _problem(key, spec, data[key], data)
+            except Exception as e:  # a report must never stop startup or /api/status
+                err = f"Could not be checked ({type(e).__name__})"
             if err:
                 out.append({"key": key, "message": err})
     return out + [{"key": low, "message": message} for low, _, message, _ in _order_problems(data)]

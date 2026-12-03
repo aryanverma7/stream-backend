@@ -66,6 +66,17 @@ async def test_put_with_one_invalid_value_writes_nothing(saved):
 
 
 @pytest.mark.asyncio
+async def test_put_of_a_huge_whole_number_is_a_400(saved):
+    c = await _client()
+    try:
+        r = await c.put("/api/config", json={"http_port": 10 ** 400})
+        assert r.status == 400 and await r.json() == {"error": "Must be a finite number", "field": "http_port"}
+        assert config.get("http_port") == 8765 and not saved
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
 async def test_put_merges_custom_fields(saved):
     config._data["_custom_fields"] = {"a_key": {"type": "text", "section": "Other"}}
     c = await _client()

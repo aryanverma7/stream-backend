@@ -194,6 +194,27 @@ def test_config_problems_survives_values_of_the_wrong_type():
         assert config_problems({k: junk for k in FIELDS})
 
 
+def test_a_huge_whole_number_is_reported_and_refused():
+    huge = 10 ** 400
+    data = {"http_port": huge, "roulette_weapon_base_costs": {"vandal": huge},
+            "bet_presets": _preset(counter={"line": huge, "over": "a", "under": "b"})}
+    assert {p["key"] for p in config_problems(data)} == set(data)
+    for key, says in (("http_port", "finite"), ("roulette_weapon_base_costs", "whole number"),
+                      ("bet_presets", "counter")):
+        err = validate_update({key: data[key]}, {})
+        assert err and err[0] == key and says in err[1]
+
+
+def test_a_check_that_crashes_is_reported_as_that_keys_problem(monkeypatch):
+    from core import config_schema
+
+    def boom(value, data):
+        raise RuntimeError("secret text")
+    monkeypatch.setitem(config_schema._CHECKS, "bet_presets", boom)
+    assert config_problems({"bet_presets": _preset()}) == [
+        {"key": "bet_presets", "message": "Could not be checked (RuntimeError)"}]
+
+
 def test_the_example_config_follows_its_own_rules():
     assert config_problems(json.loads(EXAMPLE.read_text())) == []
 

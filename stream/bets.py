@@ -257,7 +257,7 @@ def clean_counter(counter, options: "list[str]") -> "dict | None":
         return None
     try:
         line = float(counter.get("line"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     over, under = str(counter.get("over", "")).lower(), str(counter.get("under", "")).lower()
     if over not in options or under not in options or over == under:
