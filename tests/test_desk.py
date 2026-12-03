@@ -197,3 +197,35 @@ def test_a_live_bet_puts_a_dot_on_the_tab():
     assert _run(stored="DummyDeskKey1234", live=True)["dot"] == "on"
     assert _run(stored="DummyDeskKey1234")["dot"] == ""
     assert _run(stored="DummyDeskKey1234", live=True, status=[200, 403], ticks=1)["dot"] == ""
+
+
+CHIPS = r"""
+const vm = require("vm"), fs = require("fs");
+function el(id) {
+  return {id, style: {}, children: [], textContent: "", className: "", offsetHeight: 50, setAttribute() {}, addEventListener() {},
+    querySelector: sel => el(sel),
+    appendChild(c) { this.children.push(c); return c; }, insertBefore(c) { this.children.unshift(c); return c; },
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); }, get firstChild() { return this.children[0] || null; }};
+}
+const els = {}; const doc = {getElementById: id => els[id] || (els[id] = el(id)), createElement: t => el(t), createTextNode: t => ({textContent: t}),
+  createDocumentFragment: () => el("frag"), body: el("body")};
+const win = {navigator: {}, innerHeight: 768, addEventListener() {}, location: {protocol: "https:", host: "x"}};
+const ctx = {window: win, document: doc, WebSocket: function () { this.close = () => {}; }, setInterval: () => 0, setTimeout: () => 0,
+  clearTimeout: () => 0, clearInterval: () => 0, location: win.location};
+vm.runInNewContext(fs.readFileSync(0, "utf8"), ctx);
+win.desk.stats(JSON.parse(process.argv[1]));
+console.log(JSON.stringify(els.strip.children.map(c => c.className)));
+"""
+
+
+def test_temperature_chips_turn_amber_then_red_ssd_included():
+    import json
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    stats = {"ok": True, "cpu": {"temps": [{"name": "Core", "value": 96}, {"name": "CCD1", "value": 90}, {"name": "CCD2", "value": 50}]},
+             "gpu": {}, "ram": {}, "drives": [{"name": "KINGSTON SNV3S2000G", "temp": 72}, {"name": "B", "temp": 63}, {"name": "C", "temp": 40},
+                                              {"name": "D", "temp": None}]}
+    first = re.findall(r"<script>(.*?)</script>", HTML.read_text(encoding="utf-8"), re.S)[0]
+    r = subprocess.run(["node", "-e", CHIPS, json.dumps(stats)], input=first, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == ["chip hot", "chip warn", "chip", "chip hot", "chip warn", "chip", "chip"]
