@@ -36,6 +36,7 @@ async def test_status_does_not_wait_on_spotify_and_checks_it_at_most_once_a_minu
     try:
         r = await asyncio.wait_for(c.get("/api/status"), 2)  # Spotify never answers; status still does
         assert r.status == 200 and "spotify" in await r.json()
+        assert isinstance((await r.json())["config_problems"], list)
         release.set()
         await asyncio.sleep(0)
         clock[0] += 59

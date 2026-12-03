@@ -339,6 +339,8 @@ async def get_status(request: web.Request) -> web.Response:
         # round trip out through Cloudflare and back, run on its own timer
         # so opening this panel never waits on the network.
         "public_url": health_checks.status(),
+        # Saved settings that break their own rule (saved before the rule existed, or edited by hand).
+        "config_problems": config_schema.config_problems(config.all()),
         # LibreHardwareMonitor on the gaming PC, which feeds the iPad desk panel.
         "pc_stats": pc_stats.status(),
         # GTA screen events for bets (off / log / act, and what it saw last).
