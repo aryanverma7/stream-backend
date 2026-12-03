@@ -1,7 +1,7 @@
 # Desk panel (iPad)
 
-A third screen on the desk: the gaming PC's CPU/GPU/RAM load and temperatures, plus Twitch and
-YouTube chat merged into one list. It is a web page the Mac Mini serves at `/desk`; the iPad just
+A third screen on the desk, in three tabs: the gaming PC's load and temperatures beside the merged
+Twitch, YouTube and Kick chat; music and the bet/dare buttons; channel numbers and Claude usage. It is a web page the Mac Mini serves at `/desk`; the iPad just
 shows it. The gaming PC only runs LibreHardwareMonitor, and the Mac Mini asks it for numbers every
 2 seconds while the panel is open. With the iPad off it only checks once every 30 seconds, so the
 admin dashboard's Status page can show whether the hardware monitor is reachable.
@@ -43,6 +43,41 @@ panel then says "PC stats address not set".
 2. Share > **Add to Home Screen**. Open it from the new icon: it runs full screen with no Safari bars.
 3. A web page cannot keep an iPad awake, so set **Settings > Display & Brightness > Auto-Lock > Never**.
 4. Keep it on the charger.
+
+## The tabs
+
+The panel opens on **Live** the first time, then on whichever tab was open last.
+
+- **Live**: RIG and CHAT side by side (one above the other in portrait).
+- **Music & Games**: the bet and dare buttons, then what Spotify is playing (cover, who requested it, progress),
+  previous / play or pause / next, volume down and up (5 % a tap) and the next 3 songs in the queue. An amber dot on the
+  tab means a bet or dare is live.
+- **Channel & Claude**: followers (YouTube: subscribers), the change over the last 24 hours and live viewers for each
+  platform, the follower goal (all three platforms added together), then Claude usage.
+
+The buttons, the queue and Claude usage that was sent before the panel opened need the desk key: open `/desk#key=<key>`
+once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an open page is taken straight away.
+
+- **Change over 24 hours**: counts are stored every 10 minutes, but only while the panel or a stats overlay is open,
+  and kept 8 days. With less than a day of history the panel says "since" and the time it starts from. YouTube rounds
+  its subscriber count, so small changes there do not show.
+- **Music messages**: "No active device" means Spotify has to be playing somewhere first. Some devices do not allow
+  their volume to be changed from outside; the panel says so.
+- **Claude**: each role's 5-hour and weekly use with the reset times, and whether the week's allowance will last at
+  this pace. In solo mode only the primary shows. After 20 minutes without news it goes grey: "the PC is off or duo is
+  not running". The last report survives a backend restart.
+
+### For the PC's duo: sending Claude usage
+
+`POST /api/desk/claude-usage` with header `X-Desk-Key`, JSON, at most 8192 bytes. Every key below must be there and no
+others; `five_hour`, `seven_day`, `forecast` and the times may be `null`; `secondary` may be left out. Times are Unix
+seconds. A wrong body gets 400 with the reason, an oversize one 413, a wrong key 403.
+
+```json
+{"sent_at": 1796300000, "mode": "team", "roles": {"primary": {
+  "five_hour": {"used": 42, "resets_at": 1796310000}, "seven_day": {"used": 71, "resets_at": 1796600000},
+  "forecast": {"runs_out_at": 1796500000, "lasts": false}, "signed_out": false}}}
+```
 
 ## Reading it
 

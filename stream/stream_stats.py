@@ -8,7 +8,8 @@ Every INTERVAL_SECONDS while one of them is connected, one payload:
    "youtube": {"viewers": n, "subscribers": n},
    "kick":    {"viewers": n, "followers": n},
    "kick_viewers": n,   (the same viewers, for older readers)
-   "goal":    {"title": str, "target": n}}
+   "goal":    {"title": str, "target": n},
+   "growth":  {"twitch"|"youtube"|"kick": {"change_24h": n, "since": epoch} or null}}   (follower_history)
 Any number is null when it could not be read (not connected, no key, an
 error), so a widget can tell "0 watching" from "unknown". Like the break
 screen it is re-sent every time, so a reloaded Browser Source is back within
@@ -20,7 +21,7 @@ import time
 
 from core.config import config
 from core.logger import get_logger
-from stream import kick_client, twitch_client, youtube_client
+from stream import follower_history, kick_client, twitch_client, youtube_client
 from stream.widget_hub import widget_hub
 
 log = get_logger("StreamStats")
@@ -91,7 +92,13 @@ async def snapshot() -> dict:
 async def tick() -> None:
     if widget_hub.connected_count(TAG) == 0:
         return
-    await widget_hub.broadcast(await snapshot(), tag=TAG)
+    snap = await snapshot()
+    try:
+        snap["growth"] = follower_history.update(snap)
+    except Exception:  # a database fault must not take the viewer counts down with it
+        log.exception("Follower history failed")
+        snap["growth"] = dict.fromkeys(follower_history.PLATFORMS)
+    await widget_hub.broadcast(snap, tag=TAG)
 
 
 async def _loop() -> None:
