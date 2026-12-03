@@ -111,6 +111,10 @@ button { font: inherit; }
 #strip { flex: none; display: flex; flex-wrap: wrap; margin-top: 6px; min-height: 52px; }
 .chip { background: var(--black); border: 2px solid var(--white); box-shadow: 3px 3px 0 var(--red); margin: 0 9px 7px 0; padding: 2px 8px; font-size: 14px; color: var(--paper); }
 .chip b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 20px; color: #fff; margin-left: 6px; }
+.chip.warn { border-color: #ffb000; }
+.chip.warn b { color: #ffb000; }
+.chip.hot { background: #4a0008; border-color: #ff2a2a; }
+.chip.hot b { color: #ff4040; }
 body.stale #tiles, body.stale #strip { opacity: 0.3; }
 #dot { width: 12px; height: 12px; border-radius: 6px; background: #555; margin-left: 12px; }
 #dot.on { background: #3ddc84; }
@@ -282,12 +286,13 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 
     var strip = el("strip"), chips = [], i;
     var temps = cpu.temps || [], drives = s.drives || [];
-    for (i = 0; i < temps.length; i++) chips.push([temps[i].name, temps[i].value]);
-    for (i = 0; i < drives.length; i++) chips.push([drives[i].name, drives[i].temp]);
+    // CPU sensors share the CPU tile's limits; NVMe drives (Kingston NV3: rated 0-70 C) throttle near 70.
+    for (i = 0; i < temps.length; i++) chips.push([temps[i].name, temps[i].value, level(temps[i].value, 88, 95)]);
+    for (i = 0; i < drives.length; i++) chips.push([drives[i].name, drives[i].temp, level(drives[i].temp, 60, 70)]);
     while (strip.firstChild) strip.removeChild(strip.firstChild);
     for (i = 0; i < chips.length; i++) {
       var c = document.createElement("div"), b = document.createElement("b");
-      c.className = "chip";
+      c.className = chips[i][2] ? "chip " + chips[i][2] : "chip";
       c.appendChild(document.createTextNode(chips[i][0]));
       b.textContent = fixed(chips[i][1], 0) + "°";
       c.appendChild(b);
