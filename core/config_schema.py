@@ -77,7 +77,7 @@ _ROWS = {
     "roulette_pistol_reserved_creds": (_RL, "number", "Pistol round reserve", "Credits held back on a pistol round.", {"unit": "credits"}),
     "roulette_current_agent": (_RL, "text", "Current agent", "Agent being played, used to size the ability reserve."),
     "roulette_agent_command_users": (_RL, "json", "Agent command users", "Usernames allowed to set the agent; null means only the streamer. A bare name is a Twitch login; write youtube:<name> for a YouTube one."),
-    "roulette_agent_ability_costs": (_RL, "table", "Agent ability costs", "Credits to reserve for each agent's abilities."),
+    "roulette_agent_ability_costs": (_RL, "json", "Agent ability costs", "Credits to reserve for each agent's abilities: one total, or a cost per ability."),
     "forced_buy_queued_duration_seconds": (_RL, "number", "Forced-buy queued badge", "How long the forced-buy badge shows as queued.", {"unit": "seconds"}),
     "forced_buy_active_duration_seconds": (_RL, "number", "Forced-buy active badge", "How long the forced-buy badge stays active.", {"unit": "seconds"}),
     "ocr_agent_secret": (_OC, "secret", "Agent shared secret", "Secret the gaming PC agent sends with credit readings and heartbeats. At least 12 characters, no spaces; the gaming PC's agent_config.json must hold the same value.", {"needed": True}),
@@ -307,16 +307,24 @@ def _check_weapon_list(value, data):
 
 
 def _check_agent_costs(value, data):
+    # The shapes roulette.agent_kit_cost reads: a total, or per ability a cost or {"cost", "charges"}.
     from stream.roulette import normalize_agent
+    if not isinstance(value, dict):
+        return 'Must be costs by agent, like {"jett": 900} or {"jett": {"updraft": {"cost": 150, "charges": 2}}}'
     for name, cost in value.items():
         if not normalize_agent(name):
             return "Every row needs an agent name"
+        if cost is None:  # null: the built-in cost is used
+            continue
+        numbers = []
+        for part in cost.values() if isinstance(cost, dict) else [cost]:
+            numbers += [part.get("cost", 0), part.get("charges", 1)] if isinstance(part, dict) else [part]
         try:
-            ok = not isinstance(cost, bool) and int(cost) >= 0
+            ok = all(not isinstance(n, bool) and int(n) >= 0 for n in numbers)
         except (TypeError, ValueError, OverflowError):
             ok = False
         if not ok:
-            return f"{name}: the cost must be a number, 0 or more"
+            return f"{name}: every cost (and charges) must be a number, 0 or more"
     return None
 
 

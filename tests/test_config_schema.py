@@ -166,6 +166,31 @@ def test_a_value_the_code_would_not_accept_is_refused(key, bad, good, says):
         assert validate_update({key: type(bad)()}, {}) is None  # empty stays "off"
 
 
+@pytest.mark.parametrize("value", [
+    {"jett": {"cloudburst": {"cost": 200}}},
+    {"jett": {"updraft": {"cost": 150, "charges": 2}, "cloudburst": 200, "tailwind": {}}, "KAY/O": "700", "sage": 1.0},
+    {"jett": {}, "sage": None},
+    json.loads(EXAMPLE.read_text())["roulette_agent_ability_costs"],
+])
+def test_every_agent_cost_shape_the_roulette_reads_is_accepted(value, monkeypatch):
+    from core.config import config
+    from stream import roulette
+    key = "roulette_agent_ability_costs"
+    monkeypatch.setattr(config, "_data", {key: value})
+    for agent in value:
+        assert isinstance(roulette.agent_kit_cost(agent), int)
+    assert validate_update({key: value}, {}) is None
+    assert config_problems({key: value}) == []
+
+
+@pytest.mark.parametrize("value", [
+    [1], {"jett": [200]}, {"jett": {"a": None}}, {"jett": {"a": {"cost": "x"}}},
+    {"jett": {"a": {"cost": 200, "charges": -1}}}, {"jett": {"a": {"cost": {"b": 1}}}},
+])
+def test_agent_costs_the_roulette_cannot_use_are_refused(value):
+    assert validate_update({"roulette_agent_ability_costs": value}, {})[0] == "roulette_agent_ability_costs"
+
+
 def test_the_built_in_bet_presets_pass_their_own_rule():
     from stream import bets
     assert validate_update({"bet_presets": bets.DEFAULT_PRESETS}, {}) is None
