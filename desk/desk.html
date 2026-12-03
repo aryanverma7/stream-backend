@@ -300,12 +300,45 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 (function () {
   "use strict";
   var KEY_NAME = "deskControlKey", key = "", busy = false, armed = null, armTimer = null, last = null;
-  var m = /(?:^#|&)key=([^&]+)/.exec(location.hash || "");
-  try {
-    if (m) { localStorage.setItem(KEY_NAME, decodeURIComponent(m[1])); history.replaceState(null, "", location.pathname); }
-    key = localStorage.getItem(KEY_NAME) || "";
-  } catch (err) { key = m ? decodeURIComponent(m[1]) : ""; }
-  if (!key) return;
+  // The key arrives once as /desk#key=<key> or is typed into the "Enter desk key" button. It never stays in the
+  // address (history, screenshots), and the home-screen app has its own storage, so the button is how it gets one.
+  function hashKey() {
+    var m = /(?:^#|&)key=([^&]*)/.exec(location.hash || "");
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (err) { return ""; }  // a mangled link is no key, not a crash
+  }
+  // The server's own rule (12+ printable ASCII, no space): anything else (an iOS smart quote) would make
+  // setRequestHeader throw on every poll, so it is refused here with a word instead.
+  function usable(k) { return /^[!-~]{12,}$/.test(k || ""); }
+  function store(k) { try { localStorage.setItem(KEY_NAME, k); } catch (err) { /* private mode: this visit only */ } }
+  var fromHash = hashKey();
+  if (fromHash !== null) {
+    try { history.replaceState(null, "", location.pathname); } catch (err) { /* nothing to tidy */ }
+    if (usable(fromHash)) { store(fromHash); key = fromHash; }
+  }
+  if (!key) { try { key = localStorage.getItem(KEY_NAME) || ""; } catch (err) { key = ""; } }
+  var badNote = "";
+  if (key && !usable(key)) { key = ""; badNote = "That key can't be right: 12+ letters and digits, no spaces"; }
+  if (!key && fromHash) badNote = "That key can't be right: 12+ letters and digits, no spaces";
+  // A new #key= typed into an open page changes only the hash, which reloads nothing: reload so it is read.
+  window.addEventListener("hashchange", function () { if (hashKey()) location.reload(); });
+
+  function askKey(note) {
+    var g = document.getElementById("games"), b = document.getElementById("g-body"), btn = document.createElement("button");
+    btn.className = "quiet"; btn.textContent = "Enter desk key";
+    btn.onclick = function () {
+      var k = window.prompt("Desk key (admin Settings > Desk control key)", "");
+      if (k === null || k === "") return;
+      if (!usable(k)) { document.getElementById("g-msg").textContent = "That key can't be right: 12+ letters and digits, no spaces"; return; }
+      store(k); location.reload();
+    };
+    while (b.firstChild) b.removeChild(b.firstChild);
+    b.appendChild(btn);
+    document.getElementById("g-msg").textContent = note || "";
+    g.style.display = "block";
+    document.getElementById("wrap").style.height = (window.innerHeight - g.offsetHeight) + "px";  // as render() does
+  }
+  if (!key) { askKey(badNote); return; }
 
   var games = document.getElementById("games"), body = document.getElementById("g-body"), msg = document.getElementById("g-msg");
   var wrap = document.getElementById("wrap");
@@ -416,9 +449,12 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     wrap.style.height = (window.innerHeight - games.offsetHeight) + "px";
   }
 
+  var refused = false;  // the button is drawn once, not again on every poll while it is still refused
   function poll() {
     request("GET", "minigames", null, function (status, out) {
-      if (status === 403) { msg.textContent = "Desk key refused - open /desk#key=<desk_control_key> again"; return; }
+      // last/armed cleared too: a resize or the arm timer calls render(last), which would draw stale controls back over the button.
+      if (status === 403) { last = null; armed = null; if (!refused) askKey("Desk key refused: enter it again"); refused = true; return; }
+      refused = false;
       if (status === 200 && out) { last = out; if (!armed) render(out); }
     });
   }
