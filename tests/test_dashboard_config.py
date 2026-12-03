@@ -77,6 +77,18 @@ async def test_put_of_a_huge_whole_number_is_a_400(saved):
 
 
 @pytest.mark.asyncio
+async def test_put_of_a_custom_field_with_a_pattern_is_a_400(saved):
+    c = await _client()
+    try:
+        r = await c.put("/api/config", json={"b_key": "x", "_custom_fields": {
+            "b_key": {"type": "text", "section": "Other", "pattern": "("}}})
+        assert r.status == 400 and (await r.json())["field"] == "_custom_fields"
+        assert config.get("b_key") is None and not saved
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
 async def test_put_merges_custom_fields(saved):
     config._data["_custom_fields"] = {"a_key": {"type": "text", "section": "Other"}}
     c = await _client()

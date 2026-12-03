@@ -240,6 +240,25 @@ def test_a_check_that_crashes_is_reported_as_that_keys_problem(monkeypatch):
         {"key": "bet_presets", "message": "Could not be checked (RuntimeError)"}]
 
 
+@pytest.mark.parametrize("rule", [
+    {"pattern": "("}, {"pattern": "(a+)+$"}, {"item_pattern": "x"}, {"min_length": "a"}, {"choices": 3}, {"min": "1"}])
+def test_a_custom_field_with_a_rule_key_is_refused(rule):
+    err = validate_update({"my_key": "x", "_custom_fields": {
+        "my_key": {"type": "text", "section": "Other", **rule}}}, {})
+    assert err and err[0] == "_custom_fields" and next(iter(rule)) in err[1]
+
+
+def test_a_saved_custom_field_never_runs_a_rule():
+    spec = {"section": "Other", "pattern": "(", "item_pattern": "(", "min_length": "a", "choices": 3, "min": "1"}
+    stored = {"my_text": {"type": "text", **spec}, "my_list": {"type": "list", **spec},
+              "my_number": {"type": "number", **spec}}
+    data = {"_custom_fields": stored, "my_text": "", "my_list": [], "my_number": 0}
+    new = {"my_text": "x", "my_list": ["x"], "my_number": 5}
+    assert validate_update(dict(new), data) is None
+    assert validate_update({**new, "_custom_fields": stored}, data) is None  # resent unchanged
+    assert validate_update({"my_number": "x"}, data) == ("my_number", "Must be a number")  # the type still counts
+
+
 def test_the_example_config_follows_its_own_rules():
     assert config_problems(json.loads(EXAMPLE.read_text())) == []
 

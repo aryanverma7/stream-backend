@@ -590,8 +590,12 @@ def config_problems(data: dict) -> "list[dict]":
     return out + [{"key": low, "message": message} for low, _, message, _ in _order_problems(data)]
 
 
+_RULE_KEYS = {"min", "max", "integer", "min_length", "choices", "pattern", "pattern_help", "item_pattern", "item_help"}
+
+
 def validate_update(updates: dict, data: dict) -> "tuple[str, str] | None":
-    custom_now = dict(data.get("_custom_fields") or {})
+    stored_custom = data.get("_custom_fields") or {}
+    custom_now = dict(stored_custom)
     new_custom = updates.get("_custom_fields")
     if "_custom_fields" in updates:
         if not isinstance(new_custom, dict):
@@ -600,7 +604,12 @@ def validate_update(updates: dict, data: dict) -> "tuple[str, str] | None":
             if (not isinstance(spec, dict) or spec.get("type") not in FIELD_TYPES
                     or spec.get("section") not in SECTIONS):
                 return ("_custom_fields", f"{name}: needs a valid type and section")
+            rules = sorted(_RULE_KEYS & spec.keys())
+            if rules and spec != stored_custom.get(name):  # the page resends stored fields with every save
+                return ("_custom_fields", f"{name}: a custom setting cannot have rules ({', '.join(rules)})")
         custom_now.update(new_custom)
+    # Rules come only from FIELDS: a pattern from a request or from config.json is never run.
+    custom_now = {k: {"type": s.get("type", "text")} for k, s in custom_now.items() if isinstance(s, dict)}
     merged = {**data, **updates}
     for key, value in updates.items():
         if key == "_custom_fields":
