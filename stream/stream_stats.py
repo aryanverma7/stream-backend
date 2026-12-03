@@ -9,7 +9,7 @@ Every INTERVAL_SECONDS while one of them is connected, one payload:
    "kick":    {"viewers": n, "followers": n},
    "kick_viewers": n,   (the same viewers, for older readers)
    "goal":    {"title": str, "target": n},
-   "growth":  {"twitch"|"youtube"|"kick": {"change_24h": n, "since": epoch} or null}}   (follower_history)
+   "growth":  {"twitch"|"youtube"|"kick": {"change_today": n, "since": epoch} or null}}   (follower_history)
 Any number is null when it could not be read (not connected, no key, an
 error), so a widget can tell "0 watching" from "unknown". Like the break
 screen it is re-sent every time, so a reloaded Browser Source is back within
