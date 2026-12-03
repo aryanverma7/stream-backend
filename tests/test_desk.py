@@ -82,7 +82,7 @@ const ctx = {window: win, document: doc, XMLHttpRequest: XHR, setInterval: (f, m
   localStorage: {getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { if (input.private) throw new Error("QuotaExceededError"); store[k] = v; out.stored = v; }},
   history: {replaceState: () => { out.replaced = true; }},
   location: {hash: input.hash, pathname: "/desk", reload: () => { out.reloaded = true; }}};
-if (input.panel) win.desk = {connect: (tag, f) => { conns[tag] = f; }};
+win.desk = {wait() {}, load() {}, loaded() {}, ready() {}, connect: (tag, f) => { conns[tag] = f; }};
 vm.runInNewContext(fs.readFileSync(0, "utf8"), ctx);
 if (input.click) els["g-body"].children[0].onclick();
 if (input.ticks) for (let i = 0; i < input.ticks; i++) tick();
@@ -229,3 +229,103 @@ def test_temperature_chips_turn_amber_then_red_ssd_included():
     r = subprocess.run(["node", "-e", CHIPS, json.dumps(stats)], input=first, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == ["chip hot", "chip warn", "chip", "chip hot", "chip warn", "chip", "chip"]
+
+
+# The whole page's scripts with sockets, requests and timers driven by hand.
+PAGE = r"""
+const vm = require("vm"), fs = require("fs"), assert = require("assert");
+function el(id) {
+  const e = {id, style: {}, children: [], textContent: "", className: "", setAttribute() {}, addEventListener(n, f) { this["on" + n] = f; },
+    querySelector: sel => el(sel), appendChild(c) { (c.nodeType === 11 ? c.children : [c]).forEach(x => this.children.push(x)); return c; },
+    insertBefore(c) { this.children.unshift(c); return c; }, removeChild(c) { this.children.splice(this.children.indexOf(c), 1); },
+    get firstChild() { return this.children[0] || null; }};
+  return e;
+}
+const els = {}, socks = [], xhrs = [], timeouts = [], win = {addEventListener() {}};
+const $ = id => els[id] || (els[id] = el(id));
+const doc = {getElementById: $, createElement: el, createTextNode: t => ({textContent: t}), createDocumentFragment: () => Object.assign(el(), {nodeType: 11}), body: el()};
+function XHR() { xhrs.push(this); } XHR.prototype = {open(m, u) { this.m = m; this.u = u; }, setRequestHeader() {}, send() {}};
+const answer = (x, status, body) => { xhrs.splice(xhrs.indexOf(x), 1); x.readyState = 4; x.status = status; x.responseText = JSON.stringify(body || {}); x.onreadystatechange(); };
+const find = u => xhrs.find(x => x.u === "/api/desk/" + u);
+const ctx = {window: win, document: doc, XMLHttpRequest: XHR, WebSocket: function (u) { this.u = u; socks.push(this); this.close = () => {}; },
+  setInterval: () => 0, setTimeout: (f, ms) => { timeouts.push([f, ms]); return 0; }, clearTimeout() {}, history: {replaceState() {}},
+  localStorage: {getItem: k => k === "deskControlKey" ? "DummyDeskKey1234" : null, setItem() {}}, location: {hash: "", host: "x", protocol: "https:", pathname: "/desk"}};
+vm.runInNewContext(fs.readFileSync(0, "utf8"), ctx);
+const sock = tag => socks.find(s => s.u.endsWith("=" + tag));
+const cap = timeouts.find(t => t[1] === 10000)[0];
+eval(process.argv[1]);
+"""
+
+
+def _page(js):
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    r = subprocess.run(["node", "-e", PAGE, js], input=_script(), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_the_page_loader_is_first_in_the_body_and_needs_no_script():
+    html = HTML.read_text(encoding="utf-8")
+    assert html.index("#loader {") < html.index("fonts.googleapis.com") < html.index("<body")
+    assert re.search(r'<body[^>]*>\s*<div id="loader"', html) and 'media="print" onload=' in html
+
+
+@pytest.mark.parametrize("event", [
+    'sock("chat").onopen()', 'sock("stats").onmessage({data: JSON.stringify({type: "x"})})', 'answer(find("minigames"), 200)', "cap()"])
+def test_the_page_loader_goes_on_the_first_sign_of_life_or_after_ten_seconds(event):
+    _page('assert.equal($("loader").className, ""); ' + event + '; assert.equal($("loader").className, "gone");')
+
+
+def test_an_error_answer_is_not_data_and_the_rig_says_so_after_the_cap():
+    _page("""answer(find("minigames"), 500); assert.equal($("loader").className, "");
+      assert.equal($("pcerr").textContent, ""); cap(); assert.equal($("pcerr").textContent, "No data from the PC");""")
+
+
+def test_widget_loaders_wait_for_data_then_show_reloads():
+    _page("""const cls = id => $("wl-" + id).className;
+      sock("chat").onopen(); assert.equal(cls("chat"), "wl"); assert.equal($("empty").textContent, "No messages yet.");
+      sock("chat").onclose(); assert.equal(cls("chat"), "wl on");
+      win.desk.stats({ok: false, error: "PC unreachable"}); assert.equal(cls("rig"), "wl"); assert.equal($("pcerr").textContent, "PC unreachable");
+      answer(find("claude-usage"), 200); assert.equal(cls("claude"), "wl");
+      sock("claude").onopen(); assert.equal(cls("claude"), "wl on late");
+      answer(find("claude-usage"), 0); assert.equal(cls("claude"), "wl");
+      answer(find("minigames"), 500); assert.equal(cls("games"), "wl on"); assert.ok($("g-msg").textContent);
+      win.desk.channel({type: "stream_stats"}); assert.equal(cls("channel"), "wl");
+      win.desk.show("tunes"); assert.equal(cls("music"), "wl on"); assert.equal(cls("queue"), "wl on");
+      answer(find("spotify/queue"), 200, {queue: []}); assert.equal(cls("queue"), "wl");
+      timeouts.filter(t => t[1] === 10000).pop()[0]();  // Spotify not connected: the wait ends
+      assert.equal(cls("music"), "wl"); assert.equal($("m-title").textContent, "Nothing playing");""")
+
+
+@pytest.mark.parametrize("status", [200, 500, 0])
+def test_a_music_button_is_busy_until_the_answer_and_taps_once(status):
+    _page("""const b = $("m-next"); b.onclick(); b.onclick(); $("m-up").onclick();
+      assert.equal(xhrs.filter(x => x.m === "POST").length, 1); assert.ok(xhrs.find(x => x.m === "POST").timeout > 0);
+      assert.ok(b.className.includes("busy")); assert.equal($("m-buttons").className, "working");
+      answer(find("spotify/next"), %d, {}); assert.equal(b.className, ""); assert.equal($("m-buttons").className, "");""" % status)
+
+
+@pytest.mark.parametrize("status", [200, 500, 0])
+def test_a_game_button_stays_busy_through_a_poll_and_clears_on_the_answer(status):
+    _page("""const bets = {bets: {enabled: true, presets: {win: {}}}, dares: {}};
+      answer(find("minigames"), 200, bets);
+      const b = $("g-body").children[0].children[1]; assert.equal(b.textContent, "win");
+      b.onclick(); b.onclick(); assert.equal(xhrs.filter(x => x.m === "POST").length, 1);
+      assert.ok(b.className.includes("busy")); assert.equal($("g-body").className, "working");
+      answer(find("bets/open"), %d, {}); assert.ok(!b.className.includes("busy")); assert.equal($("g-body").className, "");
+      assert.ok(find("minigames"));""" % status)
+
+
+def test_a_poll_answered_during_a_request_does_not_redraw_the_busy_button():
+    _page("""const bets = {bets: {enabled: true, presets: {win: {}}}, dares: {}}; const x = find("minigames");
+      answer(x, 200, bets); const b = $("g-body").children[0].children[1]; b.onclick();
+      x.onreadystatechange(); assert.equal($("g-body").children[0].children[1], b);
+      answer(find("bets/open"), 200, {}); assert.notEqual($("g-body").children[0].children[1], b);""")
+
+
+def test_follower_change_says_today_or_since():
+    _page("""const box = el(), parts = {}; box.querySelector = s => parts[s] || (parts[s] = el(s)); els["p-twitch"] = box;
+      const mid = new Date().setHours(0, 0, 0, 0) / 1000;
+      const say = since => { win.desk.channel({type: "stream_stats", growth: {twitch: {change_today: 12, since}}}); return parts[".change"].textContent; };
+      assert.equal(say(mid - 300), "+12 today"); assert.equal(say(mid), "+12 today");
+      assert.equal(say(mid + 14 * 3600 + 300), "+12 since 14:05"); assert.ok(/ since \\w+ /.test(say(mid - 3 * 86400)));""")

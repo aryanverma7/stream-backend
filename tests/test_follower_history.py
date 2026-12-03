@@ -1,3 +1,4 @@
+import time
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +14,18 @@ H = 3600
 @pytest.fixture(autouse=True)
 def _db(tmp_path):
     db.use_path_for_tests(tmp_path / "t.db")
+
+
+MIDNIGHT = 1_790_015_400  # 2026-09-22 00:00 in India (2026-09-21 18:30 UTC)
+
+
+@pytest.fixture
+def india(monkeypatch):
+    with monkeypatch.context() as m:
+        m.setenv("TZ", "Asia/Kolkata")
+        time.tzset()
+        yield
+    time.tzset()
 
 
 def put(value, at, platform="twitch"):
@@ -37,18 +50,31 @@ def test_null_is_never_stored():
     assert put(None, T0 + H) is None and rows() == [(T0, 100)]
 
 
-def test_no_history_then_partial_then_the_row_closest_to_a_day_ago():
-    assert put(100, T0) is None
-    assert put(103, T0 + H) == {"change_24h": 3, "since": T0}
-    put(110, T0 + 5 * H)
-    assert put(95, T0 + 24 * H) == {"change_24h": -5, "since": T0}
-    assert put(120, T0 + 28 * H) == {"change_24h": 10, "since": T0 + 5 * H}
+def test_today_is_compared_with_the_last_row_before_midnight(india):
+    put(90, MIDNIGHT - 5 * H)
+    put(100, MIDNIGHT - 300)
+    put(104, MIDNIGHT + 300)
+    assert put(112, MIDNIGHT + 9 * H) == {"change_today": 12, "since": MIDNIGHT - 300}
+    assert put(95, MIDNIGHT + 24 * H - 1) == {"change_today": -5, "since": MIDNIGHT - 300}
 
 
-def test_after_days_away_a_row_from_minutes_ago_is_not_the_day_ago_value():
-    put(100, T0)
-    put(150, T0 + 72 * H)
-    assert put(151, T0 + 73 * H) == {"change_24h": 51, "since": T0}
+def test_a_row_exactly_at_midnight_is_the_start_of_the_day(india):
+    put(90, MIDNIGHT - 600)
+    put(100, MIDNIGHT)
+    assert put(103, MIDNIGHT + H) == {"change_today": 3, "since": MIDNIGHT}
+
+
+def test_no_history_then_history_that_starts_mid_day(india):
+    assert put(100, MIDNIGHT + 14 * H) is None
+    put(101, MIDNIGHT + 15 * H)
+    assert put(112, MIDNIGHT + 20 * H) == {"change_today": 12, "since": MIDNIGHT + 14 * H}
+
+
+def test_a_new_day_starts_from_zero(india):
+    put(100, MIDNIGHT + H)
+    assert put(150, MIDNIGHT + 24 * H - 60) == {"change_today": 50, "since": MIDNIGHT + H}
+    assert put(150, MIDNIGHT + 24 * H) == {"change_today": 0, "since": MIDNIGHT + 24 * H - 60}
+    assert put(151, MIDNIGHT + 25 * H) == {"change_today": 1, "since": MIDNIGHT + 24 * H - 60}
 
 
 def test_rows_older_than_eight_days_go():

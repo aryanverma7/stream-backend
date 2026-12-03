@@ -52,15 +52,22 @@ The panel opens on **Live** the first time, then on whichever tab was open last.
 - **Music & Games**: the bet and dare buttons, then what Spotify is playing (cover, who requested it, progress),
   previous / play or pause / next, volume down and up (5 % a tap) and the next 3 songs in the queue. An amber dot on the
   tab means a bet or dare is live.
-- **Channel & Claude**: followers (YouTube: subscribers), the change over the last 24 hours and live viewers for each
+- **Channel & Claude**: followers (YouTube: subscribers), today's change and live viewers for each
   platform, the follower goal (all three platforms added together), then Claude usage.
 
 The buttons, the queue and Claude usage need the desk key: open `/desk#key=<key>`
 once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an open page is taken straight away.
 
-- **Change over 24 hours**: counts are stored every 10 minutes, but only while the panel or a stats overlay is open,
-  and kept 8 days. With less than a day of history the panel says "since" and the time it starts from. YouTube rounds
+- **Change today**: from 12:00 AM to 11:59 PM (the Mac Mini's clock), compared with the last count stored before
+  midnight. Counts are stored every 10 minutes, but only while the panel or a stats overlay is open, and kept 8 days.
+  If the history only starts today, or nothing was stored yesterday, the panel says "since" and the time it starts
+  from. YouTube rounds
   its subscriber count, so small changes there do not show.
+- **Loading**: opening the page shows a full-screen LOADING with a spinning star until the first connection or data
+  (10 seconds at most). After that, four small moving red bars beside a panel's title mean that panel is waiting for its
+  data, or is taking more than a quarter of a second to reload. A tapped button turns striped until the answer is in,
+  and the buttons beside it fade and ignore taps. A request without an answer fails after 15 seconds. With Reduce
+  Motion on, all three stand still.
 - **Music messages**: "No active device" means Spotify has to be playing somewhere first. Some devices do not allow
   their volume to be changed from outside; the panel says so.
 - **Claude**: each role's 5-hour and weekly use with the reset times, and whether the week's allowance will last at

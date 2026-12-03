@@ -9,7 +9,24 @@
 <meta name="apple-mobile-web-app-title" content="Desk">
 <link rel="apple-touch-icon" href="/desk/icon.png">
 <title>Desk</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Anton%7CArchivo+Black%7CArchivo+Narrow:600,700&amp;display=swap">
+<!-- The page loader's own styles come first, and the fonts below do not hold up painting, so it is on the first paint. -->
+<style>
+html { background: #0b0b0b; }
+#loader { position: fixed; z-index: 50; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: #e60012; }
+#loader.gone { display: none; }
+#loader .slash { position: absolute; top: 34%; left: -10%; width: 120%; height: 32%; background: #0b0b0b; border-top: 8px solid #fff; border-bottom: 8px solid #fff; -webkit-transform: skewY(-9deg); transform: skewY(-9deg); }
+#loader .star { position: absolute; top: 50%; left: 50%; width: 360px; height: 360px; margin: -180px 0 0 -180px; -webkit-animation: pl-spin 2.4s linear infinite; animation: pl-spin 2.4s linear infinite; }
+#loader .word { position: absolute; top: 50%; left: 50%; width: 400px; height: 110px; margin: -55px 0 0 -200px; background: #0b0b0b; border: 5px solid #fff; box-sizing: border-box; color: #fff; text-align: center; font: normal 72px/100px Anton, Impact, "HelveticaNeue-CondensedBlack", "Arial Narrow", sans-serif; letter-spacing: 4px; -webkit-animation: pl-beat 0.8s ease-in-out infinite; animation: pl-beat 0.8s ease-in-out infinite; }
+@-webkit-keyframes pl-spin { to { -webkit-transform: rotate(360deg); } }
+@keyframes pl-spin { to { transform: rotate(360deg); } }
+@-webkit-keyframes pl-beat { 0%, 100% { -webkit-transform: skewX(-10deg) rotate(-4deg); } 50% { -webkit-transform: skewX(-10deg) rotate(-4deg) scale(1.08); } }
+@keyframes pl-beat { 0%, 100% { transform: skewX(-10deg) rotate(-4deg); } 50% { transform: skewX(-10deg) rotate(-4deg) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) {
+  #loader .star { -webkit-animation: none; animation: none; }
+  #loader .word { -webkit-animation: none; animation: none; -webkit-transform: skewX(-10deg) rotate(-4deg); transform: skewX(-10deg) rotate(-4deg); }
+}
+</style>
+<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css?family=Anton%7CArchivo+Black%7CArchivo+Narrow:600,700&amp;display=swap">
 <style>
 :root { --red: #e60012; --black: #0b0b0b; --white: #fff; --paper: #f4f1ea; --youtube: #ff0033; --kick: #53fc18; --amber: #ffb000; }
 html, body { margin: 0; height: 100%; background: var(--black); color: var(--paper); overflow: hidden; }
@@ -132,6 +149,34 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 .emote { height: 28px; vertical-align: middle; }
 #empty { color: #666; font-size: 18px; padding: 10px 0; }
 #icons { display: none; }
+/* Widget loader: four bars beside a panel's title. A reload ("late") only shows once it takes over a quarter second. */
+.wl { display: inline-block; visibility: hidden; height: 22px; margin-left: 16px; vertical-align: top; white-space: nowrap; }
+.wl.on { visibility: visible; }
+.wl.late { -webkit-animation: wl-late 0.25s step-end; animation: wl-late 0.25s step-end; }
+.wl i { display: inline-block; width: 9px; height: 22px; margin-right: 5px; background: #ff2a3a; -webkit-transform: skewX(-10deg) scaleY(0.3); transform: skewX(-10deg) scaleY(0.3); }
+.wl.on i { -webkit-animation: wl-bar 0.9s ease-in-out infinite; animation: wl-bar 0.9s ease-in-out infinite; }
+.wl i:nth-child(2) { -webkit-animation-delay: 0.12s !important; animation-delay: 0.12s !important; }
+.wl i:nth-child(3) { -webkit-animation-delay: 0.24s !important; animation-delay: 0.24s !important; }
+.wl i:nth-child(4) { -webkit-animation-delay: 0.36s !important; animation-delay: 0.36s !important; }
+.upnext { position: relative; }
+.upnext .wl { position: absolute; top: 10px; right: 12px; }
+@-webkit-keyframes wl-late { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes wl-late { from { visibility: hidden; } to { visibility: visible; } }
+@-webkit-keyframes wl-bar { 0%, 60%, 100% { -webkit-transform: skewX(-10deg) scaleY(0.3); } 30% { -webkit-transform: skewX(-10deg) scaleY(1); } }
+@keyframes wl-bar { 0%, 60%, 100% { transform: skewX(-10deg) scaleY(0.3); } 30% { transform: skewX(-10deg) scaleY(1); } }
+/* A tapped button is striped until its answer is in; the rest of its group fades and takes no taps. */
+.working button { opacity: 0.35; pointer-events: none; }
+.working button.busy { opacity: 1; color: var(--white) !important; }
+.working button.busy::before {
+  background-image: repeating-linear-gradient(135deg, #e60012 0, #e60012 10px, #5c0008 10px, #5c0008 20px) !important;
+  background-size: 28.28px 28.28px !important; -webkit-animation: busy 0.5s linear infinite; animation: busy 0.5s linear infinite;
+}
+@-webkit-keyframes busy { from { background-position: 0 0; } to { background-position: 28.28px 0; } }
+@keyframes busy { from { background-position: 0 0; } to { background-position: 28.28px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .wl.on i { -webkit-animation: none; animation: none; -webkit-transform: skewX(-10deg) scaleY(0.7); transform: skewX(-10deg) scaleY(0.7); }
+  .working button.busy::before { -webkit-animation: none; animation: none; }
+}
 @media (orientation: portrait) {
   #tabs button { font-size: 15px; }
   #plats .card > .head { padding: 0 6px; font-size: 14px; }
@@ -150,13 +195,14 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 </style>
 </head>
 <body class="stale">
+<div id="loader" role="status"><div class="slash"></div><svg class="star" viewBox="-100 -100 200 200"><path d="M0-98L22-34L88-52L48 2L94 50L28 42L10 98L-18 44L-82 66L-50 10L-98-28L-32-28Z" fill="#fff"/><path d="M0-78L18-26L70-40L38 2L74 40L22 33L8 78L-14 34L-65 52L-39 8L-78-22L-26-22Z" fill="#0b0b0b"/></svg><div class="word">LOADING</div></div>
 <div id="tabs">
   <button id="tab-wrap">Live</button><button id="tab-tunes">Music &amp; Games<span id="gamesdot"></span></button><button id="tab-channel">Channel &amp; Claude</button>
 </div>
 <div id="wrap" class="page">
   <section id="stats">
-    <div class="bar"><div class="title head"><span>Rig</span></div><div class="spacer"></div><div id="clock" class="head"></div></div>
-    <div id="pcerr">Waiting for the PC&hellip;</div>
+    <div class="bar"><div class="title head"><span>Rig</span></div><span class="wl on" id="wl-rig" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span><div class="spacer"></div><div id="clock" class="head"></div></div>
+    <div id="pcerr"></div>
     <div id="tiles">
       <div class="row">
         <div class="tile" id="t-cpuload"><div class="label head">CPU load</div><div class="value"><span class="v">&ndash;</span><span class="unit">%</span></div><div class="meter"><div></div></div><div class="sub"></div><div class="range"></div></div>
@@ -174,20 +220,20 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     <div id="strip"></div>
   </section>
   <section id="chat">
-    <div class="bar"><div class="title head"><span>Chat</span></div><div id="dot"></div></div>
-    <div id="list"><div id="empty">No messages yet.</div></div>
+    <div class="bar"><div class="title head"><span>Chat</span></div><span class="wl on" id="wl-chat" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span><div id="dot"></div></div>
+    <div id="list"><div id="empty"></div></div>
   </section>
 </div>
 <div id="tunes" class="page">
-  <div class="bar"><div class="title head"><span>Games</span></div></div>
+  <div class="bar"><div class="title head"><span>Games</span></div><span class="wl on" id="wl-games" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>
   <!-- Bets & dares controls, filled in by the last script. -->
   <div id="games"><div id="g-body"></div><div class="msg" id="g-msg"></div></div>
-  <div class="bar"><div class="title head"><span>Music</span></div></div>
+  <div class="bar"><div class="title head"><span>Music</span></div><span class="wl on" id="wl-music" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>
   <div class="card">
     <div id="m-now">
       <div id="m-cover"></div>
       <div id="m-info">
-        <div id="m-title">Nothing playing</div>
+        <div id="m-title"></div>
         <div id="m-artist"></div>
         <div id="m-by"></div>
         <div class="track"><div id="m-bar"></div></div>
@@ -203,19 +249,19 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     </div>
     <div id="m-msg"></div>
   </div>
-  <div class="card"><div class="small head">Up next</div><div id="m-queue"></div></div>
+  <div class="card upnext"><span class="wl on" id="wl-queue" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span><div class="small head">Up next</div><div id="m-queue"></div></div>
 </div>
 <div id="channel" class="page">
-  <div class="bar"><div class="title head"><span>Channel</span></div></div>
+  <div class="bar"><div class="title head"><span>Channel</span></div><span class="wl on" id="wl-channel" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>
   <div id="plats">
     <div class="card" id="p-twitch"><div class="head">Twitch followers</div><div class="big">&ndash;</div><div class="change"></div><div class="viewers"></div></div>
     <div class="card" id="p-youtube"><div class="head">YouTube subs</div><div class="big">&ndash;</div><div class="change"></div><div class="viewers"></div></div>
     <div class="card" id="p-kick"><div class="head">Kick followers</div><div class="big">&ndash;</div><div class="change"></div><div class="viewers"></div></div>
   </div>
   <div class="small">YouTube rounds its subscriber count, so small changes there do not show.</div>
-  <div class="card" id="goalcard"><div id="goaltext">No follower goal set</div><div class="track"><div id="goalbar"></div></div></div>
-  <div class="bar"><div class="title head"><span>Claude</span></div></div>
-  <div id="claude"><div class="small" id="c-age">Nothing received from the PC yet.</div><div id="roles"></div></div>
+  <div class="card" id="goalcard"><div id="goaltext"></div><div class="track"><div id="goalbar"></div></div></div>
+  <div class="bar"><div class="title head"><span>Claude</span></div><span class="wl on" id="wl-claude" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>
+  <div id="claude"><div class="small" id="c-age"></div><div id="roles"></div></div>
 </div>
 <div id="icons">
   <svg id="i-twitch" viewBox="0 0 24 24"><path d="M4.3 2L3 5.3v13.4h4.6V22h2.6l3.3-3.3h3.9L22 14V2H4.3zm15.8 11.1l-2.9 2.9h-4.6l-2.5 2.5V16H6.2V3.9h13.9v9.2zM16.5 7.2v5.1h-1.9V7.2h1.9zm-5.1 0v5.1H9.5V7.2h1.9z"/></svg>
@@ -226,12 +272,31 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 <script>
 (function () {
   "use strict";
-  var STALE_MS = 6000, MAX_LINES = 150;
-  var lastStats = 0, lastError = "Waiting for the PC…", since = "";
+  var STALE_MS = 6000, MAX_LINES = 150, LOADER_MS = 10000;
+  var lastStats = 0, lastError = "", since = "";
+  var started = false, got = false, waiting = Object.create(null), inFlight = Object.create(null);
   var list = document.getElementById("list");
 
   function el(id) { return document.getElementById(id); }
   function num(v) { return typeof v === "number" && isFinite(v); }
+
+  // ---- Loading ----
+  // The page loader goes once the scripts have run and something answered, or after LOADER_MS whatever happened.
+  function hideLoader() { el("loader").className = "gone"; }
+  function loaded() { got = true; if (started) hideLoader(); }
+  function ready() { started = true; if (got) hideLoader(); }
+  setTimeout(function () {
+    hideLoader();
+    if (!lastStats && !lastError) { lastError = "No data from the PC"; tick(); }
+  }, LOADER_MS);
+  // Widget loaders: wait() is for a panel with no data yet (the page starts with all of them on), load() counts its
+  // requests in flight.
+  function paintLoader(id) {
+    el("wl-" + id).className = waiting[id] !== false ? "wl on" : inFlight[id] > 0 ? "wl on late" : "wl";
+  }
+  function wait(id, on) { if (waiting[id] !== on) { waiting[id] = on; paintLoader(id); } }
+  function load(id, by) { inFlight[id] = (inFlight[id] || 0) + by; paintLoader(id); }
+
   function fixed(v, d) { return num(v) ? v.toFixed(d) : "–"; }
   function level(v, warn, hot) { return !num(v) ? "" : v >= hot ? "hot" : v >= warn ? "warn" : ""; }
   function worse(a, b) { return a === "hot" || b === "hot" ? "hot" : a || b; }
@@ -262,6 +327,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
 
   function renderStats(s) {
+    wait("rig", false);
     if (!s.ok) { lastError = s.error || "PC stats unavailable"; lastStats = 0; tick(); return; }
     lastStats = Date.now();
     var cpu = s.cpu || {}, gpu = s.gpu || {}, ram = s.ram || {}, sum = s.summary || {};
@@ -369,11 +435,11 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
       try {
         mine = ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/widgets?widget=" + tag);
       } catch (err) { retry(); return; }
-      ws.onopen = function () { delay = 1000; if (onState) onState(true); };
+      ws.onopen = function () { delay = 1000; loaded(); if (onState) onState(true); };
       ws.onmessage = function (ev) {
         var m;
         try { m = JSON.parse(ev.data); } catch (err) { return; }
-        if (m && typeof m === "object") onMessage(m);
+        if (m && typeof m === "object") { loaded(); onMessage(m); }
       };
       ws.onclose = function () { if (mine !== ws) return; ws = null; if (onState) onState(false); retry(); };
     }
@@ -383,12 +449,21 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     return { start: start, stop: stop };
   }
 
-  connect("pcstats", function (m) { if (m.type === "pc_stats") renderStats(m); });
+  connect("pcstats", function (m) { if (m.type === "pc_stats") renderStats(m); },
+    function (on) {
+      if (on) return;
+      wait("rig", true);
+      if (!lastStats && !lastError) { lastError = "Can't reach the Mac Mini, trying again"; tick(); }
+    });
   connect("chat", function (m) { if (m.type === "chat_message") addChat(m); },
-    function (on) { el("dot").className = on ? "on" : ""; });
+    function (on) {
+      el("dot").className = on ? "on" : "";
+      wait("chat", !on);
+      if (on && el("empty")) el("empty").textContent = "No messages yet.";
+    });
   setInterval(tick, 1000);
   tick();
-  window.desk = { stats: renderStats, chat: addChat, connect: connect };  // also for the screenshot harness
+  window.desk = { stats: renderStats, chat: addChat, connect: connect, wait: wait, load: load, loaded: loaded, ready: ready };  // also for the screenshot harness
 })();
 </script>
 <!-- Tabs, music, channel and Claude usage. Server text only ever goes in through textContent. -->
@@ -396,7 +471,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 (function () {
   "use strict";
   var TAB_KEY = "deskTab", PAGES = ["wrap", "tunes", "channel"], CLAUDE_OLD_MS = 20 * 60000;
-  var tab = "", spotify = null, song = null, songAt = 0, songName = "", usage = null, usageAt = 0;
+  var tab = "", spotify = null, song = null, songAt = 0, songName = "", songTimer = null, usage = null, usageAt = 0;
   var PLAY = "M6 4v16l14-8z", PAUSE = "M5 4h5v16H5zM14 4h5v16h-5z";
   var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -431,7 +506,12 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     if (name === "wrap") el("list").scrollTop = el("list").scrollHeight;
     // Spotify is asked what is playing only while something listens, so the socket is open only on its tab.
     if (name === "tunes") {
-      if (spotify) spotify.start(); else spotify = window.desk.connect("spotify", onSong);
+      window.desk.wait("music", true);
+      // With no Spotify connected the backend sends nothing at all, so this wait has an end.
+      clearTimeout(songTimer);
+      songTimer = setTimeout(function () { if (song) window.desk.wait("music", false); else onSong({ type: "now_playing" }); }, 10000);
+      if (spotify) spotify.start();
+      else spotify = window.desk.connect("spotify", onSong, function (on) { if (!on) window.desk.wait("music", true); });
       loadQueue();
     } else if (spotify) spotify.stop();
     if (name === "channel") loadUsage();
@@ -441,6 +521,8 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   // ---- Music ----
   function onSong(m) {
     if (m.type !== "now_playing") return;
+    clearTimeout(songTimer);
+    window.desk.wait("music", false);
     var t = m.track || null, name = t ? t.title + "|" + t.artists : "", art = t ? t.album_art_large || t.album_art : "";
     song = t ? m : null; songAt = Date.now();
     el("m-title").textContent = t ? t.title : "Nothing playing";
@@ -460,7 +542,9 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
   function loadQueue() {
     if (tab !== "tunes") return;
+    window.desk.load("queue", 1);
     ask("GET", "spotify/queue", null, function (status, out) {
+      window.desk.load("queue", -1); window.desk.wait("queue", false);
       var box = el("m-queue"), q = out && out.queue, i;
       clear(box);
       if (status !== 200 || !q) { add(box, "div", "small", (out && out.reason) || "Queue not available"); return; }
@@ -472,35 +556,38 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     });
   }
   var sending = false;
-  function control(path, data) {
+  function control(btn, path, data) {
     if (sending) return;
     sending = true;
+    btn.className = btn.className + " busy"; el("m-buttons").className = "working";
     el("m-msg").textContent = "…";
     ask("POST", "spotify/" + path, data, function (status, out) {
       sending = false;
+      btn.className = btn.className.replace(" busy", ""); el("m-buttons").className = "";
       el("m-msg").textContent = status !== 200 ? (out && out.reason) || "Failed (" + status + ")" :
         out && num(out.volume) ? "Volume " + out.volume + "%" : "";
     });
   }
-  el("m-previous").onclick = function () { control("previous"); };
-  el("m-next").onclick = function () { control("next"); };
-  el("m-toggle").onclick = function () { control(song && song.playing ? "pause" : "play"); };
-  el("m-down").onclick = function () { control("volume", { delta: -5 }); };
-  el("m-up").onclick = function () { control("volume", { delta: 5 }); };
+  el("m-previous").onclick = function () { control(this, "previous"); };
+  el("m-next").onclick = function () { control(this, "next"); };
+  el("m-toggle").onclick = function () { control(this, song && song.playing ? "pause" : "play"); };
+  el("m-down").onclick = function () { control(this, "volume", { delta: -5 }); };
+  el("m-up").onclick = function () { control(this, "volume", { delta: 5 }); };
 
   // ---- Channel ----
   function platform(id, count, viewers, g) {
-    var box = el(id), change = box.querySelector(".change"), away;
+    var box = el(id), change = box.querySelector(".change"), midnight = new Date().setHours(0, 0, 0, 0) / 1000;
     box.querySelector(".big").textContent = num(count) ? commas(count) : "–";
     box.querySelector(".viewers").textContent = (num(viewers) ? commas(viewers) : "–") + " watching";
-    change.className = "change" + (g && g.change_24h > 0 ? " up" : g && g.change_24h < 0 ? " down" : "");
-    if (!g || !num(g.change_24h)) { change.textContent = "No history yet"; return; }
-    away = Math.abs(Date.now() / 1000 - g.since - 86400);
-    change.textContent = (g.change_24h > 0 ? "+" : "") + commas(g.change_24h) +
-      (away < 3600 ? " in 24 h" : " since " + when(g.since));
+    change.className = "change" + (g && g.change_today > 0 ? " up" : g && g.change_today < 0 ? " down" : "");
+    if (!g || !num(g.change_today)) { change.textContent = "No history yet"; return; }
+    // "today" when compared with yesterday's last count; after a longer gap, or history from today only, the time.
+    change.textContent = (g.change_today > 0 ? "+" : "") + commas(g.change_today) +
+      (g.since <= midnight && g.since >= midnight - 86400 ? " today" : " since " + when(g.since));
   }
   function onStats(m) {
     if (m.type !== "stream_stats") return;
+    window.desk.wait("channel", false);
     var t = m.twitch || {}, y = m.youtube || {}, k = m.kick || {}, g = m.growth || {}, goal = m.goal || {};
     platform("p-twitch", t.followers, t.viewers, g.twitch);
     platform("p-youtube", y.subscribers, y.viewers, g.youtube);
@@ -551,7 +638,9 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     renderUsage(); usageAge();
   }
   function loadUsage() {
+    window.desk.load("claude", 1);
     ask("GET", "claude-usage", null, function (status, out) {
+      window.desk.load("claude", -1); window.desk.wait("claude", false);
       if (status === 200 && out && out.usage) onUsage(out.usage);
       else if (status !== 200 && !usage) el("c-age").textContent = (out && out.reason) || "Claude usage not available";
       else if (!usage) el("c-age").textContent = "Nothing received from the PC yet.";
@@ -559,7 +648,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
 
   PAGES.forEach(function (p) { el("tab-" + p).onclick = function () { show(p); }; });
-  window.desk.connect("stats", onStats);
+  window.desk.connect("stats", onStats, function (on) { if (!on) window.desk.wait("channel", true); });
   // This socket is public, so it only says "changed". The numbers come from the keyed GET.
   window.desk.connect("claude", function (m) { if (m.type === "claude_usage_changed") loadUsage(); }, function (on) { if (on) loadUsage(); });
   setInterval(function () { if (tab === "tunes") progress(); usageAge(); }, 1000);
@@ -570,6 +659,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     try { saved = localStorage.getItem(TAB_KEY); } catch (err) { saved = ""; }
     show(PAGES.indexOf(saved) >= 0 ? saved : "wrap");
     loadUsage();
+    window.desk.ready();
   };
   window.desk.song = onSong; window.desk.channel = onStats; window.desk.claude = onUsage; window.desk.show = show;  // screenshot harness
 })();
@@ -596,7 +686,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 <script>
 (function () {
   "use strict";
-  var KEY_NAME = "deskControlKey", key = "", busy = false, armed = null, armTimer = null, last = null;
+  var KEY_NAME = "deskControlKey", key = "", busy = false, armed = null, armTimer = null, last = null, tapped = null;
   // The key arrives once as /desk#key=<key> or is typed into the "Enter desk key" button. It never stays in the
   // address (history, screenshots), and the home-screen app has its own storage, so the button is how it gets one.
   function hashKey() {
@@ -620,6 +710,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   window.addEventListener("hashchange", function () { if (hashKey()) location.reload(); });
 
   function askKey(note) {
+    window.desk.wait("games", false);
     var g = document.getElementById("games"), b = document.getElementById("g-body"), btn = document.createElement("button");
     btn.className = "quiet"; btn.textContent = "Enter desk key";
     btn.onclick = function () {
@@ -642,12 +733,14 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   function request(method, path, data, done) {
     var x = new XMLHttpRequest();
     x.open(method, "/api/desk/" + path, true);
+    x.timeout = 15000;  // ends as status 0, so a lost answer never leaves a button busy
     x.setRequestHeader("X-Desk-Key", key);
     if (data) x.setRequestHeader("Content-Type", "application/json");
     x.onreadystatechange = function () {
       if (x.readyState !== 4) return;
       var out = null;
       try { out = JSON.parse(x.responseText); } catch (err) { out = null; }
+      if (x.status === 200) window.desk.loaded();
       done(x.status, out);
     };
     x.send(data ? JSON.stringify(data) : null);
@@ -657,10 +750,14 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   function act(path, data) {
     if (busy) return;
     busy = true; msg.textContent = "…";
+    var btn = tapped;
+    btn.className = btn.className + " busy"; body.className = "working";
     request("POST", path, data, function (status, out) {
       busy = false;
+      btn.className = btn.className.replace(" busy", ""); body.className = "";
       msg.textContent = status === 200 ? "" : (out && out.reason) || ("Failed (" + status + ")");
       armed = null;
+      render(last);
       poll();
     });
   }
@@ -678,7 +775,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   function text(tag, cls, t) { var e = document.createElement(tag); if (cls) e.className = cls; e.textContent = t; return e; }
   function button(label, cls, onTap) {
     var b = text("button", cls || "", label);
-    b.addEventListener("click", onTap);
+    b.addEventListener("click", function () { if (busy) return; tapped = b; onTap(); });
     return b;
   }
   function confirmButton(id, label, armedLabel, cls, run) {
@@ -735,7 +832,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
 
   function render(state) {
-    if (!state) return;
+    if (!state || busy) return;  // a redraw would lose the busy button
     var out = document.createDocumentFragment(), bets = state.bets || {}, dares = state.dares || {};
     if (dares.current) renderDare(dares.current, out);
     if (bets.active) renderBet(bets.active, out);
@@ -752,8 +849,19 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
 
   var refused = false;  // the button is drawn once, not again on every poll while it is still refused
+  var failed = false;
   function poll() {
+    window.desk.load("games", 1);
     request("GET", "minigames", null, function (status, out) {
+      window.desk.load("games", -1);
+      if (status !== 200 && status !== 403 && !last) {  // keeps waiting, but says why
+        if (!msg.textContent) { failed = true; msg.textContent = "Games not available (" + status + "), trying again"; }
+        games.style.display = "block";
+        return;
+      }
+      window.desk.wait("games", false);
+      if (failed) msg.textContent = "";
+      failed = false;
       // last/armed cleared too: the arm timer calls render(last), which would draw stale controls back over the button.
       if (status === 403) { last = null; armed = null; dot(null); if (!refused) askKey("Desk key refused: enter it again"); refused = true; return; }
       if (refused) msg.textContent = "";  // the key works again (fixed in Settings): drop the refusal note
