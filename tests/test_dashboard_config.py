@@ -91,6 +91,18 @@ async def test_put_of_the_whole_object_with_unchanged_comments_saves_only_the_ch
 
 
 @pytest.mark.asyncio
+async def test_put_refuses_a_desk_key_the_desk_panel_would_refuse(saved):
+    c = await _client()
+    try:
+        r = await c.put("/api/config", json={"desk_control_key": "best", "http_port": 9000})
+        body = await r.json()
+        assert r.status == 400 and body["field"] == "desk_control_key" and "12 characters" in body["error"]
+        assert config.get("desk_control_key") is None and config.get("http_port") == 8765 and not saved
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
 async def test_saving_the_goal_pushes_it_to_the_overlay_now(saved, monkeypatch):
     from stream import stream_stats
     pushes = []

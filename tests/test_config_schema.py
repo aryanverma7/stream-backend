@@ -4,7 +4,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.config_schema import (FIELD_TYPES, FIELDS, SECRET_MASK, SECTIONS, masked, with_needed,
+import pytest
+
+from core.config_schema import (FIELD_TYPES, FIELDS, SECRET_MASK, SECTIONS, config_problems, masked, with_needed,
                            schema_for, validate_update)
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.json"
@@ -87,7 +89,7 @@ def test_nan_and_infinity_are_refused():
 
 
 def test_http_port_must_be_a_whole_number_in_range():
-    for bad in (80, 70000, 8765.5):
+    for bad in (0, 70000, 8765.5):
         assert validate_update({"http_port": bad}, {"http_port": 8765}) is not None, bad
     assert validate_update({"http_port": 8080}, {"http_port": 8765}) is None
 
@@ -104,3 +106,99 @@ def test_discord_user_ids_must_be_numeric_and_are_stored_cleaned():
                 "\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18"):  # full-width digits
         err = validate_update({"streamer_discord_user_id": bad}, {})
         assert err and err[0] == "streamer_discord_user_id" and "Copy User ID" in err[1], bad
+
+
+# ---------- rules on save ----------
+
+_UC = "UC" + "a" * 22
+
+
+def _preset(**extra):
+    return {"x": {"question": "q", "options": ["a", "b"], **extra}}
+
+
+@pytest.mark.parametrize("key, bad, good, says", [
+    ("desk_control_key", "best", "abcdef123456", "at least 12 characters"),  # min_length
+    ("desk_control_key", "abcdef 123456", "", "no spaces"),
+    ("desk_control_key", "abcdef#123456", "", "#"),
+    ("desk_control_key", "abcdef&123456", "", "&"),
+    ("ocr_agent_secret", "short", "abcdef123456", "at least 12"),
+    ("gta_ocr_mode", "on", "act", "off, log, act"),  # choices
+    ("riot_region", "asia", "ap", "latam"),
+    ("pc_stats_url", "192.168.1.20:8085/data.json", "http://192.168.1.20:8085/data.json", "http://"),  # pattern
+    ("streamerbot_ws_url", "http://192.168.1.20:8080/", "ws://192.168.1.20:8080/", "ws://"),
+    ("streamerbot_ws_url", "ws://localhost:8080/", "wss://pc.lan:8080", "localhost"),
+    ("streamerbot_ws_url", "ws://127.0.0.1:8080/", "", "localhost"),
+    ("public_base_url", "https://hub.example.com/", "https://hub.example.com", "no / at the end"),
+    ("spotify_redirect_uri", "https://x.org/callback", "https://x.org/auth/spotify/callback", "/auth/spotify/callback"),
+    ("discord_webhook_url", "https://discord.gg/abc", "https://discord.com/api/webhooks/123/a-B_c", "webhook"),
+    ("twitch_channel", "https://twitch.tv/me", "me_1", "not a link"),
+    ("youtube_channel_id", "@me", _UC, "UC"),
+    ("editor_google_email", "someone", "a@b.co", "email"),
+    ("henrik_api_key", "HDEV-1 ", "HDEV-1", "spaces"),
+    ("cloudbot_reply_usernames", ["id:abc"], ["cloudbot", "id:" + _UC, "kick:bot-1"], "id:UC"),  # item_pattern
+    ("minigame_controller_users", ["youtube:Some Name"], ["mod", "youtube:" + _UC], "channel id"),
+    ("dare_blocked_words", ["f**k"], ["bad", "two words"], "plain word"),
+    ("ocr_workers", 0, 1, "1"),  # numbers
+    ("http_port", 65536, 1, "65535"),
+    ("roulette_trigger_cost", 1.5, 500, "whole number"),
+    ("youtube_video_ids", ["https://youtube.com/@me"], ["https://youtu.be/abcdefghijk?t=1", "abcdefghijk"], "YouTube"),
+    ("roulette_weapon_base_costs", {"vandel": 50}, {"vandal": 50}, "not a weapon"),
+    ("roulette_weapon_base_costs", {"vandal": "50"}, {}, "whole number"),
+    ("roulette_pistol_weapons", ["glock"], ["Ghost"], "not a weapon"),
+    ("roulette_agent_ability_costs", {"jett": "x"}, {"jett": 900}, "number"),
+    ("roulette_agent_command_users", "me", ["me", "youtube:My Name"], "list"),
+    ("roulette_agent_command_users", ["@me"], None, "without @"),
+    ("streamerbot_subscribe_events", {"Twitch": 3}, {"Twitch": ["Follow"], "Kick": "Follow"}, "event names"),
+    ("bet_presets", ["x"], None, "presets by name"),
+    ("bet_presets", _preset(options=["yes"]), _preset(), "2 to 4"),
+    ("bet_presets", _preset(counter={"line": "x"}), _preset(counter={"line": 2.5, "over": "a", "under": "b"}), "counter"),
+    ("bet_presets", _preset(auto={"wastd": "a"}), _preset(auto={"wasted": "a"}), "auto"),
+    ("bet_viewer_presets", ["nope"], ["win"], "not a preset"),
+    ("gta_ocr_keywords", {"wastd": ["WASTED"]}, {"wasted": ["WASTED"], "busted": []}, "not an event"),
+    ("gta_ocr_keywords", {"wasted": ["123"]}, {"wasted": "WASTED"}, "letters"),
+])
+def test_a_value_the_code_would_not_accept_is_refused(key, bad, good, says):
+    err = validate_update({key: bad}, {})
+    assert err and err[0] == key and says in err[1], err
+    assert validate_update({key: good}, {}) is None
+    if FIELDS[key]["type"] != "number":
+        assert validate_update({key: type(bad)()}, {}) is None  # empty stays "off"
+
+
+def test_the_built_in_bet_presets_pass_their_own_rule():
+    from stream import bets
+    assert validate_update({"bet_presets": bets.DEFAULT_PRESETS}, {}) is None
+
+
+def test_stake_limits_are_checked_against_the_stored_ones():
+    data = {"bet_min_stake": 10, "bet_max_stake": 5000}
+    assert validate_update({"bet_min_stake": 6000}, data) == (
+        "bet_min_stake", 'Must not be more than "Largest bet" (5000)')
+    assert validate_update({"bet_max_stake": 5}, data)[0] == "bet_max_stake"
+    assert validate_update({"bet_min_stake": 6000, "bet_max_stake": 9000}, data) is None
+    assert validate_update({"bet_viewer_open_min_stake": 6000}, data)[0] == "bet_viewer_open_min_stake"
+
+
+def test_an_old_bad_value_never_blocks_an_unrelated_save_but_is_reported():
+    data = {"desk_control_key": "best", "bet_min_stake": 9000, "bet_max_stake": 5000, "public_base_url": None}
+    assert validate_update({"greeter_message": "hi"}, data) is None
+    problems = {p["key"]: p["message"] for p in config_problems(data)}
+    assert set(problems) == {"desk_control_key", "bet_min_stake"}
+    assert "12 characters" in problems["desk_control_key"] and "best" not in problems["desk_control_key"]
+
+
+def test_config_problems_survives_values_of_the_wrong_type():
+    for junk in (3, True, "x", ["x"], [3], {"a": [1]}, {"a": {"b": 1}}, {"a": {"options": [1], "question": 2}},
+                 float("nan")):
+        assert config_problems({k: junk for k in FIELDS})
+
+
+def test_the_example_config_follows_its_own_rules():
+    assert config_problems(json.loads(EXAMPLE.read_text())) == []
+
+
+def test_the_schema_carries_the_rules_as_plain_json():
+    f = json.loads(json.dumps(schema_for({k: "" for k in FIELDS})))["fields"]
+    assert f["desk_control_key"]["min_length"] == 12 and f["gta_ocr_mode"]["choices"] == ["off", "log", "act"]
+    assert "item_pattern" in f["cloudbot_reply_usernames"]

@@ -42,7 +42,7 @@ def clean_discord_id(value) -> "str | None":
 _SB, _PT, _RL, _OC, _SP, _RK, _GR, _DL, _TY, _BR, _LS, _ED, _FG, _DP, _MG = SECTIONS[:15]
 _ROWS = {
     "http_host": (_LS, "text", "Listen address", "Network address the backend binds to; 0.0.0.0 means every interface."),
-    "http_port": (_LS, "number", "Listen port", "TCP port the backend serves on. Restart to apply.", {"integer": True, "min": 1024, "max": 65535}),
+    "http_port": (_LS, "number", "Listen port", "TCP port the backend serves on. Restart to apply."),
     "streamerbot_ws_url": (_SB, "text", "WebSocket URL", "Streamer.bot WebSocket address; must be the gaming PC's LAN address, not localhost.", {"needed": True}),
     "streamerbot_ws_password": (_SB, "secret", "WebSocket password", "Password for Streamer.bot's WebSocket authentication.", {"needed": True}),
     "streamerbot_send_as_bot": (_SB, "bool", "Send chat as bot", "Send chat replies from the bot account instead of the broadcaster."),
@@ -80,7 +80,7 @@ _ROWS = {
     "roulette_agent_ability_costs": (_RL, "table", "Agent ability costs", "Credits to reserve for each agent's abilities."),
     "forced_buy_queued_duration_seconds": (_RL, "number", "Forced-buy queued badge", "How long the forced-buy badge shows as queued.", {"unit": "seconds"}),
     "forced_buy_active_duration_seconds": (_RL, "number", "Forced-buy active badge", "How long the forced-buy badge stays active.", {"unit": "seconds"}),
-    "ocr_agent_secret": (_OC, "secret", "Agent shared secret", "Secret the gaming PC agent sends with credit readings and heartbeats.", {"needed": True}),
+    "ocr_agent_secret": (_OC, "secret", "Agent shared secret", "Secret the gaming PC agent sends with credit readings and heartbeats. At least 12 characters, no spaces; the gaming PC's agent_config.json must hold the same value.", {"needed": True}),
     "ocr_workers": (_OC, "number", "OCR workers", "Parallel Tesseract workers; restart to apply.", {"min": 1}),
     "ocr_reading_max_age_seconds": (_OC, "number", "Reading max age", "Backstop after which a credit reading is discarded.", {"unit": "seconds"}),
     "github_client_id": (_LS, "text", "GitHub client ID", "Client ID of the GitHub OAuth app used for admin login.", {"needed": True}),
@@ -99,7 +99,7 @@ _ROWS = {
     "discord_bot_token": (_ED, "secret", "Discord bot token", "The bot token from the Discord Developer Portal, used to send DMs.", {"needed": "discord_notifications_enabled"}),
     "streamer_discord_user_id": (_ED, "text", "Streamer Discord user ID", "The streamer's Discord user ID, for new-version DMs.", {"needed": "discord_notifications_enabled"}),
     "discord_notifications_enabled": (_ED, "bool", "Discord notifications", "Send Discord DMs; the bell works either way."),
-    "public_base_url": (_LS, "text", "Public URL", "Public address of this backend, used for the tunnel health check.", {"needed": True}),
+    "public_base_url": (_LS, "text", "Public URL", "Public https address of this backend, no / at the end; used for logins and the tunnel health check.", {"needed": True}),
     "spotify_client_id": (_SP, "text", "Client ID", "Client ID of the Spotify app.", {"needed": "spotify_song_requests_enabled"}),
     "spotify_client_secret": (_SP, "secret", "Client secret", "Client secret of the Spotify app.", {"needed": "spotify_song_requests_enabled"}),
     "spotify_refresh_token": (_SP, "secret", "Refresh token", "Spotify refresh token, written by the Connect flow.", {"needed": "spotify_song_requests_enabled"}),
@@ -113,8 +113,8 @@ _ROWS = {
     "break_default_minutes": (_BR, "number", "Default break length", "Break length preselected on the dashboard.", {"unit": "minutes", "min": 1}),
     "riot_name": (_RK, "text", "Riot name", "Riot ID name used for rank lookups.", {"needed": True}),
     "riot_tag": (_RK, "text", "Riot tag", "Riot ID tag, the part after the #.", {"needed": True}),
-    "riot_region": (_RK, "text", "Region", "Valorant region for rank lookups, such as ap or eu."),
-    "riot_platform": (_RK, "text", "Platform", "Valorant platform for rank lookups, such as pc."),
+    "riot_region": (_RK, "text", "Region", "Valorant region for rank lookups: eu, na, latam, br, ap or kr."),
+    "riot_platform": (_RK, "text", "Platform", "Valorant platform for rank lookups: pc or console."),
     "henrik_api_key": (_RK, "secret", "HenrikDev API key", "Key for the HenrikDev rank API.", {"needed": True}),
     "rank_cache_seconds": (_RK, "number", "Rank cache time", "How long a fetched rank is reused.", {"unit": "seconds"}),
     "greeter_enabled": (_GR, "bool", "Greeter", "Welcome first-time chatters with the Discord invite."),
@@ -158,7 +158,7 @@ _ROWS = {
     "deadlock_ocr_mode": (_MG, "text", "Deadlock screen reading", "off, log or act. While a `win` bet is open the PC agent reads VICTORY / DEFEAT off the Deadlock screen. log only records what it saw (frames in logs/gta-ocr/); act settles the bet. Start with log."),
     "gta_ocr_keywords": (_MG, "json", "GTA screen words", "What counts as each screen event: {\"wasted\": [\"WASTED\"], \"busted\": [\"BUSTED\"], \"failed\": [\"MISSION FAILED\", \"FAILED\"], \"passed\": [\"MISSION PASSED\", \"PASSED\"], \"victory\": [\"VICTORY\"], \"defeat\": [\"DEFEAT\"]}. Whole words, any case; only the events you list change."),
     "gta_ocr_debounce_seconds": (_MG, "number", "GTA event gap", "One event per this many seconds, since a banner stays on screen for several frames.", {"unit": "seconds", "min": 1}),
-    "desk_control_key": (_MG, "secret", "Desk panel key", "Lets the iPad desk panel settle bets and answer dares. Any long random text (12+ characters); open the panel once as /desk#key=<this key> and it is remembered."),
+    "desk_control_key": (_MG, "secret", "Desk panel key", "Lets the iPad desk panel settle bets and answer dares. At least 12 characters, letters and digits; no spaces, #, & or %. Open the panel once as /desk#key=<this key> and it is remembered."),
     "dare_tts_voice": (_MG, "text", "Voice", "macOS voice name for dares (e.g. Daniel, Samantha); empty is the system voice."),
     "youtube_channel_id": (_TY, "text", "YouTube channel ID", "YouTube channel checked for a live broadcast and its subscriber count."),
     "youtube_video_ids": (_TY, "list", "Homepage videos", "YouTube video IDs shown on the homepage while offline (the part after v= in a link, or the whole link)."),
@@ -167,7 +167,7 @@ _ROWS = {
     "app_db_path": (_LS, "text", "Database path", "Where the SQLite database lives; empty uses the default."),
     "discord_live_enabled": (_DL, "bool", "Go-live post", "Post to Discord when the stream goes live."),
     "discord_webhook_url": (_DL, "secret", "Webhook URL", "Discord webhook the go-live post is sent to.", {"needed": "discord_live_enabled"}),
-    "discord_live_role_mention": (_DL, "text", "Role mention", "Role or @everyone mention put in front of the post."),
+    "discord_live_role_mention": (_DL, "text", "Role mention", "Put in front of the post: @everyone, @here or <@&role id>."),
     "discord_live_message": (_DL, "text", "Message", "Post text; {mention}, {name} and {title} are filled in."),
     "discord_live_poll_seconds": (_DL, "number", "Poll interval", "How often Twitch is checked for a live stream.", {"unit": "seconds", "min": 15}),
     "discord_live_cooldown_minutes": (_DL, "number", "Cooldown", "Minimum time between two go-live posts.", {"unit": "minutes"}),
@@ -176,10 +176,247 @@ _ROWS = {
     "discord_live_image_file": (_DL, "text", "Image file", "Local image file attached to the post; wins over the URL."),
     "discord_live_youtube_wait_seconds": (_DL, "number", "YouTube wait", "How long to wait for a YouTube broadcast before posting.", {"unit": "seconds", "min": 0}),
 }
+
+# What the code reading each key needs, checked on save (an empty value always passes):
+#   min / max / integer          numbers
+#   min_length / choices         text
+#   pattern + pattern_help       text, full match; pattern_help is the error shown
+#   item_pattern + item_help     every entry of a list
+# Patterns stay within what Python and JavaScript both understand. Rules a pattern cannot express are in _CHECKS.
+_LOGIN = r"[A-Za-z0-9_]{1,25}"
+_GITHUB = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
+_YT_ID = r"UC[A-Za-z0-9_-]{22}"
+
+
+def _text(pattern: str, message: str) -> dict:
+    return {"pattern": pattern, "pattern_help": message}
+
+
+def _items(pattern: str, message: str) -> dict:
+    return {"item_pattern": pattern, "item_help": message}
+
+
+def _callback(service: str) -> dict:
+    return _text(rf"https?://[^\s/]+/auth/{service}/callback",
+                 f"Must be a full link ending in /auth/{service}/callback")
+
+
+_CREDENTIAL = _text(r"[!-~]+", "Must not contain spaces or unusual characters (check for a stray space when pasting)")
+_WEB_LINK = _text(r"https?://[^\s/]+\S*", "Must start with http:// or https:// and contain no spaces")
+_CHANNEL = _text(_LOGIN, "Must be the Twitch channel name, not a link: letters, digits and _")
+_INT0, _INT1 = {"integer": True, "min": 0}, {"integer": True, "min": 1}
+_MODE = {"choices": ["off", "log", "act"]}
+
+_RULES = {
+    "http_host": _text(r"[A-Za-z0-9.:-]+", "Must be an address such as 0.0.0.0, without http:// or a path"),
+    "http_port": {"integer": True, "min": 1, "max": 65535},
+    "streamerbot_ws_url": _text(r"wss?://(?!localhost|127\.|\[::1\])[^\s/]+\S*",
+                                "Must start with ws:// or wss:// and use the gaming PC's LAN address, not localhost:"
+                                " Streamer.bot runs on the other machine"),
+    "streamlabs_redirect_uri": _callback("streamlabs"),
+    "spotify_redirect_uri": _callback("spotify"),
+    "gdrive_redirect_uri": _callback("gdrive"),
+    "public_base_url": _text(r"https://[^\s/?#]+",
+                             "Must look like https://hub.example.com: https, no / at the end, no path"),
+    "pc_stats_url": _WEB_LINK,
+    "discord_invite_url": _WEB_LINK,
+    "discord_live_image_url": _WEB_LINK,
+    "discord_webhook_url": _text(r"https://(?:[a-z]+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/\S+",
+                                 "Must be a Discord webhook link: https://discord.com/api/webhooks/..."),
+    "discord_live_role_mention": _text(r"<@&\d+>|@everyone|@here",
+                                       "Must be @everyone, @here or <@&role id>; anything else pings nobody"),
+    "discord_live_image_file": _text(r"/.+", "Must be a full path starting with /"),
+    "site_out_dir": _text(r"/.+", "Must be a full path starting with /"),
+    "app_db_path": _text(r"[^~].*", "Must not start with ~: write the full path"),
+    "ocr_agent_secret": {"min_length": 12, **_text(r"[!-~]+", "Use letters and digits, no spaces")},
+    "desk_control_key": {"min_length": 12, **_text(r"[!\"$'-~]+", "Use letters and digits; no spaces, #, & or %")},
+    "gta_ocr_mode": _MODE,
+    "deadlock_ocr_mode": _MODE,
+    "riot_region": {"choices": ["eu", "na", "latam", "br", "ap", "kr"]},
+    "riot_platform": {"choices": ["pc", "console"]},
+    "riot_name": _text(r"[^#/?%]+", "Only the part before the #; no #, /, ? or %"),
+    "riot_tag": _text(r"[^#/?%\s]+", "Only the part after the #, without the # itself"),
+    "dare_tts_voice": _text(r"[^-?\s].*", "Must be a voice name such as Daniel"),
+    "twitch_channel": _CHANNEL,
+    "streamlabs_channel": _CHANNEL,
+    "kick_channel": _text(r"[A-Za-z0-9_-]+", "Must be the name from the kick.com link, not the link itself"),
+    "youtube_channel_id": _text(_YT_ID, "Must be the channel ID: UC followed by 22 characters, not a link or @handle"),
+    "editor_github_username": _text(_GITHUB, "Must be a GitHub username, not a link or an email"),
+    "authorized_github_usernames": _items(_GITHUB, "each entry must be a GitHub username, not a link or an email"),
+    "editor_google_email": _text(r"[^\s@]+@[^\s@]+\.[^\s@.]+", "Must be an email address"),
+    "cloudbot_reply_usernames": _items(
+        rf"(?:twitch:)?@?{_LOGIN}|id:{_YT_ID}|kick:@?[A-Za-z0-9_-]+",
+        "each entry must be a Twitch login, id:UC... (YouTube channel id) or kick:<name>"),
+    "minigame_controller_users": _items(
+        rf"(?:twitch:)?{_LOGIN}|kick:[A-Za-z0-9_-]+|youtube:{_YT_ID}",
+        "each entry must be a Twitch login without @, youtube:UC... (channel id) or kick:<name>"),
+    "streamerbot_golive_events": _items(r"[A-Za-z0-9]+", "each entry must be one event name, such as StreamOnline"),
+    "dare_blocked_words": _items(r"\s*[A-Za-z0-9']+\s*|\s*\S+ .*\S\s*",
+                                 "each entry must be one plain word (letters, digits, ') or a phrase with a space;"
+                                 " anything else never matches"),
+    # Seconds that may be fractions; a wait of 0 would time out before Cloudbot could answer.
+    "cloudbot_reply_timeout_seconds": {"min": 1},
+    "roulette_voting_duration_seconds": {"min": 1},
+    "ocr_reading_max_age_seconds": {"min": 1},
+    **{k: {"min": 0} for k in (
+        "cloudbot_cache_ttl_seconds", "points_exchange_rate_per_inr", "roulette_cooldown_seconds",
+        "roulette_base_wheel_share", "forced_buy_queued_duration_seconds", "forced_buy_active_duration_seconds",
+        "rank_cache_seconds", "greeter_cooldown_seconds", "discord_live_cooldown_minutes")},
+    # Read through int(), or typed into chat as a whole number of points.
+    **{k: _INT0 for k in (
+        "roulette_vote_cost_increment", "roulette_shield_reserve_creds", "roulette_ability_reserve_creds",
+        "roulette_pistol_round_max_creds", "roulette_pistol_reserved_creds", "spotify_request_cost",
+        "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds")},
+    **{k: _INT1 for k in (
+        "roulette_trigger_cost", "ocr_workers", "spotify_max_track_seconds", "spotify_queue_preview_count",
+        "break_default_minutes", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},
+    **{k: {"integer": True} for k in ("bet_window_seconds", "dare_max_length", "dare_decision_seconds")},
+    # Sent as HTTP headers or OAuth form values exactly as saved.
+    **{k: _CREDENTIAL for k in (
+        "streamlabs_client_id", "streamlabs_client_secret", "streamlabs_access_token", "streamlabs_refresh_token",
+        "github_client_id", "github_client_secret", "gdrive_client_id", "gdrive_client_secret",
+        "gdrive_refresh_token", "gdrive_public_api_key", "discord_bot_token", "spotify_client_id",
+        "spotify_client_secret", "spotify_refresh_token", "henrik_api_key", "twitch_client_id",
+        "twitch_client_secret", "twitch_user_access_token", "twitch_refresh_token", "kick_client_id",
+        "kick_client_secret", "youtube_api_key")},
+}
 FIELDS = {
-    k: {"label": r[2], "description": r[3], "section": r[0], "type": r[1], **(r[4] if len(r) > 4 else {})}
+    k: {"label": r[2], "description": r[3], "section": r[0], "type": r[1], **(r[4] if len(r) > 4 else {}),
+        **_RULES.get(k, {})}
     for k, r in _ROWS.items()
 }
+
+
+# ---------- rules that need the consumer's own parser ----------
+# Imported inside each check: those modules load config and each other, and core must not at import time.
+
+def _check_weapon_costs(value, data):
+    from stream.roulette import WEAPONS
+    for name, cost in value.items():
+        if name not in WEAPONS:
+            return f"{name!r} is not a weapon; use: {', '.join(WEAPONS)}"
+        if not _is_num(cost) or not math.isfinite(cost) or cost != int(cost) or cost < 1:
+            return f"{name}: the cost must be a whole number, 1 or more"
+    return None
+
+
+def _check_weapon_list(value, data):
+    from stream.roulette import WEAPONS
+    bad = [w for w in value if w and w.lower() not in WEAPONS]
+    return f"{bad[0]!r} is not a weapon; use: {', '.join(WEAPONS)}" if bad else None
+
+
+def _check_agent_costs(value, data):
+    from stream.roulette import normalize_agent
+    for name, cost in value.items():
+        if not normalize_agent(name):
+            return "Every row needs an agent name"
+        try:
+            ok = not isinstance(cost, bool) and int(cost) >= 0
+        except (TypeError, ValueError, OverflowError):
+            ok = False
+        if not ok:
+            return f"{name}: the cost must be a number, 0 or more"
+    return None
+
+
+def _check_agent_users(value, data):
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        return "Must be null or a list of usernames"
+    for v in value:
+        if v and not re.fullmatch(rf"(?:twitch:)?{_LOGIN}|kick:[A-Za-z0-9_-]+|youtube:\S.*", v):
+            return f"{v!r}: each entry must be a Twitch login without @, youtube:<name> or kick:<name>"
+    return None
+
+
+def _check_subscribe_events(value, data):
+    message = 'Must be a list of event names per platform, like {"Twitch": ["Follow"]}'
+    if not isinstance(value, dict):
+        return message
+    for platform, names in value.items():
+        names = [names] if isinstance(names, str) else names
+        if not platform.strip() or not isinstance(names, list) \
+                or not all(isinstance(n, str) and n.strip() for n in names):
+            return message
+    return None
+
+
+def _check_bet_presets(value, data):
+    from stream import bets
+    if not isinstance(value, dict):
+        return 'Must be presets by name, like {"win": {"question": "Do we win?", "options": ["yes", "no"]}}'
+    for name, preset in value.items():
+        if not re.fullmatch(r"[^\s|]+", name):
+            return f"{name!r}: a preset name must be one word without |"
+        if not isinstance(preset, dict) or not isinstance(preset.get("options"), list):
+            return f"{name}: needs a question and a list of options"
+        question = preset.get("question")
+        if not isinstance(question, str) or not question.strip():
+            return f"{name}: needs a question"
+        if len(question.strip()) > bets.MAX_QUESTION_LENGTH:
+            return f"{name}: keep the question under {bets.MAX_QUESTION_LENGTH} characters"
+        options = [str(o).lower() for o in preset["options"]]
+        problem = bets.option_problem(options)
+        if problem:
+            return f"{name}: {problem}"
+        counter = bets.clean_counter(preset.get("counter"), options)
+        if preset.get("counter") is not None and (counter is None or not math.isfinite(counter["line"])):
+            return f"{name}: counter needs a line (a number), and over and under must be two of the options"
+        auto = preset.get("auto")
+        if auto is not None and (not isinstance(auto, dict) or len(
+                bets.clean_auto(auto, options, counter is not None) or {}) != len(auto)):
+            return (f"{name}: auto must map {', '.join(sorted(bets.AUTO_EVENTS))} to an option"
+                    " (or +1 / finish on a bet with a counter)")
+    return None
+
+
+def _check_viewer_presets(value, data):
+    from stream import bets
+    custom = data.get("bet_presets")
+    known = {str(n).lower() for n in (custom if isinstance(custom, dict) and custom else bets.DEFAULT_PRESETS)}
+    bad = [v for v in value if v and v.lower() not in known]
+    return f"{bad[0]!r} is not a preset; use: {', '.join(sorted(known))}" if bad else None
+
+
+def _check_ocr_keywords(value, data):
+    from stream import game_ocr
+    if not isinstance(value, dict):
+        return 'Must be words per event, like {"wasted": ["WASTED"]}'
+    for event, words in value.items():
+        if event.lower() not in game_ocr.EVENT_ORDER:
+            return f"{event!r} is not an event; use: {', '.join(game_ocr.EVENT_ORDER)}"
+        words = [words] if isinstance(words, str) else words
+        if not isinstance(words, list) or not all(isinstance(w, str) and game_ocr.normalize(w) for w in words):
+            return f"{event}: must be a list of words made of the letters A to Z"
+    return None
+
+
+def _check_video_ids(value, data):
+    from core.public_api import video_id
+    bad = [v for v in value if v and not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id(v))]
+    return f"{bad[0]!r} is not a YouTube video: paste the link or the 11 characters after v=" if bad else None
+
+
+def _check_discord_id(value, data):
+    return DISCORD_ID_HELP if clean_discord_id(value) is None else None
+
+
+_CHECKS = {
+    "roulette_weapon_base_costs": _check_weapon_costs,
+    "roulette_pistol_weapons": _check_weapon_list,
+    "roulette_always_votable_pistols": _check_weapon_list,
+    "roulette_agent_ability_costs": _check_agent_costs,
+    "roulette_agent_command_users": _check_agent_users,
+    "streamerbot_subscribe_events": _check_subscribe_events,
+    "bet_presets": _check_bet_presets,
+    "bet_viewer_presets": _check_viewer_presets,
+    "gta_ocr_keywords": _check_ocr_keywords,
+    "youtube_video_ids": _check_video_ids,
+    **{k: _check_discord_id for k in DISCORD_ID_KEYS},
+}
+
+# (smaller, larger): the first must not exceed the second.
+_ORDERED = (("bet_min_stake", "bet_max_stake"), ("bet_viewer_open_min_stake", "bet_max_stake"))
 
 
 def _name_looks_secret(key: str) -> bool:
@@ -283,13 +520,56 @@ def _check_type(spec: dict, value) -> "str | None":
     elif t == "list":
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             return "Must be a list of text values"
+        if "item_pattern" in spec:
+            for v in value:
+                if v and not re.fullmatch(spec["item_pattern"], v):
+                    return f"{v!r}: {spec['item_help']}"
     elif t == "table":
         if not isinstance(value, dict) or not all(isinstance(v, (str, int, float, bool)) for v in value.values()):
             return "Must be a table of simple values"
     elif t in ("text", "secret"):
         if not isinstance(value, str):
             return "Must be text"
+        if not value:
+            return None
+        if len(value) < spec.get("min_length", 0):
+            more = f". {spec['pattern_help']}" if "pattern_help" in spec else ""
+            return f"Must be at least {spec['min_length']} characters{more}"
+        if "choices" in spec and value not in spec["choices"]:
+            return f"Must be one of: {', '.join(spec['choices'])}"
+        if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
+            return spec.get("pattern_help", "Not in the expected format")
     return None
+
+
+def _problem(key: str, spec: dict, value, data: dict) -> "str | None":
+    """Why `value` cannot be saved under `key`, or None. `data` is the whole config as it would be after the save."""
+    err = _check_type(spec, value)
+    if err is None and key in _CHECKS and value not in (None, "", [], {}):
+        err = _CHECKS[key](value, data)
+    return err
+
+
+def _order_problems(data: dict):
+    """(smaller key, larger key, a message for each) for every _ORDERED pair `data` breaks."""
+    example = _example_defaults()
+    for low, high in _ORDERED:
+        a, b = data.get(low, example.get(low)), data.get(high, example.get(high))
+        if _is_num(a) and _is_num(b) and a > b:
+            yield (low, high, f"Must not be more than \"{FIELDS[high]['label']}\" ({b})",
+                   f"Must not be less than \"{FIELDS[low]['label']}\" ({a})")
+
+
+def config_problems(data: dict) -> "list[dict]":
+    """Every stored value that breaks its rule, as {key, message}. Only reports: nothing is refused or changed.
+    Safe to log: messages about secrets never contain the value."""
+    out = []
+    for key, spec in FIELDS.items():
+        if data.get(key) is not None:  # null reads as "not set"
+            err = _problem(key, spec, data[key], data)
+            if err:
+                out.append({"key": key, "message": err})
+    return out + [{"key": low, "message": message} for low, _, message, _ in _order_problems(data)]
 
 
 def validate_update(updates: dict, data: dict) -> "tuple[str, str] | None":
@@ -303,6 +583,7 @@ def validate_update(updates: dict, data: dict) -> "tuple[str, str] | None":
                     or spec.get("section") not in SECTIONS):
                 return ("_custom_fields", f"{name}: needs a valid type and section")
         custom_now.update(new_custom)
+    merged = {**data, **updates}
     for key, value in updates.items():
         if key == "_custom_fields":
             continue
@@ -314,12 +595,15 @@ def validate_update(updates: dict, data: dict) -> "tuple[str, str] | None":
         if spec is None:
             spec = {"type": _infer(data[key], False)} if key in data else None
         if spec is not None:
-            err = _check_type(spec, value)
+            err = _problem(key, spec, value, merged)
             if err:
                 return (key, err)
         if key in DISCORD_ID_KEYS:
-            cleaned = clean_discord_id(value)
-            if cleaned is None:
-                return (key, DISCORD_ID_HELP)
-            updates[key] = cleaned  # store the digits, not the mention the user pasted
+            updates[key] = clean_discord_id(value)  # store the digits, not the mention the user pasted
+    # Only pairs this save touches: an old bad pair must not block an unrelated save.
+    for low, high, low_message, high_message in _order_problems(merged):
+        if low in updates:
+            return (low, low_message)
+        if high in updates:
+            return (high, high_message)
     return None

@@ -2,7 +2,7 @@
   "_comment": "Copy this file to config.json and fill in real values. config.json is never committed anywhere - it's the single local secrets file per Task #3's design (Section 3).",
   "http_host": "0.0.0.0",
   "http_port": 8765,
-  "streamerbot_ws_url": "ws://localhost:8080/",
+  "streamerbot_ws_url": "",
   "streamerbot_ws_password": "",
   "streamerbot_send_as_bot": true,
   "streamerbot_log_raw_chat": false,

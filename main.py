@@ -23,6 +23,7 @@ from stream import credit_ocr
 from editor import deletions
 from editor import editor_quota
 from stream import discord_live
+from core import config_schema
 from core import health_checks
 from editor import notifier
 from editor import notify_outbox
@@ -77,6 +78,8 @@ async def shutdown(runner) -> None:
 
 async def main():
     log.info("Mac Mini backend starting up")
+    for p in config_schema.config_problems(config.all()):
+        log.warning(f"Setting {p['key']} has a value the backend cannot use: {p['message']}")
 
     # Widget-facing HTTP + WebSocket server
     runner = await run_server(
