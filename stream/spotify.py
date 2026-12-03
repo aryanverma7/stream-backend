@@ -139,6 +139,10 @@ class SpotifyUnavailable(Exception):
     """
 
 
+class SpotifyNoDevice(SpotifyUnavailable):
+    """Nothing is playing anywhere, so there is no player to act on."""
+
+
 def is_configured() -> bool:
     return bool(config.get("spotify_refresh_token", ""))
 
@@ -334,7 +338,7 @@ async def _api(method: str, path: str, **kwargs) -> "dict | None":
                         f"Spotify refused this ({message or reason or 'no reason given'})"
                     )
                 if resp.status == 404 and _NO_ACTIVE_DEVICE in text:
-                    raise SpotifyUnavailable(
+                    raise SpotifyNoDevice(
                         "Spotify isn't playing anything right now - it has to be open and playing to queue onto."
                     )
                 if resp.status == 429:
@@ -447,6 +451,43 @@ async def now_playing() -> "dict | None":
         "progress_ms": data.get("progress_ms") or 0,
         "is_playing": bool(data.get("is_playing")),
     }
+
+
+# ---------- Player controls (the desk panel) ----------
+
+_CONTROLS = {"play": "PUT", "pause": "PUT", "next": "POST", "previous": "POST"}
+# Spotify's player answers with the old state for a moment after a command.
+CONTROL_SETTLE_SECONDS = 0.4
+
+
+async def control(action: str) -> None:
+    await _api(_CONTROLS[action], f"/me/player/{action}")
+
+
+async def change_volume(delta: int) -> int:
+    """Moves the active device's volume by delta, clamped to 0-100. Returns the new volume."""
+    device = ((await _api("GET", "/me/player")) or {}).get("device")
+    if not device:
+        raise SpotifyNoDevice("Spotify isn't playing anything right now.")
+    if device.get("volume_percent") is None or device.get("supports_volume") is False:
+        raise SpotifyUnavailable("This device's volume can't be changed from here")
+    volume = max(0, min(100, int(device["volume_percent"]) + delta))
+    await _api("PUT", "/me/player/volume", params={"volume_percent": str(volume)})
+    return volume
+
+
+async def broadcast_after_control(action: str) -> None:
+    """Pushes a fresh now-playing to the overlays. Never raises: the command itself already worked."""
+    from stream.widget_hub import widget_hub
+
+    try:
+        await asyncio.sleep(CONTROL_SETTLE_SECONDS)
+        state = await now_playing()
+        if state and action in ("play", "pause"):
+            state["is_playing"] = action == "play"
+        await widget_hub.broadcast(now_playing_payload(state), tag="spotify")
+    except Exception as e:
+        log.warning(f"Now-playing refresh after {action} failed: {e}")
 
 
 DEFAULT_QUEUE_PREVIEW = 3
@@ -755,6 +796,8 @@ def now_playing_payload(state: "dict | None") -> dict:
             "title": item.get("name", ""),
             "artists": ", ".join(a.get("name", "") for a in item.get("artists", []) if a.get("name")),
             "album_art": art,
+            # Largest, for the desk panel's big cover.
+            "album_art_large": images[0].get("url") if images else None,
             "duration_ms": item.get("duration_ms", 0),
             "url": (item.get("external_urls") or {}).get("spotify"),
         },

@@ -9,41 +9,99 @@
 <meta name="apple-mobile-web-app-title" content="Desk">
 <link rel="apple-touch-icon" href="/desk/icon.png">
 <title>Desk</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Anton&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Anton%7CArchivo+Black%7CArchivo+Narrow:600,700&amp;display=swap">
 <style>
-html, body { margin: 0; height: 100%; background: #000; color: #f2f2f2; overflow: hidden; }
+:root { --red: #e60012; --black: #0b0b0b; --white: #fff; --paper: #f4f1ea; --youtube: #ff0033; --kick: #53fc18; --amber: #ffb000; }
+html, body { margin: 0; height: 100%; background: var(--black); color: var(--paper); overflow: hidden; }
 body {
-  font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  background-image: radial-gradient(rgba(230, 0, 18, 0.22) 1px, transparent 1.6px);
-  background-size: 7px 7px;
+  font-family: "Archivo Narrow", "Arial Narrow", Arial, sans-serif; font-weight: 600;
+  background-image: radial-gradient(rgba(230, 0, 18, 0.3) 1.2px, transparent 1.8px), linear-gradient(112deg, #0b0b0b 58%, #5c0008 58.1%);
+  background-size: 7px 7px, 100% 100%;
   -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
 }
-.head { font-family: Anton, Impact, "Arial Narrow", sans-serif; font-weight: normal; text-transform: uppercase; letter-spacing: 1px; }
-#wrap { display: flex; height: 100%; }
+button { font: inherit; }
+.head { font-family: "Archivo Black", "Arial Black", sans-serif; font-weight: normal; text-transform: uppercase; }
+/* Anton and Archivo Black have one weight: anything heavier is smeared by the browser. */
+#tabs button, #m-buttons button, #games button, #games .count, .name, .big, #m-title, .tile .value { font-weight: normal; }
+/* Slabs and cut-out tags: the skew is on ::before, so the text stays upright. */
+.title, .name, .card > .head, .tile .label, #tabs button, #m-buttons button, #games button { position: relative; z-index: 0; }
+.title::before, .name::before, .card > .head::before, .tile .label::before, #tabs button::before, #m-buttons button::before, #games button::before {
+  content: ""; position: absolute; z-index: -1; top: 0; right: 0; bottom: 0; left: 0; box-sizing: border-box; transform: skewX(-10deg);
+}
+.title::before, #tabs button::before, #m-buttons button::before, #games button::before {
+  background: var(--black); border: 2px solid var(--white); box-shadow: 4px 4px 0 var(--red);
+}
+.card > .head, .tile .label { display: table; color: var(--black); }
+.card > .head { padding: 0 10px; margin: 0 0 8px 4px; font-size: 16px; line-height: 26px; }
+.card > .head::before, .tile .label::before { background: var(--paper); }
+#p-youtube > .head { color: var(--white); } #p-youtube > .head::before { background: var(--red); }
+#p-kick > .head::before { background: var(--kick); }
+/* Pages are absolutely placed, not flexed: Safari 10 does not resolve a child's height: 48% inside a flexed height. */
+#tabs { position: absolute; top: 0; left: 0; right: 0; height: 52px; display: flex; background: #0b0b0b; border-bottom: 3px solid #e60012; box-sizing: border-box; }
+#tabs button {
+  flex: 1; min-width: 0; margin: 0; padding: 0 6px; border: 0; border-radius: 0; -webkit-appearance: none; background: transparent;
+  color: var(--white); font-family: "Archivo Black", "Arial Black", sans-serif; font-size: 18px; text-transform: uppercase; white-space: nowrap;
+}
+#tabs button::before { top: 5px; right: 14px; bottom: 8px; left: 12px; }
+#tabs button.on { color: var(--black); }
+#tabs button.on::before { background: var(--white); border-color: var(--black); transform: skewX(-10deg) rotate(-1deg); }
+#gamesdot { display: none; width: 12px; height: 12px; border-radius: 6px; background: #ffb000; margin-left: 8px; }
+#gamesdot.on { display: inline-block; }
+.page { position: absolute; top: 52px; left: 0; right: 0; bottom: 0; }
+#wrap { display: flex; }
+#tunes, #channel { display: none; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 10px; box-sizing: border-box; }
+.card, #games { box-sizing: border-box; background: var(--black); border: 2px solid var(--white); box-shadow: 5px 5px 0 var(--red); padding: 12px 14px; margin: 10px 5px 16px 0; }
+.small { font-size: 15px; color: #cfcac0; }
+.track { height: 10px; background: #3a3a3a; margin-top: 8px; }
+.track div { height: 100%; width: 0; background: #e60012; }
+#m-now { display: flex; }
+#m-cover { flex: none; width: 170px; height: 170px; background: #222 center center no-repeat; background-size: cover; margin-right: 16px; }
+#m-info { flex: 1; min-width: 0; }
+#m-title { font-family: Anton, Impact, sans-serif; font-size: 32px; line-height: 40px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#m-artist { font-size: 21px; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#m-by { font-size: 16px; color: #ffb000; min-height: 20px; margin-top: 4px; }
+#m-buttons { display: flex; flex-wrap: wrap; margin-top: 10px; }
+#m-buttons button { width: 66px; height: 56px; margin: 0 16px 8px 4px; padding: 0; background: transparent; border: 0; border-radius: 0; -webkit-appearance: none; color: var(--white); font-family: "Archivo Black", "Arial Black", sans-serif; font-size: 30px; }
+#m-buttons #m-toggle::before { background: var(--red); box-shadow: 4px 4px 0 var(--white); }
+#m-buttons svg { width: 28px; height: 28px; fill: #fff; vertical-align: middle; }
+#m-buttons button.gap { margin-left: 16px; }
+#m-msg { color: #ffb000; font-size: 14px; min-height: 18px; }
+.qline { font-size: 19px; line-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#plats { display: flex; margin-right: -9px; }
+#plats .card { flex: 1; min-width: 0; margin: 6px 14px 12px 0; }
+.big { font-family: Anton, Impact, sans-serif; font-size: 46px; line-height: 54px; white-space: nowrap; }
+.change.up { color: #3ddc84; } .change.down { color: #ff4040; }
+.change { font-size: 18px; font-weight: 700; color: var(--paper); min-height: 22px; }
+.viewers { font-size: 20px; margin-top: 4px; }
+#claude.old { opacity: 0.4; }
+#roles { display: flex; margin-right: -9px; }
+#roles .card { flex: 1; min-width: 0; margin: 6px 14px 10px 0; }
+.usage { margin-top: 8px; font-size: 17px; color: var(--paper); }
+.usage b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 20px; color: var(--white); margin-left: 6px; }
+#goaltext { font-size: 19px; font-weight: 700; }
 #stats { width: 40%; display: flex; flex-direction: column; padding: 10px 6px 10px 10px; box-sizing: border-box; }
 #chat { width: 60%; display: flex; flex-direction: column; padding: 10px 10px 10px 6px; box-sizing: border-box; }
 .bar { display: flex; align-items: center; height: 40px; flex: none; }
-.title { display: inline-block; background: #e60012; color: #000; font-size: 26px; line-height: 34px; padding: 0 14px; transform: skewX(-12deg); }
-.title span { display: inline-block; transform: skewX(12deg); }
+.title { display: inline-block; color: var(--white); font-family: Anton, Impact, sans-serif; letter-spacing: 1px; font-size: 24px; line-height: 34px; padding: 0 18px; margin: 0 0 4px 4px; }
 .spacer { flex: 1; }
-#clock { font-size: 30px; color: #fff; }
-#pcerr.note { color: #9a9a9a; }
-#pcerr { color: #ffb000; font-size: 13px; margin: 6px 0 0; min-height: 16px; }
+#clock { font-family: Anton, Impact, sans-serif; font-size: 30px; color: #fff; }
+#pcerr.note { color: #cfcac0; }
+#pcerr { color: #ffb000; font-size: 14px; margin: 6px 0 0; min-height: 16px; }
 #tiles { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 2px -4px 0; }
 .row { flex: 1; display: flex; min-height: 0; }
 .tile {
   position: relative; box-sizing: border-box; flex: 1; min-width: 0; margin: 4px;
-  background: #111; border-left: 5px solid #e60012; padding: 10px 12px; overflow: hidden;
+  background: var(--black); border-left: 5px solid var(--white); padding: 8px 12px; overflow: hidden;
+  box-shadow: inset 0 0 0 2px var(--white), 4px 4px 0 var(--red);
 }
-.tile:after { content: ""; position: absolute; right: 0; bottom: 0; border-style: solid; border-width: 0 0 22px 22px; border-color: transparent transparent #000 transparent; }
-.tile .label { font-size: 18px; color: #e60012; }
+.tile .label { font-size: 16px; line-height: 24px; padding: 0 9px; margin-left: 2px; }
 .tile .value { font-family: Anton, Impact, "Arial Narrow", sans-serif; font-size: 58px; line-height: 64px; color: #fff; white-space: nowrap; }
-.tile .unit { font-size: 24px; color: #aaa; margin-left: 2px; }
-.tile .sub { font-size: 13px; color: #9a9a9a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile .range { font-size: 13px; color: #d8d8d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-.range i { font-style: normal; color: #e60012; margin: 0 3px 0 0; }
-.range b + i { margin-left: 8px; }
-.range b { font-weight: normal; }
+.tile .unit { font-size: 24px; line-height: 1; color: #aaa; margin-left: 2px; }
+.tile .sub { font-size: 14px; color: #cfcac0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .range { font-size: 14px; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.range i { font-style: normal; font-size: 12px; color: #ff4a57; margin: 0 3px 0 0; }
+.range b + i { margin-left: 7px; }
+.range b { font-weight: 700; }
 .meter { height: 6px; background: #2a2a2a; margin-top: 6px; }
 .meter div { height: 100%; width: 0; background: #e60012; }
 .tile.warn { border-left-color: #ffb000; }
@@ -51,38 +109,47 @@ body {
 .tile.hot { background: #4a0008; border-left-color: #ff2a2a; }
 .tile.hot .value { color: #ff4040; }
 #strip { flex: none; display: flex; flex-wrap: wrap; margin-top: 6px; min-height: 52px; }
-.chip { background: #111; border-top: 3px solid #e60012; margin: 0 6px 6px 0; padding: 4px 8px; font-size: 13px; color: #bbb; }
+.chip { background: var(--black); border: 2px solid var(--white); box-shadow: 3px 3px 0 var(--red); margin: 0 9px 7px 0; padding: 2px 8px; font-size: 14px; color: var(--paper); }
 .chip b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 20px; color: #fff; margin-left: 6px; }
 body.stale #tiles, body.stale #strip { opacity: 0.3; }
 #dot { width: 12px; height: 12px; border-radius: 6px; background: #555; margin-left: 12px; }
 #dot.on { background: #3ddc84; }
-#list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; margin-top: 8px; background: rgba(0, 0, 0, 0.72); border-top: 3px solid #e60012; padding: 6px 12px; }
-.line { font-size: 21px; line-height: 30px; padding: 3px 0; word-wrap: break-word; -webkit-animation: fade 0.3s ease-out; animation: fade 0.3s ease-out; }
+#list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; margin: 8px 5px 5px 0; background: var(--black); border: 2px solid var(--white); box-shadow: 5px 5px 0 var(--red); padding: 6px 12px; }
+.line { font-size: 22px; line-height: 30px; padding: 3px 0; word-wrap: break-word; -webkit-animation: fade 0.3s ease-out; animation: fade 0.3s ease-out; }
 @-webkit-keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-.line svg { width: 20px; height: 20px; vertical-align: -3px; margin-right: 6px; }
-.name { font-weight: bold; margin-right: 8px; }
-.twitch .name { color: #a970ff; } .twitch svg { fill: #a970ff; }
-.youtube .name { color: #ff4e45; } .youtube svg { fill: #ff4e45; }
-.kick .name { color: #53fc18; } .kick svg { fill: #53fc18; }
-.unknown .name { color: #ccc; }
-.bot .name { color: #8fd3ff; } .bot svg { fill: #8fd3ff; }
+.line svg { width: 20px; height: 20px; vertical-align: -3px; margin-right: 8px; }
+.name { display: inline-block; box-sizing: border-box; max-width: 94%; vertical-align: top; margin: 2px 10px 2px 2px; padding: 0 9px; font-family: "Archivo Black", "Arial Black", sans-serif; font-size: 18px; line-height: 26px; color: var(--black); }
+.name::before { background: var(--paper); }
+.twitch .name::before { background: var(--white); } .twitch svg { fill: #a970ff; }
+.youtube .name { color: var(--white); } .youtube .name::before { background: var(--red); } .youtube svg { fill: var(--youtube); }
+.kick .name::before { background: var(--kick); } .kick svg { fill: var(--kick); }
+.bot .name { color: #8fd3ff; } .bot .name::before { background: var(--black); border: 2px solid #8fd3ff; } .bot svg { fill: #8fd3ff; }
 .emote { height: 28px; vertical-align: middle; }
 #empty { color: #666; font-size: 18px; padding: 10px 0; }
 #icons { display: none; }
 @media (orientation: portrait) {
+  #tabs button { font-size: 15px; }
+  #plats .card > .head { padding: 0 6px; font-size: 14px; }
+  #roles { flex-direction: column; }
+  #roles .card { flex: none; }
+  .big { font-size: 40px; }
   #wrap { flex-direction: column; }
   #stats { width: 100%; height: 48%; padding: 10px 10px 4px; }
-  #chat { width: 100%; flex: 1; padding: 4px 10px 10px; }
-  .tile { padding: 6px 10px; }
-  .tile .label { font-size: 16px; }
+  #chat { width: 100%; flex: 1; min-height: 0; padding: 4px 10px 10px; }
+  .tile { padding: 4px 10px; }
+  .meter { margin-top: 2px; }
+  .tile .label { font-size: 15px; line-height: 22px; }
   .tile .value { font-size: 40px; line-height: 44px; }
   .tile .range { position: absolute; top: 8px; right: 12px; margin-top: 0; }
 }
 </style>
 </head>
 <body class="stale">
-<div id="wrap">
+<div id="tabs">
+  <button id="tab-wrap">Live</button><button id="tab-tunes">Music &amp; Games<span id="gamesdot"></span></button><button id="tab-channel">Channel &amp; Claude</button>
+</div>
+<div id="wrap" class="page">
   <section id="stats">
     <div class="bar"><div class="title head"><span>Rig</span></div><div class="spacer"></div><div id="clock" class="head"></div></div>
     <div id="pcerr">Waiting for the PC&hellip;</div>
@@ -106,6 +173,45 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     <div class="bar"><div class="title head"><span>Chat</span></div><div id="dot"></div></div>
     <div id="list"><div id="empty">No messages yet.</div></div>
   </section>
+</div>
+<div id="tunes" class="page">
+  <div class="bar"><div class="title head"><span>Games</span></div></div>
+  <!-- Bets & dares controls, filled in by the last script. -->
+  <div id="games"><div id="g-body"></div><div class="msg" id="g-msg"></div></div>
+  <div class="bar"><div class="title head"><span>Music</span></div></div>
+  <div class="card">
+    <div id="m-now">
+      <div id="m-cover"></div>
+      <div id="m-info">
+        <div id="m-title">Nothing playing</div>
+        <div id="m-artist"></div>
+        <div id="m-by"></div>
+        <div class="track"><div id="m-bar"></div></div>
+        <div class="small" id="m-time"></div>
+        <div id="m-buttons">
+          <button id="m-previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4v16L8 12z"/></svg></button>
+          <button id="m-toggle" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path id="m-icon" d="M6 4v16l14-8z"/></svg></button>
+          <button id="m-next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 4h3v16h-3zM4 4v16l12-8z"/></svg></button>
+          <button id="m-down" class="gap" aria-label="Volume down">&minus;</button>
+          <button id="m-up" aria-label="Volume up">+</button>
+        </div>
+      </div>
+    </div>
+    <div id="m-msg"></div>
+  </div>
+  <div class="card"><div class="small head">Up next</div><div id="m-queue"></div></div>
+</div>
+<div id="channel" class="page">
+  <div class="bar"><div class="title head"><span>Channel</span></div></div>
+  <div id="plats">
+    <div class="card" id="p-twitch"><div class="head">Twitch followers</div><div class="big">&ndash;</div><div class="change"></div><div class="viewers"></div></div>
+    <div class="card" id="p-youtube"><div class="head">YouTube subs</div><div class="big">&ndash;</div><div class="change"></div><div class="viewers"></div></div>
+    <div class="card" id="p-kick"><div class="head">Kick followers</div><div class="big">&ndash;</div><div class="change"></div><div class="viewers"></div></div>
+  </div>
+  <div class="small">YouTube rounds its subscriber count, so small changes there do not show.</div>
+  <div class="card" id="goalcard"><div id="goaltext">No follower goal set</div><div class="track"><div id="goalbar"></div></div></div>
+  <div class="bar"><div class="title head"><span>Claude</span></div></div>
+  <div id="claude"><div class="small" id="c-age">Nothing received from the PC yet.</div><div id="roles"></div></div>
 </div>
 <div id="icons">
   <svg id="i-twitch" viewBox="0 0 24 24"><path d="M4.3 2L3 5.3v13.4h4.6V22h2.6l3.3-3.3h3.9L22 14V2H4.3zm15.8 11.1l-2.9 2.9h-4.6l-2.5 2.5V16H6.2V3.9h13.9v9.2zM16.5 7.2v5.1h-1.9V7.2h1.9zm-5.1 0v5.1H9.5V7.2h1.9z"/></svg>
@@ -251,12 +357,12 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
 
   function connect(tag, onMessage, onState) {
-    var delay = 1000;
-    function retry() { setTimeout(open, delay); delay = Math.min(delay * 2, 15000); }
+    var delay = 1000, ws = null, wanted = false, timer = null;
+    function retry() { if (!wanted) return; clearTimeout(timer); timer = setTimeout(open, delay); delay = Math.min(delay * 2, 15000); }
     function open() {
-      var ws;
+      var mine;
       try {
-        ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/widgets?widget=" + tag);
+        mine = ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/widgets?widget=" + tag);
       } catch (err) { retry(); return; }
       ws.onopen = function () { delay = 1000; if (onState) onState(true); };
       ws.onmessage = function (ev) {
@@ -264,9 +370,12 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
         try { m = JSON.parse(ev.data); } catch (err) { return; }
         if (m && typeof m === "object") onMessage(m);
       };
-      ws.onclose = function () { if (onState) onState(false); retry(); };
+      ws.onclose = function () { if (mine !== ws) return; ws = null; if (onState) onState(false); retry(); };
     }
-    open();
+    function start() { if (!wanted) { wanted = true; delay = 1000; open(); } }
+    function stop() { wanted = false; clearTimeout(timer); var old = ws; ws = null; if (old) old.close(); }
+    start();
+    return { start: start, stop: stop };
   }
 
   connect("pcstats", function (m) { if (m.type === "pc_stats") renderStats(m); });
@@ -274,28 +383,211 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     function (on) { el("dot").className = on ? "on" : ""; });
   setInterval(tick, 1000);
   tick();
-  window.desk = { stats: renderStats, chat: addChat };  // for the screenshot harness
+  window.desk = { stats: renderStats, chat: addChat, connect: connect };  // also for the screenshot harness
+})();
+</script>
+<!-- Tabs, music, channel and Claude usage. Server text only ever goes in through textContent. -->
+<script>
+(function () {
+  "use strict";
+  var TAB_KEY = "deskTab", PAGES = ["wrap", "tunes", "channel"], CLAUDE_OLD_MS = 20 * 60000;
+  var tab = "", spotify = null, song = null, songAt = 0, songName = "", usage = null, usageAt = 0;
+  var PLAY = "M6 4v16l14-8z", PAUSE = "M5 4h5v16H5zM14 4h5v16h-5z";
+  var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+  function el(id) { return document.getElementById(id); }
+  function num(v) { return typeof v === "number" && isFinite(v); }
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function add(parent, tag, cls, t) { var e = document.createElement(tag); if (cls) e.className = cls; e.textContent = t; parent.appendChild(e); return e; }
+  function clear(e) { while (e.firstChild) e.removeChild(e.firstChild); }
+  function pct(v) { return Math.max(0, Math.min(100, v)) + "%"; }
+  function commas(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+  // "14:00" today, "Sat 14:00" on another day.
+  function when(epoch, day) {
+    var d = new Date(epoch * 1000), hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    return day || d.toDateString() !== new Date().toDateString() ? DAYS[d.getDay()] + " " + hm : hm;
+  }
+  // The controls script sets window.deskRequest, and only when it has a key.
+  function ask(method, path, data, done) {
+    if (window.deskRequest) window.deskRequest(method, path, data, done);
+    else done(0, { reason: "Enter the desk key first" });
+  }
+
+  function show(name) {
+    var i, on;
+    if (name === tab) return;
+    tab = name;
+    for (i = 0; i < PAGES.length; i++) {
+      on = PAGES[i] === name;
+      el(PAGES[i]).style.display = on ? (name === "wrap" ? "flex" : "block") : "none";
+      el("tab-" + PAGES[i]).className = on ? "on" : "";
+    }
+    // A hidden list cannot be scrolled, so coming back to Live goes to the newest message.
+    if (name === "wrap") el("list").scrollTop = el("list").scrollHeight;
+    // Spotify is asked what is playing only while something listens, so the socket is open only on its tab.
+    if (name === "tunes") {
+      if (spotify) spotify.start(); else spotify = window.desk.connect("spotify", onSong);
+      loadQueue();
+    } else if (spotify) spotify.stop();
+    if (name === "channel") loadUsage();
+    try { localStorage.setItem(TAB_KEY, name); } catch (err) { /* private browsing: not remembered */ }
+  }
+
+  // ---- Music ----
+  function onSong(m) {
+    if (m.type !== "now_playing") return;
+    var t = m.track || null, name = t ? t.title + "|" + t.artists : "", art = t ? t.album_art_large || t.album_art : "";
+    song = t ? m : null; songAt = Date.now();
+    el("m-title").textContent = t ? t.title : "Nothing playing";
+    el("m-artist").textContent = t ? t.artists : "";
+    el("m-by").textContent = t && m.requested_by ? "Requested by " + m.requested_by : "";
+    el("m-icon").setAttribute("d", m.playing ? PAUSE : PLAY);
+    el("m-cover").style.backgroundImage = /^https:\/\/[^"\\\s]+$/.test(art || "") ? 'url("' + art + '")' : "none";
+    progress();
+    if (name !== songName) { songName = name; loadQueue(); }
+  }
+  function clock(ms) { var s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" + pad(s % 60); }
+  function progress() {
+    var len = song && num(song.track.duration_ms) ? song.track.duration_ms : 0, at = 0;
+    if (len) at = Math.min(len, (song.progress_ms || 0) + (song.playing ? Date.now() - songAt : 0));
+    el("m-bar").style.width = len ? pct(at / len * 100) : "0";
+    el("m-time").textContent = len ? clock(at) + " / " + clock(len) : "";
+  }
+  function loadQueue() {
+    if (tab !== "tunes") return;
+    ask("GET", "spotify/queue", null, function (status, out) {
+      var box = el("m-queue"), q = out && out.queue, i;
+      clear(box);
+      if (status !== 200 || !q) { add(box, "div", "small", (out && out.reason) || "Queue not available"); return; }
+      if (!q.length) add(box, "div", "small", "Nothing queued");
+      for (i = 0; i < q.length; i++) {
+        add(box, "div", "qline", (i + 1) + ". " + (q[i].artists ? q[i].artists + " - " : "") + q[i].title +
+          (q[i].requested_by ? "  (" + q[i].requested_by + ")" : ""));
+      }
+    });
+  }
+  var sending = false;
+  function control(path, data) {
+    if (sending) return;
+    sending = true;
+    el("m-msg").textContent = "…";
+    ask("POST", "spotify/" + path, data, function (status, out) {
+      sending = false;
+      el("m-msg").textContent = status !== 200 ? (out && out.reason) || "Failed (" + status + ")" :
+        out && num(out.volume) ? "Volume " + out.volume + "%" : "";
+    });
+  }
+  el("m-previous").onclick = function () { control("previous"); };
+  el("m-next").onclick = function () { control("next"); };
+  el("m-toggle").onclick = function () { control(song && song.playing ? "pause" : "play"); };
+  el("m-down").onclick = function () { control("volume", { delta: -5 }); };
+  el("m-up").onclick = function () { control("volume", { delta: 5 }); };
+
+  // ---- Channel ----
+  function platform(id, count, viewers, g) {
+    var box = el(id), change = box.querySelector(".change"), away;
+    box.querySelector(".big").textContent = num(count) ? commas(count) : "–";
+    box.querySelector(".viewers").textContent = (num(viewers) ? commas(viewers) : "–") + " watching";
+    change.className = "change" + (g && g.change_24h > 0 ? " up" : g && g.change_24h < 0 ? " down" : "");
+    if (!g || !num(g.change_24h)) { change.textContent = "No history yet"; return; }
+    away = Math.abs(Date.now() / 1000 - g.since - 86400);
+    change.textContent = (g.change_24h > 0 ? "+" : "") + commas(g.change_24h) +
+      (away < 3600 ? " in 24 h" : " since " + when(g.since));
+  }
+  function onStats(m) {
+    if (m.type !== "stream_stats") return;
+    var t = m.twitch || {}, y = m.youtube || {}, k = m.kick || {}, g = m.growth || {}, goal = m.goal || {};
+    platform("p-twitch", t.followers, t.viewers, g.twitch);
+    platform("p-youtube", y.subscribers, y.viewers, g.youtube);
+    platform("p-kick", k.followers, k.viewers, g.kick);
+    // The goal counts all three platforms together, like the follower-goal overlay.
+    var total = (t.followers || 0) + (y.subscribers || 0) + (k.followers || 0);
+    var known = num(t.followers) || num(y.subscribers) || num(k.followers);
+    el("goaltext").textContent = goal.target > 0 ? (goal.title || "Follower goal") + ": " + (known ? commas(total) : "–") +
+      " / " + commas(goal.target) : "No follower goal set";
+    el("goalbar").style.width = goal.target > 0 ? pct(total / goal.target * 100) : "0";
+  }
+
+  // ---- Claude usage ----
+  function usageBar(card, label, w) {
+    var line = add(card, "div", "usage", label), outer;
+    add(line, "b", "", w ? Math.round(w.used) + "%" : "–");
+    if (w && num(w.resets_at)) add(line, "span", "small", "  resets " + when(w.resets_at));
+    outer = add(card, "div", "track", "");
+    add(outer, "div", "", "").style.width = w ? pct(w.used) : "0";
+  }
+  function renderUsage() {
+    var names = ["primary", "secondary"], i, r, card, f;
+    clear(el("roles"));
+    if (!usage) return;
+    for (i = 0; i < names.length; i++) {
+      r = usage.roles[names[i]];
+      if (!r || (i === 1 && usage.mode === "solo")) continue;
+      card = add(el("roles"), "div", "card", "");
+      add(card, "div", "head", names[i]);
+      if (r.signed_out) { add(card, "div", "usage", "Signed out"); continue; }
+      usageBar(card, "5 hours", r.five_hour);
+      usageBar(card, "Week", r.seven_day);
+      f = r.forecast;
+      add(card, "div", "usage", !f ? "No forecast yet" : f.lasts ? "Lasts the week" :
+        num(f.runs_out_at) ? "At this pace the weekly runs out ~" + when(f.runs_out_at, true) : "No forecast yet");
+    }
+  }
+  function usageAge() {
+    if (!usage) return;
+    var ms = Date.now() - usageAt, min = Math.floor(ms / 60000), old = ms > CLAUDE_OLD_MS;
+    el("claude").className = old ? "old" : "";
+    el("c-age").textContent = "Updated " + (min < 1 ? "just now" : min < 120 ? min + " min ago" : Math.floor(min / 60) + " h ago") +
+      (old ? ": the PC is off or duo is not running" : "");
+  }
+  function onUsage(m) {
+    if (m.type !== "claude_usage" || !m.roles) return;
+    usage = m; usageAt = Date.now() - (num(m.age_seconds) ? m.age_seconds * 1000 : 0);
+    renderUsage(); usageAge();
+  }
+  function loadUsage() {
+    ask("GET", "claude-usage", null, function (status, out) {
+      if (status === 200 && out && out.usage) onUsage(out.usage);
+      else if (status !== 200 && !usage) el("c-age").textContent = (out && out.reason) || "Claude usage not available";
+      else if (!usage) el("c-age").textContent = "Nothing received from the PC yet.";
+    });
+  }
+
+  PAGES.forEach(function (p) { el("tab-" + p).onclick = function () { show(p); }; });
+  window.desk.connect("stats", onStats);
+  // This socket is public, so it only says "changed". The numbers come from the keyed GET.
+  window.desk.connect("claude", function (m) { if (m.type === "claude_usage_changed") loadUsage(); }, function (on) { if (on) loadUsage(); });
+  setInterval(function () { if (tab === "tunes") progress(); usageAge(); }, 1000);
+  setInterval(loadQueue, 20000);
+  setInterval(loadUsage, 60000);
+  window.desk.start = function () {  // called last, once the controls script has had its chance to set deskRequest
+    var saved = "";
+    try { saved = localStorage.getItem(TAB_KEY); } catch (err) { saved = ""; }
+    show(PAGES.indexOf(saved) >= 0 ? saved : "wrap");
+    loadUsage();
+  };
+  window.desk.song = onSong; window.desk.channel = onStats; window.desk.claude = onUsage; window.desk.show = show;  // screenshot harness
 })();
 </script>
 <!-- Bets & dares controls. Only shown once the panel has the desk key (open /desk#key=<desk_control_key> once). -->
 <style>
-#games { display: none; position: fixed; left: 0; right: 0; bottom: 0; background: #0b0b0b; border-top: 4px solid #e60012; padding: 8px 10px 10px; box-sizing: border-box; }
-#games .gq { font-size: 19px; color: #fff; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#games .gq b { font-family: Anton, Impact, sans-serif; font-weight: normal; color: #e60012; margin-right: 8px; letter-spacing: 1px; }
-#games .gs { font-size: 14px; color: #aaa; margin: -2px 0 6px; }
+#games { display: none; }
+#games .gq { font-size: 20px; font-weight: 700; color: #fff; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#games .gq b { font-family: Anton, Impact, sans-serif; font-weight: normal; color: #ff4a57; margin-right: 8px; letter-spacing: 1px; }
+#games .gs { font-size: 16px; color: #cfcac0; margin: -2px 0 6px; }
 #games .row2 { display: flex; flex-wrap: wrap; align-items: center; }
 #games button {
-  font-family: Anton, Impact, "Arial Narrow", sans-serif; text-transform: uppercase; letter-spacing: 1px;
-  font-size: 22px; min-height: 52px; min-width: 64px; padding: 0 16px; margin: 0 8px 6px 0;
-  background: #1a1a1a; color: #fff; border: 2px solid #fff; border-radius: 0; -webkit-appearance: none;
+  font-family: "Archivo Black", "Arial Black", sans-serif; text-transform: uppercase;
+  font-size: 19px; min-height: 52px; min-width: 64px; padding: 0 18px; margin: 0 14px 10px 4px;
+  background: transparent; color: var(--white); border: 0; border-radius: 0; -webkit-appearance: none;
 }
-#games button.win { background: #e60012; border-color: #e60012; }
-#games button.arm { background: #fff; color: #000; }
-#games button.quiet { border-color: #555; color: #bbb; font-size: 17px; }
+#games button.win::before { background: var(--red); box-shadow: 4px 4px 0 var(--white); }
+#games button.arm { color: var(--black); }
+#games button.arm::before { background: var(--white); }
+#games button.quiet { font-size: 16px; }
 #games .count { font-family: Anton, Impact, sans-serif; font-size: 40px; color: #fff; margin: 0 14px 6px 4px; min-width: 40px; text-align: center; }
 #games .msg { color: #ffb000; font-size: 14px; min-height: 16px; }
 </style>
-<div id="games"><div id="g-body"></div><div class="msg" id="g-msg"></div></div>
 <script>
 (function () {
   "use strict";
@@ -336,19 +628,11 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     b.appendChild(btn);
     document.getElementById("g-msg").textContent = note || "";
     g.style.display = "block";
-    fitWrap();
   }
-  // The bar is fixed to the bottom, so the chat above it is sized to what is left, on every resize too.
-  function fitWrap() {
-    var g = document.getElementById("games");
-    if (g.style.display === "block") document.getElementById("wrap").style.height = (window.innerHeight - g.offsetHeight) + "px";
-  }
-  window.addEventListener("resize", function () { if (last) render(last); else fitWrap(); });
   if (!key) { askKey(badNote); return; }
 
   var games = document.getElementById("games"), body = document.getElementById("g-body"), msg = document.getElementById("g-msg");
   if (badNote) msg.textContent = badNote;
-  var wrap = document.getElementById("wrap");
 
   function request(method, path, data, done) {
     var x = new XMLHttpRequest();
@@ -363,6 +647,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     };
     x.send(data ? JSON.stringify(data) : null);
   }
+  window.deskRequest = request;  // the music and Claude panels use the same key
 
   function act(path, data) {
     if (busy) return;
@@ -453,17 +738,22 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     while (body.firstChild) body.removeChild(body.firstChild);
     body.appendChild(out);
     games.style.display = "block";
-    fitWrap();
+  }
+
+  // The dot on the tab: a bet or dare is live, seen from the Live tab too.
+  function dot(state) {
+    var on = state && ((state.bets && state.bets.active) || (state.dares && state.dares.current));
+    document.getElementById("gamesdot").className = on ? "on" : "";
   }
 
   var refused = false;  // the button is drawn once, not again on every poll while it is still refused
   function poll() {
     request("GET", "minigames", null, function (status, out) {
-      // last/armed cleared too: a resize or the arm timer calls render(last), which would draw stale controls back over the button.
-      if (status === 403) { last = null; armed = null; if (!refused) askKey("Desk key refused: enter it again"); refused = true; return; }
+      // last/armed cleared too: the arm timer calls render(last), which would draw stale controls back over the button.
+      if (status === 403) { last = null; armed = null; dot(null); if (!refused) askKey("Desk key refused: enter it again"); refused = true; return; }
       if (refused) msg.textContent = "";  // the key works again (fixed in Settings): drop the refusal note
       refused = false;
-      if (status === 200 && out) { last = out; if (!armed) render(out); }
+      if (status === 200 && out) { last = out; dot(out); if (!armed) render(out); }
     });
   }
 
@@ -471,5 +761,6 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   poll();
 })();
 </script>
+<script>window.desk.start();</script>
 </body>
 </html>
