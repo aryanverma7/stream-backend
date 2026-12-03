@@ -39,5 +39,9 @@ app.db
 app.db-wal
 app.db-shm
 
+# Real game screenshots for the OCR test (copyright): only their manifest is committed
+tests/fixtures/game_ocr_real/*
+!tests/fixtures/game_ocr_real/manifest.json
+
 # Windows mark-of-the-web metadata from copying files through Windows
 *:Zone.Identifier

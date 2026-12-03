@@ -89,6 +89,35 @@ class TestRealOcr:
         assert game_ocr.detect(game_ocr.read_text(frame(""))) is None
 
 
+def shape_frame(event: str, text=(255, 255, 255), back=(130, 0, 30), size=(1280, 411)) -> bytes:
+    """The stored banner shape painted where the game puts it. Needs no tesseract."""
+    box, mask = game_ocr._SHAPES[event]
+    word = Image.new("L", (box[2] - box[0], box[3] - box[1]))
+    word.putdata([255 * v for v in mask])
+    img = Image.new("RGB", game_ocr.SHAPE_FRAME, back)
+    img.paste(Image.new("RGB", word.size, text), box[:2], word)
+    out = io.BytesIO()
+    img.resize(size).save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+class TestShapes:
+    @pytest.mark.parametrize("event", ["wasted", "busted", "failed", "victory", "defeat"])
+    @pytest.mark.parametrize("colors", [((255, 255, 255), (130, 0, 30)), ((200, 30, 50), (0, 0, 0)), ((30, 140, 200), (0, 0, 0))])
+    def test_each_banner_is_itself_without_tesseract(self, event, colors, monkeypatch):
+        monkeypatch.setattr(game_ocr.pytesseract, "image_to_string", lambda *a, **k: pytest.fail("OCR ran"))
+        assert game_ocr.detect(game_ocr.read_text(shape_frame(event, *colors))) == event
+
+    def test_flat_screens_and_other_crops_are_nothing(self):
+        assert game_ocr.banner_event(Image.new("RGB", (1280, 411))) is None
+        assert game_ocr.shape_scores(Image.new("RGB", (800, 600))) == {}
+
+    def test_an_event_with_its_keywords_emptied_stays_off(self, monkeypatch):
+        config._data["gta_ocr_keywords"] = {"wasted": []}
+        monkeypatch.setattr(game_ocr.pytesseract, "image_to_string", lambda *a, **k: "")
+        assert game_ocr.detect(game_ocr.read_text(shape_frame("wasted"))) is None
+
+
 class TestActing:
     @pytest.mark.asyncio
     async def test_log_mode_spots_but_never_touches_the_bet(self, monkeypatch):
