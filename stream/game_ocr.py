@@ -21,6 +21,12 @@ dashboard and their frames saved to logs/gta-ocr/, but no bet is touched.
 After a stream, check those frames, tune the keywords, then set "act". The
 desk-panel buttons stay the backup and override either way.
 
+**Shapes first, text second.** Tesseract cannot read GTA 6's banner font (it got
+1 of 19 real WASTED screens). Each banner is the same word at the same place and
+size, so `banner_event` compares that spot with the word's stored shape
+(game_ocr_shapes.py) before any OCR. A custom `game_region` of another aspect
+ratio falls back to OCR; one of the same ratio elsewhere just never matches.
+
     gta_ocr_mode               "off" | "log" (default) | "act"  - GTA events
     deadlock_ocr_mode          "off" | "log" (default) | "act"  - victory / defeat
     gta_ocr_keywords           {"wasted": ["WASTED"], ...} - whole words/phrases, any case;
@@ -28,18 +34,21 @@ desk-panel buttons stay the backup and override either way.
     gta_ocr_debounce_seconds   one event per this many seconds (a banner stays up for several frames)
 """
 import asyncio
+import base64
 import io
 import re
 import time
+import zlib
 from collections import deque
 
 import pytesseract
 from aiohttp import web
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 from core.config import config
 from core.logger import LOG_DIR, get_logger
 from stream import bets, credit_ocr
+from stream.game_ocr_shapes import SHAPES
 
 log = get_logger("GameOCR")
 
@@ -64,6 +73,9 @@ SAMPLE_EVERY_SECONDS = 30
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 # Big banner text, not a paragraph: one block, and a bigger image reads better.
 _TESSERACT_CONFIG = "--psm 6"
+SHAPE_FRAME = (320, 103)  # the agent's default crop (70% x 40% of a 16:9 screen), shrunk
+# On 138 real frames a banner's own shape scores about 0.8, any other frame under 0.5.
+SHAPE_MIN_SCORE = 0.65
 
 
 class GameOcrState:
@@ -156,13 +168,53 @@ def _fit(image: Image.Image) -> Image.Image:
     return image
 
 
+def _decode_shape(box, data: str):
+    size = (box[2] - box[0], box[3] - box[1])
+    mask = Image.frombytes("1", size, zlib.decompress(base64.b64decode(data)))
+    return box, [1 if v else 0 for v in mask.convert("L").tobytes()]
+
+
+_SHAPES = {event: _decode_shape(*shape) for event, shape in SHAPES.items()}
+
+
+def _correlation(a, b) -> float:
+    n, sa, sb = len(a), sum(a), sum(b)
+    va = sum(v * v for v in a) - sa * sa / n
+    vb = sum(v * v for v in b) - sb * sb / n
+    if va < n or vb <= 0:  # a flat patch (black screen) has no shape
+        return 0.0
+    return (sum(x * y for x, y in zip(a, b)) - sa * sb / n) / (va * vb) ** 0.5
+
+
+def shape_scores(image: Image.Image) -> dict:
+    """How closely the frame matches each banner's shape, -1 to 1; empty when the crop is not the default one."""
+    if abs(image.width / image.height - SHAPE_FRAME[0] / SHAPE_FRAME[1]) > 0.15:
+        return {}
+    r, g, b = image.convert("RGB").resize(SHAPE_FRAME, Image.BOX).split()
+    # Darkest channel: white text off a red or blue tint. Brightest: the red or blue text left on black.
+    planes = (ImageChops.darker(ImageChops.darker(r, g), b), ImageChops.lighter(ImageChops.lighter(r, g), b))
+    return {event: max(_correlation(plane.crop((x0 + dx, y0 + dy, x1 + dx, y1 + dy)).tobytes(), mask)
+                       for plane in planes for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            for event, ((x0, y0, x1, y1), mask) in _SHAPES.items()}
+
+
+def banner_event(image: Image.Image) -> "str | None":
+    scores = shape_scores(image)
+    best = max(scores, key=scores.get, default=None)
+    return best if best and scores[best] >= SHAPE_MIN_SCORE else None
+
+
 def read_text(image_bytes: bytes) -> str:
     """
-    Tesseract on a frame, trying each prepared view until one shows an
+    The banner's word if its shape is on the frame, else Tesseract, trying each prepared view until one shows an
     event (see _views). Returns the text of the view that matched, or all
     of it joined when none did.
     """
-    image = _fit(Image.open(io.BytesIO(image_bytes)))
+    image = Image.open(io.BytesIO(image_bytes))
+    banner = banner_event(image)
+    if banner and detect(banner) == banner:  # an event whose keywords were emptied or changed stays with OCR
+        return banner.upper()
+    image = _fit(image)
     texts = []
     for view in _views(image):
         text = pytesseract.image_to_string(view, config=_TESSERACT_CONFIG)
