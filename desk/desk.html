@@ -850,19 +850,26 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 
   var refused = false;  // the button is drawn once, not again on every poll while it is still refused
   var failed = false;
+  var locked = false;  // showing the 429 lockout note
   function poll() {
     window.desk.load("games", 1);
     request("GET", "minigames", null, function (status, out) {
       window.desk.load("games", -1);
-      if (status === 429) { msg.textContent = (out && out.reason) || "Too many wrong keys, wait"; games.style.display = "block"; return; }
+      if (status === 429) {  // locked out: no stale controls to tap; the 200 after the window redraws them
+        last = null; armed = null; dot(null); locked = true;
+        var b = document.getElementById("g-body");
+        while (b.firstChild) b.removeChild(b.firstChild);
+        window.desk.wait("games", false);
+        msg.textContent = (out && out.reason) || "Too many wrong keys, wait"; games.style.display = "block"; return;
+      }
       if (status !== 200 && status !== 403 && !last) {  // keeps waiting, but says why
         if (!msg.textContent) { failed = true; msg.textContent = "Games not available (" + status + "), trying again"; }
         games.style.display = "block";
         return;
       }
       window.desk.wait("games", false);
-      if (failed) msg.textContent = "";
-      failed = false;
+      if (failed || locked) msg.textContent = "";
+      failed = false; locked = false;
       // last/armed cleared too: the arm timer calls render(last), which would draw stale controls back over the button.
       if (status === 403) { last = null; armed = null; dot(null); if (!refused) askKey("Desk key refused: enter it again"); refused = true; return; }
       if (refused) msg.textContent = "";  // the key works again (fixed in Settings): drop the refusal note

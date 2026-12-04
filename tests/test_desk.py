@@ -187,6 +187,13 @@ def test_the_refusal_note_goes_once_the_key_works_again():
     assert out["msg"] == "" and out["sent"] == ["DummyDeskKey1234", "DummyDeskKey1234"]
 
 
+def test_a_lockout_hides_the_controls_and_its_note_goes_when_it_ends():
+    locked = _run(stored="DummyDeskKey1234", status=[200, 429], ticks=1)
+    assert locked["buttons"] == [] and "wrong keys" in locked["msg"].lower(), locked
+    over = _run(stored="DummyDeskKey1234", status=[429, 200], ticks=1)
+    assert over["msg"] == "" and over["buttons"] and over["buttons"] != ["Enter desk key"], over
+
+
 def test_claude_usage_is_fetched_with_the_key_on_load_after_a_ping_and_every_minute():
     out = _run(stored="DummyDeskKey1234", panel=True)
     want = ["/api/desk/claude-usage", "DummyDeskKey1234"]
