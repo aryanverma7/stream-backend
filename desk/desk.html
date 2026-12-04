@@ -668,6 +668,8 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 <style>
 #games { display: none; }
 #games .gq { font-size: 20px; font-weight: 700; color: #fff; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#games .gd { font-size: 24px; font-weight: 700; color: #fff; line-height: 1.2; margin: 0 0 4px; word-wrap: break-word; }
+#games .gf { font-size: 18px; font-weight: 700; color: #ffc400; margin: 0 0 8px; }
 #games .gq b { font-family: Anton, Impact, sans-serif; font-weight: normal; color: #ff4a57; margin-right: 8px; letter-spacing: 1px; }
 #games .gs { font-size: 16px; color: #cfcac0; margin: -2px 0 6px; }
 #games .row2 { display: flex; flex-wrap: wrap; align-items: center; }
@@ -808,9 +810,12 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
 
   function renderDare(dare, out) {
-    var q = text("div", "gq", dare.text + "  — " + dare.username);
-    q.insertBefore(text("b", "", dare.phase === "pending" ? "Dare (" + dare.seconds_left + "s)" : "Dare accepted"), q.firstChild);
-    out.appendChild(q);
+    var pts = String(dare.cost || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " pts";
+    var head = text("div", "gq", pts + (dare.phase === "pending" ? "  ·  " + dare.seconds_left + "s to decide" : ""));
+    head.insertBefore(text("b", "", dare.phase === "pending" ? "Dare" : "Dare accepted"), head.firstChild);
+    out.appendChild(head);
+    out.appendChild(text("div", "gd", dare.text));
+    out.appendChild(text("div", "gf", "from " + dare.username + (dare.platform ? " (" + dare.platform + ")" : "")));
     var row = document.createElement("div"); row.className = "row2";
     if (dare.phase === "pending") {
       row.appendChild(button("Accept", "win", function () { act("dares/accept"); }));
