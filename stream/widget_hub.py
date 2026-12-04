@@ -31,6 +31,17 @@ _closing: set = set()
 
 log = get_logger("WidgetHub")
 
+_LOOPBACK = frozenset({"127.0.0.1", "::1"})
+
+
+def client_address(request: web.Request) -> str:
+    """The caller's address. CF-Connecting-IP is believed only from loopback (cloudflared on this
+    machine); a direct LAN connection could put anything in it."""
+    remote = request.remote or ""
+    if remote in _LOOPBACK:
+        return request.headers.get("CF-Connecting-IP") or remote
+    return remote
+
 
 class WidgetHub:
     def __init__(self):
@@ -45,7 +56,7 @@ class WidgetHub:
     async def handle_connection(self, request: web.Request) -> web.StreamResponse:
         # Widgets identify themselves via a query param, e.g. ?widget=roulette
         tag = request.query.get("widget", "unknown")
-        address = request.headers.get("CF-Connecting-IP") or request.remote or ""
+        address = client_address(request)
         if (tag not in KNOWN_TAGS or sum(self._sockets.values()) >= MAX_WIDGET_SOCKETS
                 or self._sockets[address] >= MAX_SOCKETS_PER_CLIENT):
             return web.Response(status=503, text="No widget connection available")

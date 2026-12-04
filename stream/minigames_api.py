@@ -23,7 +23,7 @@ from core.config import config
 from core.logger import get_logger
 from stream import bets, dares
 from stream import minigames_common as common
-from stream.widget_hub import widget_hub
+from stream.widget_hub import client_address, widget_hub
 
 log = get_logger("MiniGames")
 
@@ -123,10 +123,6 @@ _clock = time.monotonic
 _wrong_keys: "dict[str, deque]" = {}  # address -> times of its last WRONG_KEY_LIMIT wrong keys
 
 
-def _client_address(request: web.Request) -> str:
-    return request.headers.get("CF-Connecting-IP") or request.remote or ""
-
-
 def _recent(address: str, now: float) -> int:
     times = _wrong_keys.get(address)
     return sum(1 for t in times if now - t < WRONG_KEY_WINDOW_SECONDS) if times else 0
@@ -144,7 +140,7 @@ def _note_wrong_key(address: str) -> None:
 
 def _desk(handler):
     async def guarded(request: web.Request) -> web.Response:
-        address = _client_address(request)
+        address = client_address(request)
         if _recent(address, _clock()) >= WRONG_KEY_LIMIT:
             return web.json_response({"ok": False, "reason": "too many wrong keys, wait"}, status=429)
         if not _desk_allowed(request):

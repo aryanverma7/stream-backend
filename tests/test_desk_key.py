@@ -1,7 +1,9 @@
+from unittest.mock import MagicMock
+
 import pytest
 import pytest_asyncio
 from aiohttp import web
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from core.config import config
 from stream import minigames_api
@@ -63,6 +65,34 @@ async def test_missing_key_is_not_a_guess(client):
     for _ in range(20):
         assert (await client.get("/api/desk/x", headers={"CF-Connecting-IP": "1.1.1.1"})).status == 403
     assert (await get(client, KEY)).status == 200
+
+
+async def direct(key, fake_ip, remote="192.168.1.50"):
+    """A request straight to port 8765 from `remote`, not through cloudflared."""
+    transport = MagicMock()
+    transport.get_extra_info.side_effect = lambda name, default=None: (remote, 5000) if name == "peername" else default
+    request = make_mocked_request("GET", "/api/desk/x", transport=transport,
+                                  headers={"X-Desk-Key": key, "CF-Connecting-IP": fake_ip})
+    return await minigames_api._desk(lambda r: _ok())(request)
+
+
+async def _ok():
+    return web.json_response({"ok": True})
+
+
+@pytest.mark.asyncio
+async def test_direct_request_cannot_dodge_the_limit_with_a_fake_header(client):
+    for i in range(10):
+        assert (await direct("wrong", f"9.9.9.{i}")).status == 403
+    assert (await direct(KEY, "9.9.9.99")).status == 429
+
+
+@pytest.mark.asyncio
+async def test_direct_request_cannot_lock_out_another_address(client):
+    for _ in range(10):
+        await direct("wrong", "1.1.1.1")
+    assert (await get(client, KEY, ip="1.1.1.1")).status == 200  # the iPad, through the tunnel
+    assert (await direct(KEY, "x", remote="192.168.1.60")).status == 200
 
 
 def test_table_is_bounded(monkeypatch):
