@@ -34,8 +34,8 @@ def get(c, key, ip="1.1.1.1"):
 
 @pytest.mark.asyncio
 async def test_ten_wrong_keys_lock_out_the_address_even_with_the_right_key(client):
-    for _ in range(10):
-        assert (await get(client, "wrong")).status == 403
+    for i in range(10):
+        assert (await get(client, f"wrong{i}")).status == 403
     r = await get(client, KEY)
     assert r.status == 429 and await r.json() == {"ok": False, "reason": "too many wrong keys, wait"}
     assert (await get(client, KEY, ip="2.2.2.2")).status == 200  # another address is untouched
@@ -43,8 +43,8 @@ async def test_ten_wrong_keys_lock_out_the_address_even_with_the_right_key(clien
 
 @pytest.mark.asyncio
 async def test_lockout_ends_with_the_window(client):
-    for _ in range(10):
-        await get(client, "wrong")
+    for i in range(10):
+        await get(client, f"wrong{i}")
     client.now[0] += 599
     assert (await get(client, KEY)).status == 429
     client.now[0] += 2
@@ -53,11 +53,20 @@ async def test_lockout_ends_with_the_window(client):
 
 @pytest.mark.asyncio
 async def test_right_key_does_not_reset_another_address(client):
-    for _ in range(9):
-        await get(client, "wrong")
+    for i in range(9):
+        await get(client, f"wrong{i}")
     assert (await get(client, KEY, ip="2.2.2.2")).status == 200
-    await get(client, "wrong")
+    await get(client, "wrong-tenth")
     assert (await get(client, KEY)).status == 429
+
+
+@pytest.mark.asyncio
+async def test_a_stale_key_polled_50_times_never_locks_out(client):
+    for _ in range(50):
+        assert (await get(client, "the-old-desk-key-1")).status == 403
+        client.now[0] += 2
+    assert (await get(client, KEY)).status == 200
+    assert all(len(k) == 64 and "old" not in k for k in minigames_api._wrong_keys["1.1.1.1"])  # sha256, never the key
 
 
 @pytest.mark.asyncio
@@ -83,14 +92,14 @@ async def _ok():
 @pytest.mark.asyncio
 async def test_direct_request_cannot_dodge_the_limit_with_a_fake_header(client):
     for i in range(10):
-        assert (await direct("wrong", f"9.9.9.{i}")).status == 403
+        assert (await direct(f"wrong{i}", f"9.9.9.{i}")).status == 403
     assert (await direct(KEY, "9.9.9.99")).status == 429
 
 
 @pytest.mark.asyncio
 async def test_direct_request_cannot_lock_out_another_address(client):
-    for _ in range(10):
-        await direct("wrong", "1.1.1.1")
+    for i in range(10):
+        await direct(f"wrong{i}", "1.1.1.1")
     assert (await get(client, KEY, ip="1.1.1.1")).status == 200  # the iPad, through the tunnel
     assert (await direct(KEY, "x", remote="192.168.1.60")).status == 200
 
@@ -100,8 +109,8 @@ def test_table_is_bounded(monkeypatch):
     monkeypatch.setattr(minigames_api, "_clock", lambda: now[0])
     monkeypatch.setattr(minigames_api, "_wrong_keys", {})
     for i in range(1500):
-        minigames_api._note_wrong_key(f"a{i}")
+        minigames_api._note_wrong_key(f"a{i}", "k")
     assert len(minigames_api._wrong_keys) <= minigames_api.MAX_TRACKED_ADDRESSES
     now[0] = 601
-    minigames_api._note_wrong_key("fresh")
+    minigames_api._note_wrong_key("fresh", "k")
     assert list(minigames_api._wrong_keys) == ["fresh"]

@@ -13,9 +13,9 @@ auth.py and checks its own `X-Desk-Key` against `desk_control_key`
 instead; with no key configured every desk call is refused.
 """
 import asyncio
+import hashlib
 import hmac
 import time
-from collections import deque
 
 from aiohttp import web
 
@@ -120,22 +120,27 @@ WRONG_KEY_LIMIT = 10
 WRONG_KEY_WINDOW_SECONDS = 600
 MAX_TRACKED_ADDRESSES = 1000
 _clock = time.monotonic
-_wrong_keys: "dict[str, deque]" = {}  # address -> times of its last WRONG_KEY_LIMIT wrong keys
+# address -> {sha256 of a wrong key: when first sent}. DISTINCT keys are counted: the desk polls every
+# 2 s with its saved key, and a stale one after the key is changed is one mistake, not a guess per poll.
+_wrong_keys: "dict[str, dict[str, float]]" = {}
 
 
 def _recent(address: str, now: float) -> int:
-    times = _wrong_keys.get(address)
-    return sum(1 for t in times if now - t < WRONG_KEY_WINDOW_SECONDS) if times else 0
+    keys = _wrong_keys.get(address)
+    return sum(1 for t in keys.values() if now - t < WRONG_KEY_WINDOW_SECONDS) if keys else 0
 
 
-def _note_wrong_key(address: str) -> None:
+def _note_wrong_key(address: str, key: str) -> None:
     now = _clock()
     if address not in _wrong_keys and len(_wrong_keys) >= MAX_TRACKED_ADDRESSES:
         for a in [a for a in _wrong_keys if not _recent(a, now)]:
             del _wrong_keys[a]
         while len(_wrong_keys) >= MAX_TRACKED_ADDRESSES:  # still full: forget the address added first
             del _wrong_keys[next(iter(_wrong_keys))]
-    _wrong_keys.setdefault(address, deque(maxlen=WRONG_KEY_LIMIT)).append(now)
+    keys = _wrong_keys.setdefault(address, {})
+    for k in [k for k, t in keys.items() if now - t >= WRONG_KEY_WINDOW_SECONDS]:
+        del keys[k]  # at most WRONG_KEY_LIMIT live entries remain: the lockout check runs first
+    keys.setdefault(hashlib.sha256(key.encode()).hexdigest(), now)
 
 
 def _desk(handler):
@@ -146,7 +151,7 @@ def _desk(handler):
         if not _desk_allowed(request):
             # A missing key (or none configured) is not a guess: the panel polls before a key is entered.
             if request.headers.get("X-Desk-Key") and len(str(config.get("desk_control_key", "") or "")) >= 12:
-                _note_wrong_key(address)
+                _note_wrong_key(address, request.headers["X-Desk-Key"])
             return web.json_response({"ok": False, "reason": "desk key missing or wrong"}, status=403)
         return await handler(request)
     return guarded
