@@ -856,7 +856,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     request("GET", "minigames", null, function (status, out) {
       window.desk.load("games", -1);
       if (status === 429) {  // locked out: no stale controls to tap; the 200 after the window redraws them
-        last = null; armed = null; dot(null); locked = true;
+        last = null; armed = null; dot(null); locked = true; refused = false; failed = false;  // a 403 after this redraws the key button
         var b = document.getElementById("g-body");
         while (b.firstChild) b.removeChild(b.firstChild);
         window.desk.wait("games", false);

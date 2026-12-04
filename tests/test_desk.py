@@ -194,6 +194,11 @@ def test_a_lockout_hides_the_controls_and_its_note_goes_when_it_ends():
     assert over["msg"] == "" and over["buttons"] and over["buttons"] != ["Enter desk key"], over
 
 
+def test_a_refusal_after_a_lockout_offers_the_key_button_again():
+    out = _run(stored="WrongDummyKey123", status=[403, 429, 403], ticks=2)
+    assert out["buttons"] == ["Enter desk key"] and "refused" in out["msg"], out
+
+
 def test_claude_usage_is_fetched_with_the_key_on_load_after_a_ping_and_every_minute():
     out = _run(stored="DummyDeskKey1234", panel=True)
     want = ["/api/desk/claude-usage", "DummyDeskKey1234"]
