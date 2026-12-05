@@ -58,11 +58,19 @@ async def fresh(tmp_path, monkeypatch):
 class TestDetect:
     @pytest.mark.parametrize("text,event", [
         ("WASTED", "wasted"), ("  wasted\n", "wasted"), ("BUSTED!", "busted"),
-        ("Failed\nThe target escaped.", "failed"), ("MISSION PASSED", "passed"), ("mission complete", "passed"),
+        ("Failed\nThe target escaped.", "failed"), ("MISSION PASSED", None), ("mission complete", None),
         ("", None), ("BYPASSED THE GATE", None), ("Waste disposal", None),
     ])
     def test_words(self, text, event):
         assert game_ocr.detect(text) == event
+
+    def test_defaults_act_on_both_games_and_passed_is_off(self):
+        assert game_ocr.mode() == "act" and game_ocr.mode("victory") == "act"
+        assert game_ocr.detect("MISSION PASSED") is None and game_ocr.detect("PASSED") is None
+
+    def test_explicit_passed_keywords_turn_it_on(self):
+        config._data["gta_ocr_keywords"] = {"passed": ["MISSION PASSED", "PASSED"]}
+        assert game_ocr.detect("MISSION PASSED") == "passed" and game_ocr.detect("passed") == "passed"
 
     def test_wasted_wins_over_failed_on_one_screen(self):
         assert game_ocr.detect("WASTED\nMISSION FAILED") == "wasted"
@@ -83,6 +91,7 @@ class TestRealOcr:
         ("MISSION PASSED", None, (240, 200, 60), "", "passed"),
     ])
     def test_reads_banners_off_a_busy_scene(self, text, banner, color, sub, event):
+        config._data["gta_ocr_keywords"] = {"passed": ["MISSION PASSED"]}
         assert game_ocr.detect(game_ocr.read_text(frame(text, banner, color=color, sub=sub))) == event
 
     def test_plain_gameplay_is_nothing(self):
@@ -121,6 +130,7 @@ class TestShapes:
 class TestActing:
     @pytest.mark.asyncio
     async def test_log_mode_spots_but_never_touches_the_bet(self, monkeypatch):
+        config._data["gta_ocr_mode"] = "log"
         monkeypatch.setattr(game_ocr, "read_text", lambda b: "WASTED")
         await bets.open_bet("Deaths?", ["over", "under"], counter=bets.preset_counter("deaths"),
                             auto=bets.preset_auto("deaths"))
@@ -208,7 +218,7 @@ class TestDeadlock:
 
     @pytest.mark.asyncio
     async def test_the_two_games_have_their_own_modes(self, monkeypatch):
-        config._data["gta_ocr_mode"] = "act"  # GTA trusted, Deadlock still being checked
+        config._data["deadlock_ocr_mode"] = "log"  # GTA on the default act, Deadlock still being checked
         monkeypatch.setattr(game_ocr, "read_text", lambda b: "DEFEAT")
         await bets.open_bet("Win?", ["yes", "no"], auto=bets.preset_auto("win"))
         result = await game_ocr.process_frame(b"png")
@@ -239,6 +249,7 @@ async def test_log_mode_keeps_a_sample_frame_every_30s_so_misses_can_be_tuned(mo
     clock = [1000.0]
     monkeypatch.setattr(game_ocr, "_now", lambda: clock[0])
     monkeypatch.setattr(game_ocr, "read_text", lambda b: "just driving")
+    config._data["deadlock_ocr_mode"] = "log"
     monkeypatch.setattr(game_ocr.time, "strftime", lambda f: str(int(clock[0])))
     await bets.open_bet("Win?", ["yes", "no"], auto=bets.preset_auto("win"))
     await game_ocr.process_frame(b"png")
@@ -260,6 +271,7 @@ async def test_samples_never_push_out_event_frames(monkeypatch):
     monkeypatch.setattr(game_ocr, "_now", lambda: clock[0])
     monkeypatch.setattr(game_ocr.time, "strftime", lambda f: str(int(clock[0])))
     text = ["WASTED"]
+    config._data["gta_ocr_mode"] = "log"
     monkeypatch.setattr(game_ocr, "read_text", lambda b: text[0])
     await bets.open_bet("Deaths?", ["over", "under"], counter=bets.preset_counter("deaths"),
                         auto=bets.preset_auto("deaths"))
