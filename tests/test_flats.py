@@ -252,6 +252,26 @@ def test_import_refuses_an_empty_page_and_an_unknown_mode():
         imports.import_page(LD_PAGE.replace("rent", "x"), "https://housing.com/x", None)
 
 
+def test_scrub_name_pass_is_skipped_without_names():
+    import scrub_flat_fixtures as s
+    assert s.name_pattern(set()) is None and s.name_pattern({"abc", s.PLACEHOLDER}) is None
+    assert s.name_pattern({"Ravi Kumar"}).sub(s.PLACEHOLDER, "by ravi-kumar here") == f"by {s.PLACEHOLDER} here"
+
+
+def test_import_mode_matches_whole_words_only():
+    m = imports._mode
+    assert m("https://housing.com/in/buy/pune/flat-near-parent-current-preleased-tower", "") == "buy"
+    assert m("https://x.com/p", '<link rel="canonical" href="https://x.com/flats-for-sale-in-parent-colony">') == "buy"
+    assert m("https://x.com/property-for-rent-in-baner", "") == "rent"
+    with pytest.raises(imports.BadPage, match="rent or buy"):
+        m("https://x.com/rent-or-buy", "")
+    with pytest.raises(imports.BadPage, match="rent or buy"):
+        m("https://x.com/parent-current", "")
+    # the explicit mode argument still wins over the URL
+    _, ls = imports.import_page(LD_PAGE, "https://housing.com/buy/x", "rent")
+    assert {l.mode for l in ls} == {"rent"}
+
+
 # --- routes -----------------------------------------------------------------------------------
 
 @pytest_asyncio.fixture

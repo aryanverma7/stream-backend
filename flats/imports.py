@@ -27,11 +27,12 @@ _PLACE_TYPES = {"Apartment", "Residence", "House", "SingleFamilyResidence", "Acc
 def _mode(url: str, page: str) -> str:
     m = _CANON.search(page)
     where = f"{url} {m.group(1) if m else ''}".lower()
-    if re.search(r"rent|lease", where):
-        return "rent"
-    if re.search(r"sale|buy|resale", where):
-        return "buy"
-    raise BadPage("say rent or buy")
+    # whole words only: "parent", "current", "preleased" in an address must not make a buy page rent
+    rent = re.search(r"(?<![a-z])(?:rent|rental|lease)(?![a-z])", where)
+    buy = re.search(r"(?<![a-z])(?:sale|resale|buy)(?![a-z])", where)
+    if bool(rent) == bool(buy):
+        raise BadPage("say rent or buy")
+    return "rent" if rent else "buy"
 
 
 def _site(url: str, page: str) -> str | None:

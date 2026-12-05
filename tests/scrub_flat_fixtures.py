@@ -64,6 +64,15 @@ def _values(n, sub):
     return sub(n) if isinstance(n, str) else n
 
 
+def name_pattern(names):
+    """A scrubbed name still present elsewhere (a URL slug, a description, a card's visible text).
+    None when there is no name: an empty alternation would match every word boundary."""
+    names = sorted((n for n in names if len(n) >= 4 and n != PLACEHOLDER), key=len, reverse=True)
+    if not names:
+        return None
+    return re.compile(r"\b(?:" + "|".join(re.escape(n).replace(r"\ ", r"[\s-]+") for n in names) + r")\b", re.I)
+
+
 def main():
     names: set[str] = set()
     files = {}
@@ -72,11 +81,11 @@ def main():
         if kind in ("json", "html"):
             with open(os.path.join(D, f), encoding="utf-8") as fh:
                 files[f] = (kind, scrub(fh.read(), kind, names))
-    names = sorted((n for n in names if len(n) >= 4 and n != PLACEHOLDER), key=len, reverse=True)
-    # a scrubbed name still present elsewhere (a URL slug, a description, a card's visible text)
-    pat = re.compile(r"\b(?:" + "|".join(re.escape(n).replace(r"\ ", r"[\s-]+") for n in names) + r")\b", re.I)
+    pat = name_pattern(names)
     for f, (kind, text) in files.items():
-        if kind == "json":
+        if pat is None:
+            pass
+        elif kind == "json":
             text = json.dumps(_values(json.loads(text), lambda s: pat.sub(PLACEHOLDER, s)), ensure_ascii=False)
         else:
             text = pat.sub(PLACEHOLDER, text)
