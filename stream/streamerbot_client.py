@@ -179,11 +179,15 @@ def split_message(text: str, limit: int) -> "list[str]":
     parts: list[str] = []
     remaining = text.strip()
     while remaining and len(parts) < MAX_MESSAGE_PARTS:
+        if parts and remaining.startswith("!"):
+            # A continuation is posted by the moderator bot as its own message, and chat text
+            # (a dare, a name) can put "!addpoints ..." right there; Cloudbot would run it.
+            remaining = "… " + remaining
         if len(remaining) <= limit:
             parts.append(remaining)
             remaining = ""
             break
-        cut = remaining.rfind(" ", 0, limit + 1)
+        cut = remaining.rfind(" ", 2, limit + 1)  # from 2: never cut right after the "… " marker
         if cut <= 0:
             cut = limit  # one word longer than a whole message
         parts.append(remaining[:cut].rstrip())

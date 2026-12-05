@@ -11,6 +11,7 @@ is the only way the editor ever sees them.
 """
 import hashlib
 import json
+import re
 import secrets
 import time
 
@@ -192,6 +193,8 @@ def add_note(link, name, kind, body, start_s, end_s, client_id, now=None) -> dic
     body = body.strip() if isinstance(body, str) else ""
     if not 1 <= len(name) <= NAME_MAX:
         raise ValueError(f"Type a name of up to {NAME_MAX} characters")
+    if not re.fullmatch(r"[\w .-]+", name):  # it reaches the streamer's Discord DM: no markup, no newlines
+        raise ValueError("Use only letters, digits, spaces and . _ - in your name")
     if not 1 <= len(body) <= BODY_MAX:
         raise ValueError(f"Write a note of up to {BODY_MAX} characters")
     if kind not in ec.KINDS:

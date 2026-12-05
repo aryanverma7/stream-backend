@@ -39,7 +39,7 @@ import time
 from stream import credit_ocr
 from core.config import config
 from core.logger import get_logger
-from stream.points import UnknownUser, UnusableName, grant_points, no_wallet_reply, try_spend
+from stream.points import NEEDS_BALANCE_MESSAGE, NeedsBalance, UnknownUser, UnusableName, grant_points, no_wallet_reply, try_spend
 from stream.streamerbot_client import parse_chat_message, streamerbot
 from stream.widget_hub import widget_hub
 
@@ -644,7 +644,9 @@ async def trigger_roulette(username: str, platform: str = "twitch") -> dict:
         # the cloudbot backend cannot read a balance at all and decides by
         # spending, so a check here would have nothing to check.
         try:
-            paid, balance = await try_spend(username, cost, platform=platform)
+            paid, balance = await try_spend(username, cost, platform=platform, refundable=True)
+        except NeedsBalance:
+            return {"ok": False, "reason": NEEDS_BALANCE_MESSAGE}
         except UnusableName:
             return {"ok": False, "reason": UNUSABLE_NAME_MESSAGE}
         except UnknownUser:
@@ -795,7 +797,9 @@ async def vote(username: str, weapon: str, platform: str = "twitch") -> dict:
     async with _spend_lock:
         cost = vote_cost_for(weapon)
         try:
-            paid, balance = await try_spend(username, cost, platform=platform)
+            paid, balance = await try_spend(username, cost, platform=platform, refundable=True)
+        except NeedsBalance:
+            return {"ok": False, "reason": NEEDS_BALANCE_MESSAGE}
         except UnusableName:
             return {"ok": False, "reason": UNUSABLE_NAME_MESSAGE}
         except UnknownUser:

@@ -4,6 +4,8 @@ finished VOD/tape uploads, and comments, replies, resolves and start-overs, coll
 and go out as one DM once DIGEST_QUIET_SECONDS pass with nothing new (several files sent at once are
 one "8 new tapes are ready" message).
 """
+import re
+
 from core import db
 from editor import deletions
 from editor import editor_store as es
@@ -30,7 +32,10 @@ CREATE TABLE IF NOT EXISTS digest_pending(
 
 
 def display_name(username: str) -> str:
-    return username.removeprefix("guest:")  # a share-link guest's notes name the guest, not the account
+    # A share-link guest's notes name the guest, not the account. The name goes into a Discord DM,
+    # so whitespace is collapsed and every punctuation mark escaped: no markdown, links or extra lines.
+    name = " ".join(username.removeprefix("guest:").split())
+    return re.sub(r"([^\w ])", r"\\\1", name)
 
 
 def _handle(ev: dict, now: float) -> None:

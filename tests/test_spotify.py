@@ -228,6 +228,45 @@ class TestTheRefundPath:
         grant.assert_awaited_once_with("someviewer", 100, platform="youtube")
 
     @pytest.mark.asyncio
+    async def test_a_youtube_request_without_a_balance_is_refused_unsent(self, monkeypatch):
+        """Audit run-2: YouTube confirms no spend, so a refund after an unconfirmed one mints points."""
+        from stream import points_cloudbot
+        points_cloudbot.reset()
+        monkeypatch.setattr(config, "_data", dict(CONNECTED))
+        monkeypatch.setattr(spotify, "search_track", AsyncMock(return_value=TRACK))
+        queue = AsyncMock()
+        monkeypatch.setattr(spotify, "add_to_queue", queue)
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send)
+
+        result = await spotify.request_song("someviewer", "a song", platform="youtube")
+
+        assert result["ok"] is False and "!points" in result["reason"]
+        send.assert_not_called()
+        queue.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_youtube_request_with_a_balance_spends_and_still_refunds(self, monkeypatch):
+        from stream import points_cloudbot
+        points_cloudbot.reset()
+        monkeypatch.setattr(config, "_data", {**CONNECTED, "cloudbot_silent_write_grace_seconds": 0.05,
+                                             "cloudbot_reply_usernames": ["id:UCbot123"]})
+        points_cloudbot._cache[points_cloudbot._key("youtube", "someviewer")] = (
+            points_cloudbot.time.monotonic(), 1000)
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send)
+        monkeypatch.setattr(spotify, "search_track", AsyncMock(return_value=TRACK))
+        monkeypatch.setattr(spotify, "add_to_queue", AsyncMock(side_effect=RuntimeError("boom")))
+        grant = AsyncMock(return_value=None)
+        monkeypatch.setattr(spotify, "grant_points", grant)
+
+        result = await spotify.request_song("someviewer", "a song", platform="youtube")
+
+        assert any(c.args[0].startswith("!removepoints") for c in send.call_args_list)
+        assert result["ok"] is False and "points are back" in result["reason"]
+        grant.assert_awaited_once_with("someviewer", 100, platform="youtube")
+
+    @pytest.mark.asyncio
     async def test_a_failed_refund_is_reported_not_swallowed(self, monkeypatch):
         """
         Nothing here can fix it, so the only useful behaviour is to say so

@@ -32,7 +32,7 @@ def ledger(monkeypatch):
     """A fake wallet: spends always succeed and every payment is recorded."""
     spent, paid = [], []
 
-    async def spend(user, amount, platform=""):
+    async def spend(user, amount, platform="", refundable=False):
         spent.append((user, amount))
         return True, None
 
@@ -129,6 +129,19 @@ class TestFlow:
         assert bets._state.stakes == {}
 
     @pytest.mark.asyncio
+    async def test_youtube_bet_needs_a_known_balance(self, monkeypatch):
+        """Audit run-2: an unconfirmed YouTube stake paid out at full value minted points."""
+        from stream import points_cloudbot
+        points_cloudbot.reset()
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send)
+        await bets.open_bet("Win?", ["yes", "no"])
+        result = await bets.place_bet("a", "yes", 100, platform="youtube")
+        assert not result["ok"] and "!points" in result["reason"]
+        assert bets._state.stakes == {}
+        send.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_kick_has_no_wallet(self, ledger):
         await bets.open_bet("Win?", ["yes", "no"])
         assert not (await bets.place_bet("a", "yes", 100, platform="kick"))["ok"]
@@ -209,7 +222,7 @@ class TestRaces:
     async def test_concurrent_stakes_respect_the_max_and_one_side(self, ledger, monkeypatch):
         spent, paid = ledger
 
-        async def slow_spend(user, amount, platform=""):
+        async def slow_spend(user, amount, platform="", refundable=False):
             await asyncio.sleep(0.01)
             spent.append((user, amount))
             return True, None
@@ -395,7 +408,7 @@ class TestViewerOpen:
 
     @pytest.mark.asyncio
     async def test_a_failed_opening_stake_closes_the_empty_bet(self, ledger, monkeypatch):
-        async def broke(user, amount, platform=""):
+        async def broke(user, amount, platform="", refundable=False):
             return False, 20
         monkeypatch.setattr(bets, "try_spend", broke)
         await bets.handle_chat_command(chat("!bet open win yes 500", user="rando"))

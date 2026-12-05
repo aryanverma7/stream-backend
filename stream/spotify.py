@@ -70,7 +70,7 @@ import aiohttp
 
 from core.config import config
 from core.logger import get_logger
-from stream.points import UnknownUser, UnusableName, grant_points, no_wallet_reply, try_spend
+from stream.points import NEEDS_BALANCE_MESSAGE, NeedsBalance, UnknownUser, UnusableName, grant_points, no_wallet_reply, try_spend
 
 log = get_logger("Spotify")
 
@@ -626,7 +626,9 @@ async def request_song(username: str, query: str, platform: str = "twitch") -> d
     cost = request_cost()
     if cost > 0:
         try:
-            paid, balance = await try_spend(username, cost, platform=platform)
+            paid, balance = await try_spend(username, cost, platform=platform, refundable=True)
+        except NeedsBalance:
+            return {"ok": False, "reason": NEEDS_BALANCE_MESSAGE}
         except UnusableName:
             return {"ok": False, "reason": "Your name can't be used with points (letters, digits, _ @ . - only) - nothing was charged"}
         except UnknownUser:

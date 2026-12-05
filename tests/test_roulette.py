@@ -472,7 +472,7 @@ class TestVote:
         assert result["ok"] is True
         assert roulette._state.weights["vandal"] == 1
         mock_spend.assert_called_once_with(
-            "someviewer", roulette.DEFAULT_VOTE_BASE_COST, platform="twitch"
+            "someviewer", roulette.DEFAULT_VOTE_BASE_COST, platform="twitch", refundable=True
         )
 
     @pytest.mark.asyncio
@@ -505,7 +505,7 @@ class TestVote:
 
         mock_spend = AsyncMock(return_value=(True, None))
 
-        async def slow_spend(username, amount, platform="twitch"):
+        async def slow_spend(username, amount, platform="twitch", refundable=False):
             await asyncio.sleep(0)  # yield control, encouraging real interleaving
             return await mock_spend(username, amount, platform=platform)
 
@@ -1697,7 +1697,7 @@ class TestRefunds:
         monkeypatch.setattr(roulette, "grant_points", mock_grant)
         monkeypatch.setattr(roulette.widget_hub, "broadcast", AsyncMock())
 
-        async def spend_then_close(username, amount, platform=""):
+        async def spend_then_close(username, amount, platform="", refundable=False):
             roulette._state.is_active = False
             return True, None
 
@@ -1726,6 +1726,58 @@ class TestRefunds:
 
         assert result["ok"] is True
         mock_grant.assert_not_called()
+
+
+class TestYouTubeVotesNeedAKnownBalance:
+    """
+    Audit run-2: YouTube confirms no spend, so a vote refunded after an
+    unconfirmed !removepoints would mint points. A refundable spend there
+    needs a fresh !points balance first.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_youtube_vote_without_a_balance_is_refused_unsent(self, monkeypatch):
+        from stream import points_cloudbot
+        points_cloudbot.reset()
+        monkeypatch.setattr(config, "_data", {})
+        roulette._state.is_active = True
+        roulette._state.weights = {w: 0 for w in roulette.WEAPONS}
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send)
+
+        result = await roulette.vote("someviewer", "vandal", platform="youtube")
+
+        assert result["ok"] is False and "!points" in result["reason"]
+        send.assert_not_called()
+        assert roulette._state.weights["vandal"] == 0
+
+    @pytest.mark.asyncio
+    async def test_a_youtube_vote_with_a_balance_spends_and_still_refunds(self, monkeypatch):
+        from stream import points_cloudbot
+        points_cloudbot.reset()
+        monkeypatch.setattr(config, "_data", {"cloudbot_silent_write_grace_seconds": 0.05,
+                                             "cloudbot_reply_usernames": ["id:UCbot123"]})
+        roulette._state.is_active = True
+        roulette._state.weights = {w: 0 for w in roulette.WEAPONS}
+        points_cloudbot._cache[points_cloudbot._key("youtube", "someviewer")] = (
+            points_cloudbot.time.monotonic(), 10_000)
+        sent = []
+
+        async def send_then_close(text, *args, **kwargs):
+            sent.append(text)
+            roulette._state.is_active = False
+            return True
+
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send_then_close)
+        grant = AsyncMock(return_value=None)
+        monkeypatch.setattr(roulette, "grant_points", grant)
+        monkeypatch.setattr(roulette.widget_hub, "broadcast", AsyncMock())
+
+        result = await roulette.vote("someviewer", "vandal", platform="youtube")
+
+        assert any(t.startswith("!removepoints") for t in sent)
+        assert "points are back" in result["reason"]
+        grant.assert_awaited_once_with("someviewer", roulette.DEFAULT_VOTE_BASE_COST, platform="youtube")
 
 
 class TestReservedCreds:
@@ -2065,7 +2117,7 @@ class TestAuditRaces:
         monkeypatch.setattr(config, "_data", {"roulette_trigger_cost": 500})
         spent, seen = [], {}
 
-        async def spend(username, cost, platform="twitch"):
+        async def spend(username, cost, platform="twitch", refundable=False):
             spent.append(username)
             await asyncio.sleep(0.01)  # a chat round trip
             if username == "second":
