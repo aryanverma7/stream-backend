@@ -13,12 +13,12 @@ heartbeat answer tells it to watch, and it sends the middle of the screen
 here about once a second. Tesseract reads it, and a match against
 `gta_ocr_keywords` becomes an event for bets.auto_event().
 
-**Starts in log-only mode.** At launch nobody had published GTA 6's exact
-banners: WASTED and BUSTED are still the words, a story mission fail is a
-pink "Failed" banner, and the pass screen's wording was unknown. So
-`gta_ocr_mode` defaults to "log": events are spotted, logged, shown on the
-dashboard and their frames saved to logs/gta-ocr/, but no bet is touched.
-After a stream, check those frames, tune the keywords, then set "act". The
+**Settles bets by default ("act").** Over 19 h of real VODs every banner was
+caught; the false alarms were Tesseract on non-game screens, and most were
+"passed" with no real one. So "passed" has no default words (finish those
+bets with the desk button; give it words in `gta_ocr_keywords` to turn it on),
+and "log" stays available: events are spotted, logged, shown on the dashboard
+and their frames saved to logs/gta-ocr/, but no bet is touched. The
 desk-panel buttons stay the backup and override either way.
 
 **Shapes first, text second.** Tesseract cannot read GTA 6's banner font (it got
@@ -27,8 +27,8 @@ size, so `banner_event` compares that spot with the word's stored shape
 (game_ocr_shapes.py) before any OCR. A custom `game_region` of another aspect
 ratio falls back to OCR; one of the same ratio elsewhere just never matches.
 
-    gta_ocr_mode               "off" | "log" (default) | "act"  - GTA events
-    deadlock_ocr_mode          "off" | "log" (default) | "act"  - victory / defeat
+    gta_ocr_mode               "off" | "log" | "act" (default)  - GTA events
+    deadlock_ocr_mode          "off" | "log" | "act" (default)  - victory / defeat
     gta_ocr_keywords           {"wasted": ["WASTED"], ...} - whole words/phrases, any case;
                                merged over the defaults, so it can change one event alone
     gta_ocr_debounce_seconds   one event per this many seconds (a banner stays up for several frames)
@@ -56,7 +56,8 @@ DEFAULT_KEYWORDS = {
     "wasted": ["WASTED"],
     "busted": ["BUSTED"],
     "failed": ["MISSION FAILED", "FAILED"],
-    "passed": ["MISSION PASSED", "MISSION COMPLETE", "PASSED"],
+    # Off by default: only false alarms on real VODs. To turn on: "passed": ["MISSION PASSED", "PASSED"].
+    "passed": [],
     "victory": ["VICTORY"],
     "defeat": ["DEFEAT"],
 }
@@ -95,8 +96,8 @@ def _now() -> float:
 
 
 def _mode_of(key: str) -> str:
-    m = str(config.get(key, "log") or "log").lower()
-    return m if m in ("off", "log", "act") else "log"
+    m = str(config.get(key, "act") or "act").lower()
+    return m if m in ("off", "log", "act") else "act"
 
 
 def mode(event: "str | None" = None) -> str:

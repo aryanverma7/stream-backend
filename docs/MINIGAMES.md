@@ -87,7 +87,7 @@ Tesseract and looks for:
 | wasted | WASTED | +1 | | no |
 | busted | BUSTED | | | no |
 | failed | MISSION FAILED, FAILED | | no | |
-| passed | MISSION PASSED, MISSION COMPLETE, PASSED | finish | yes | |
+| passed | none (off by default, see below) | finish | yes | |
 
 The deaths count runs across retries: a death shows WASTED and then the Failed screen, so `failed` leaves it
 alone and only the pass settles it.
@@ -95,11 +95,13 @@ alone and only the pass settles it.
 A preset can carry its own `"auto": {"wasted": "+1", "passed": "finish"}`. Each action is an option name, `+1`
 or `finish`.
 
-**`gta_ocr_mode` starts at `log`.** It spots and logs events, shows them in `/api/status` → `game_ocr`, and
-saves each matched frame to `logs/gta-ocr/` (the last 60, plus a sample every 30 s in `logs/gta-ocr/samples/`, kept apart, so a missed banner can be found too), but it never touches a bet. After a stream, look at
-those frames and the log lines (`Game screen: WASTED ...`). Adjust `gta_ocr_keywords` if needed (the pass screen's
-exact words weren't public at launch). Only the events you list change, and `[]` turns one off, then set `gta_ocr_mode` to `act`. Set it to `off` to stop the watching
-entirely. The desk-panel buttons work in every mode.
+**`gta_ocr_mode` starts at `act`**: a spotted event settles the bet. Checked on 19 h of real VODs, it caught every
+banner; its false alarms came from non-game screens, most of them "passed". So **`passed` has no words by default**:
+finish those bets with the desk button, or turn it on with `"gta_ocr_keywords": {"passed": ["MISSION PASSED", "PASSED"]}`.
+Set the mode to `log` to only spot and log events: they show in `/api/status` → `game_ocr` and
+each matched frame is saved to `logs/gta-ocr/` (the last 60, plus a sample every 30 s in `logs/gta-ocr/samples/`, kept apart, so a missed banner can be found too), but no bet is touched. Look at
+those frames and the log lines (`Game screen: WASTED ...`) to adjust `gta_ocr_keywords`. Only the events you list change,
+and `[]` turns one off. Set it to `off` to stop the watching entirely. The desk-panel buttons work in every mode.
 
 ## Deadlock: settling the `win` bet from the screen
 
@@ -107,6 +109,6 @@ Deadlock runs on the gaming PC itself, so the same PC agent reads it. While a `w
 the middle of the screen, and the Mac mini looks for **VICTORY** (pays `yes`) or **DEFEAT** (pays `no`) on the
 end-of-match screen. The other Deadlock presets (`lane`, `die10`) stay on the buttons.
 
-It has its own switch, **`deadlock_ocr_mode`**, which also starts at `log`, so GTA can be on `act` while Deadlock is
-still being checked. Matched frames go to the same `logs/gta-ocr/` folder (`...-victory.png`, `...-defeat.png`).
+It has its own switch, **`deadlock_ocr_mode`**, which also starts at `act`; set either to `log` on its own
+while it is being checked. Matched frames go to the same `logs/gta-ocr/` folder (`...-victory.png`, `...-defeat.png`).
 Deadlock has to run borderless or windowed, because Windows screenshots of exclusive full screen can come out black.
