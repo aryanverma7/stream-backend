@@ -417,6 +417,13 @@ async def test_routes_answer_400_for_bad_types_and_unreadable_pages(client, monk
     assert r.status == 400 and await r.json() == {"error": "Could not read listings from this page"}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/flats/search", "/api/flats/import"])
+async def test_deeply_nested_body_is_a_400(client, path):
+    r = await client.post(path, data="[" * 100000, headers={**_cookie(), "Content-Type": "application/json"})
+    assert r.status == 400 and await r.json() == {"error": "Body is nested too deeply"}
+
+
 def test_fixtures_hold_no_personal_data():
     import re
     personal = {"CONTACT_NAME", "CONTACT_COMPANY_NAME", "oname", "companyname", "contName", "caCompNameD",

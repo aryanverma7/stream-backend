@@ -32,6 +32,8 @@ async def start(request):
     try:
         body = await request.json()
         q = Query(**body)
+    except RecursionError:  # absurdly nested JSON
+        return web.json_response({"error": "Body is nested too deeply"}, status=400)
     except (TypeError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
     if any(j["status"] == "running" for j in jobs.values()):
@@ -72,6 +74,8 @@ async def import_page(request):
         url, html, mode = body["url"], body["html"], body.get("mode")
         if not isinstance(url, str) or not isinstance(html, str) or mode not in (None, "rent", "buy"):
             raise ValueError("send url, html and optionally mode (rent or buy)")
+    except RecursionError:  # absurdly nested JSON
+        return web.json_response({"error": "Body is nested too deeply"}, status=400)
     except (KeyError, TypeError, ValueError) as e:
         return web.json_response({"error": str(e) if not isinstance(e, KeyError) else f"missing {e}"}, status=400)
     try:
