@@ -335,6 +335,29 @@ def test_a_poll_answered_during_a_request_does_not_redraw_the_busy_button():
       answer(find("bets/open"), 200, {}); assert.notEqual($("g-body").children[0].children[1], b);""")
 
 
+def test_the_game_switch_shows_the_game_posts_a_pick_and_says_why_it_failed():
+    _page("""const sw = $("gameswitch"), btns = $("gs-row").children, on = () => btns.map(b => b.className).join(",");
+      assert.deepEqual(btns.map(b => b.textContent), ["Valorant", "Deadlock", "GTA 6"]);
+      const m = find("minigames"); answer(m, 200, {bets: {}, dares: {}}); assert.notEqual(sw.style.display, "block");  // older backend
+      m.responseText = JSON.stringify({bets: {}, dares: {}, game: "valorant"}); m.onreadystatechange();
+      assert.equal(sw.style.display, "block"); assert.equal(on(), "on,,");
+      btns[0].onclick(); assert.ok(!find("game"));  // already playing it
+      btns[2].onclick(); btns[1].onclick(); assert.equal(xhrs.filter(x => x.m === "POST").length, 1);
+      const x = find("game"); assert.equal(x.m, "POST"); assert.ok(btns[2].className.includes("busy"));
+      assert.ok($("gs-row").className.includes("working")); assert.equal($("gs-msg").textContent, "…");
+      answer(x, 400, {reason: "game must be one of valorant, deadlock, gta6"});
+      assert.equal($("gs-msg").textContent, "game must be one of valorant, deadlock, gta6"); assert.equal(on(), "on,,");
+      assert.ok(!$("gs-row").className.includes("working"));
+      btns[2].onclick(); answer(find("game"), 200, {game: "gta6"}); assert.equal(on(), ",,on"); assert.equal($("gs-msg").textContent, "");
+      answer(find("minigames"), 403); assert.equal(sw.style.display, "none");""")
+
+
+def test_the_game_switch_stays_hidden_without_a_key():
+    html = HTML.read_text(encoding="utf-8")
+    assert "#gameswitch { display: none;" in html  # shown only by showGame, after a poll with the key
+    assert html.index("if (!key) { askKey(badNote); return; }") < html.index("function showGame(")
+
+
 def test_follower_change_says_today_or_since():
     _page("""const box = el(), parts = {}; box.querySelector = s => parts[s] || (parts[s] = el(s)); els["p-twitch"] = box;
       const mid = new Date().setHours(0, 0, 0, 0) / 1000;

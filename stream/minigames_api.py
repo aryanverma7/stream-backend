@@ -185,6 +185,8 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post("/api/dares/{action}", dare_action)
     app.router.add_get("/api/public/dare-audio/{token}.wav", dares.handle_audio)
     app.router.add_get("/api/desk/minigames", _desk(get_minigames))
+    app.router.add_get("/api/desk/game", _desk(get_game))
+    app.router.add_post("/api/desk/game", _desk(set_game))
     app.router.add_post("/api/desk/bets/open", _desk(open_bet))
     app.router.add_post("/api/desk/bets/lock", _desk(lock_bet))
     app.router.add_post("/api/desk/bets/resolve", _desk(resolve_bet))

@@ -89,6 +89,20 @@ async def test_current_game_switch(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_desk_game_switch_needs_the_key(client, monkeypatch):
+    monkeypatch.setattr(config, "save", lambda: None)
+    h = {"X-Desk-Key": KEY}
+    assert (await client.get("/api/desk/game")).status == 403
+    assert (await client.post("/api/desk/game", json={"game": "deadlock"})).status == 403
+    assert config.get("current_game") is None
+    assert (await client.post("/api/desk/game", json={"game": "nope"}, headers=h)).status == 400
+    r = await client.post("/api/desk/game", json={"game": "deadlock"}, headers=h)
+    assert r.status == 200 and await r.json() == {"game": "deadlock"}
+    assert await (await client.get("/api/desk/game", headers=h)).json() == {"game": "deadlock"}
+    assert (await (await client.get("/api/desk/minigames", headers=h)).json())["game"] == "deadlock"
+
+
+@pytest.mark.asyncio
 async def test_heartbeat_tells_the_agent_the_game(monkeypatch):
     import json
 
