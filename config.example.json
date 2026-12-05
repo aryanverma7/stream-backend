@@ -169,6 +169,7 @@
   "dare_tts_enabled": true,
   "dare_tts_voice": "",
   "desk_control_key": "",
+  "current_game": "valorant",
   "gta_ocr_mode": "act",
   "deadlock_ocr_mode": "act",
   "gta_ocr_debounce_seconds": 8
