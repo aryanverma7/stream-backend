@@ -73,3 +73,29 @@ async def test_custom_bet_without_options_is_not_read_as_a_preset(client):
     assert r.status == 400 and bets._state.phase is None
     r = await client.post("/api/bets/open", json={"question": "Top 3 | top 5?", "options": ["yes", "no"]})
     assert r.status == 400 and bets._state.phase is None
+
+
+@pytest.mark.asyncio
+async def test_current_game_switch(client, monkeypatch):
+    monkeypatch.setattr(config, "save", lambda: None)
+    assert await (await client.get("/api/game")).json() == {"game": "valorant"}
+    assert (await client.post("/api/game", json={"game": "gta6"})).status == 200
+    assert config.get("current_game") == "gta6"
+    assert (await (await client.get("/api/minigames")).json())["game"] == "gta6"
+    for bad in ({"game": "fortnite"}, {"game": None}, {}):
+        assert (await client.post("/api/game", json=bad)).status == 400
+    assert await (await client.get("/api/game")).json() == {"game": "gta6"}
+    assert not any(auth.path_matches("/api/game", p) for p in auth.OPEN_PATHS if p != "/")
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_tells_the_agent_the_game(monkeypatch):
+    import json
+
+    from aiohttp.test_utils import make_mocked_request
+
+    from stream import credit_ocr
+
+    monkeypatch.setattr(config, "_data", {"ocr_agent_secret": "s" * 16, "current_game": "deadlock"})
+    request = make_mocked_request("POST", "/api/ocr/heartbeat", headers={"X-Agent-Secret": "s" * 16})
+    assert json.loads((await credit_ocr.handle_heartbeat(request)).body)["game"] == "deadlock"

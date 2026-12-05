@@ -244,6 +244,7 @@ from aiohttp import web
 
 from stream import ocr_agent
 from core.config import config
+from core.config_schema import current_game
 from core.logger import get_logger
 
 log = get_logger("CreditOCR")
@@ -711,7 +712,7 @@ async def handle_heartbeat(request: web.Request) -> web.Response:
     from stream import game_ocr
 
     return web.json_response({"status": "ok", "tesseract_available": tesseract_available(),
-                              "game_watch": game_ocr.should_watch()})
+                              "game_watch": game_ocr.should_watch(), "game": current_game()})
 
 
 async def handle_credit_report(request: web.Request) -> web.Response:

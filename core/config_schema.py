@@ -136,6 +136,7 @@ _ROWS = {
     "follower_goal_target": (_FG, "number", "Goal", "Twitch followers plus YouTube subscribers to reach; 0 hides the bar.", {"unit": "followers", "min": 0}),
     "pc_stats_url": (_DP, "text", "PC stats address", "LibreHardwareMonitor's data.json on the gaming PC, e.g. http://192.168.1.20:8085/data.json; empty turns the desk panel's stats off. On the PC: LHM Options > Remote Web Server > Run, and allow TCP 8085 in Windows Firewall for the private network. Leave LHM's web server password off (LAN only): this address is shown in Settings."),
     "minigame_controller_users": (_MG, "list", "Mods who run games", "Who besides the streamer may open, lock and call bets and answer dares from chat. A bare name is a Twitch login. For YouTube write youtube:<channel id> (UC...), never a name: YouTube names can be copied by anyone."),
+    "current_game": (_MG, "text", "Current game", "valorant, deadlock or gta6. The game being played: the roulette only runs in Valorant, and the PC agent reads the Valorant buy menu only then."),
     "bets_enabled": (_MG, "bool", "Bets", "Let chat bet points with !bet."),
     "bet_window_seconds": (_MG, "number", "Betting window", "How long a bet takes stakes before it locks itself.", {"unit": "seconds", "min": 10}),
     "bet_min_stake": (_MG, "number", "Smallest bet", "Least a viewer can stake.", {"unit": "points", "min": 1}),
@@ -206,6 +207,14 @@ _WEB_LINK = _text(r"https?://[^\s/]+\S*", "Must start with http:// or https:// a
 _CHANNEL = _text(_LOGIN, "Must be the Twitch channel name, not a link: letters, digits and _")
 _INT0, _INT1 = {"integer": True, "min": 0}, {"integer": True, "min": 1}
 _MODE = {"choices": ["off", "log", "act"]}
+GAMES = ["valorant", "deadlock", "gta6"]
+
+
+def current_game() -> str:
+    from core.config import config
+
+    game = config.get("current_game", "valorant")
+    return game if game in GAMES else "valorant"
 
 _RULES = {
     "http_host": _text(r"[A-Za-z0-9.:-]+", "Must be an address such as 0.0.0.0, without http:// or a path"),
@@ -232,6 +241,7 @@ _RULES = {
     "desk_control_key": {"min_length": 12, **_text(r"[!\"$'-~]+", "Use letters and digits; no spaces, #, & or %")},
     "gta_ocr_mode": _MODE,
     "deadlock_ocr_mode": _MODE,
+    "current_game": {"choices": GAMES},
     "riot_region": {"choices": ["eu", "na", "latam", "br", "ap", "kr"]},
     "riot_platform": {"choices": ["pc", "console"]},
     "riot_name": _text(r"[^#/?%]+", "Only the part before the #; no #, /, ? or %"),

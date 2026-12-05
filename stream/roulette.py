@@ -38,6 +38,7 @@ import time
 
 from stream import credit_ocr
 from core.config import config
+from core.config_schema import current_game
 from core.logger import get_logger
 from stream.points import NEEDS_BALANCE_MESSAGE, NeedsBalance, UnknownUser, UnusableName, grant_points, no_wallet_reply, try_spend
 from stream.streamerbot_client import parse_chat_message, streamerbot
@@ -625,6 +626,8 @@ async def trigger_roulette(username: str, platform: str = "twitch") -> dict:
     in the chat the trigger came from; it defaults to Twitch, which is
     where every existing caller speaks.
     """
+    if current_game() != "valorant":
+        return {"ok": False, "reason": "Roulette is for Valorant only"}
     refusal = no_wallet_reply(platform, "roulette")
     if refusal:
         return {"ok": False, "reason": refusal}

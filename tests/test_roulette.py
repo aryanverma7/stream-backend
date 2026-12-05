@@ -2213,3 +2213,32 @@ class TestAgentCommandPlatform:
         monkeypatch.setattr(config, "_data", {"roulette_agent_command_users": ["YouTube:DualBladeX"]})
         assert roulette._agent_command_is_allowed("dualbladex", "youtube") is True
         assert roulette._agent_command_is_allowed("dualbladex", "twitch") is False
+
+
+class TestValorantOnly:
+    @pytest.mark.asyncio
+    async def test_roulette_refused_without_charging_in_another_game(self, monkeypatch):
+        monkeypatch.setattr(config, "_data", {"current_game": "gta6"})
+        spend = AsyncMock(return_value=(True, None))
+        monkeypatch.setattr(roulette, "try_spend", spend)
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(roulette.streamerbot, "send_chat_message", send)
+        event = {"event": {"source": "Twitch", "type": "ChatMessage"},
+                 "data": {"user": {"login": "v", "name": "v"}, "text": "!roulette"}}
+
+        await roulette.handle_chat_command(event)
+
+        spend.assert_not_awaited()
+        send.assert_awaited_once()
+        assert send.await_args[0][0] == "@v Roulette is for Valorant only"
+        assert roulette._state.is_active is False
+
+    @pytest.mark.asyncio
+    async def test_a_running_session_still_takes_votes_after_a_switch(self, monkeypatch):
+        monkeypatch.setattr(config, "_data", {})
+        monkeypatch.setattr(roulette, "try_spend", AsyncMock(return_value=(True, None)))
+        monkeypatch.setattr(roulette.widget_hub, "broadcast", AsyncMock())
+        assert (await roulette.trigger_roulette("a"))["ok"]
+        config._data["current_game"] = "deadlock"
+        weapon = next(iter(roulette._state.votable_weapons))
+        assert (await roulette.vote("b", weapon))["ok"]

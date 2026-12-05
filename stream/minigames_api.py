@@ -20,6 +20,7 @@ import time
 from aiohttp import web
 
 from core.config import config
+from core.config_schema import GAMES, current_game
 from core.logger import get_logger
 from stream import bets, dares
 from stream import minigames_common as common
@@ -46,8 +47,22 @@ def _reply(result: dict) -> web.Response:
 async def get_minigames(request: web.Request) -> web.Response:
     from stream import game_ocr  # imports bets; kept local so this module's import order stays simple
 
-    return web.json_response({"bets": bets.status(), "dares": dares.status(), "game_ocr": game_ocr.status()},
-                             headers={"Cache-Control": "no-store"})
+    return web.json_response({"bets": bets.status(), "dares": dares.status(), "game_ocr": game_ocr.status(),
+                              "game": current_game()}, headers={"Cache-Control": "no-store"})
+
+
+async def get_game(request: web.Request) -> web.Response:
+    return web.json_response({"game": current_game()}, headers={"Cache-Control": "no-store"})
+
+
+async def set_game(request: web.Request) -> web.Response:
+    game = (await _json(request)).get("game")
+    if game not in GAMES:
+        return web.json_response({"ok": False, "reason": f"game must be one of {', '.join(GAMES)}"}, status=400)
+    config.set("current_game", game)
+    config.save()
+    log.info(f"Current game set to {game}")
+    return web.json_response({"game": game})
 
 
 async def open_bet(request: web.Request) -> web.Response:
@@ -159,6 +174,8 @@ def _desk(handler):
 
 def register_routes(app: web.Application) -> None:
     app.router.add_get("/api/minigames", get_minigames)
+    app.router.add_get("/api/game", get_game)
+    app.router.add_post("/api/game", set_game)
     app.router.add_post("/api/bets/open", open_bet)
     app.router.add_post("/api/bets/lock", lock_bet)
     app.router.add_post("/api/bets/resolve", resolve_bet)
