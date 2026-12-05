@@ -10,9 +10,11 @@ import uuid
 
 from aiohttp import web
 
+from core.logger import get_logger
 from flats import imports, search, store
 from flats.models import AMENITIES, FURNISHING, IMPORTED, SCRAPED, Query
 
+log = get_logger("flats")
 jobs: dict[str, dict] = {}  # ponytail: in memory, lost on restart; persist if a search must survive one
 MAX_JOBS = 20
 IMPORT_MAX_BYTES = 15 * 1024 * 1024  # a saved results page is several MB; the app's default cap is 1 MB
@@ -70,9 +72,15 @@ async def import_page(request):
         url, html, mode = body["url"], body["html"], body.get("mode")
         if not isinstance(url, str) or not isinstance(html, str) or mode not in (None, "rent", "buy"):
             raise ValueError("send url, html and optionally mode (rent or buy)")
-        source, listings = imports.import_page(html, url, mode)
     except (KeyError, TypeError, ValueError) as e:
         return web.json_response({"error": str(e) if not isinstance(e, KeyError) else f"missing {e}"}, status=400)
+    try:
+        source, listings = imports.import_page(html, url, mode)
+    except imports.BadPage as e:  # the importer's own plain messages ("say rent or buy", "No listings found...")
+        return web.json_response({"error": str(e)}, status=400)
+    except Exception:  # an odd page must never be a 500
+        log.exception("flats: import of %s failed", url[:200])
+        return web.json_response({"error": "Could not read listings from this page"}, status=400)
     mode = listings[0].mode
     store.save(listings, mode, imported=True)
     return web.json_response({"source": source, "count": len(listings), "mode": mode})

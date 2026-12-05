@@ -15,6 +15,12 @@ from flats.sources import acres99, magicbricks, squareyards, to_int
 
 _LD = re.compile(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.S | re.I)
 _CANON = re.compile(r'<link[^>]*rel=["\']canonical["\'][^>]*href=["\']([^"\']+)', re.I)
+
+
+class BadPage(ValueError):
+    """A plain message for the owner: the page was read but cannot be used."""
+
+
 _PLACE_TYPES = {"Apartment", "Residence", "House", "SingleFamilyResidence", "Accommodation", "Product"}
 
 
@@ -25,7 +31,7 @@ def _mode(url: str, page: str) -> str:
         return "rent"
     if re.search(r"sale|buy|resale", where):
         return "buy"
-    raise ValueError("say rent or buy")
+    raise BadPage("say rent or buy")
 
 
 def _site(url: str, page: str) -> str | None:
@@ -116,7 +122,7 @@ def import_page(html: str, url: str, mode: str | None) -> tuple[str, list[Listin
     site = _site(url, html)
     mode = mode or _mode(url, html)
     if mode not in ("rent", "buy"):
-        raise ValueError("say rent or buy")
+        raise BadPage("say rent or buy")
     if site == "acres99":
         listings = acres99.parse(acres99.extract(html), mode)
     elif site == "magicbricks":
@@ -126,5 +132,5 @@ def import_page(html: str, url: str, mode: str | None) -> tuple[str, list[Listin
     else:
         site, listings = "housing", read_ld_json(html, url, mode)
     if not listings:
-        raise ValueError("No listings found on this page")
+        raise BadPage("No listings found on this page")
     return site, listings

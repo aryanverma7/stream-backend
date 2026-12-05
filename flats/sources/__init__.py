@@ -13,7 +13,7 @@ import aiohttp
 
 from core.logger import get_logger
 from flats import store
-from flats.models import Listing
+from flats.models import Listing, to_int  # noqa: F401  (parsers import it from here)
 
 log = get_logger("flats")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -90,16 +90,12 @@ def amenities_from_text(*texts: str) -> set[str]:
     return {k for k, p in _AMENITY_TEXT.items() if re.search(p, t)}
 
 
-def to_int(v) -> int | None:
-    try:
-        return int(float(str(v).replace(",", "")))
-    except (TypeError, ValueError):
-        return None
-
-
 def iso_from_ms(ms) -> str | None:
     n = to_int(ms)
-    return datetime.fromtimestamp(n / 1000, timezone.utc).date().isoformat() if n else None
+    try:
+        return datetime.fromtimestamp(n / 1000, timezone.utc).date().isoformat() if n else None
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def slug(s: str) -> str:

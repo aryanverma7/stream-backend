@@ -1,6 +1,7 @@
 """The two shapes everything else passes around: what you asked for, and one listing."""
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 
 # Canonical must-have names. Every source maps its own amenity codes/flags onto these.
@@ -33,12 +34,44 @@ class Query:
     include_imported: bool = True     # also show pages you imported from 99acres/Housing (last 14 days)
 
     def __post_init__(self):
+        # The body is untrusted JSON: a wrong type must be a 400 now, not a scrape failing minutes later.
+        def strs(name):
+            v = getattr(self, name)
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise ValueError(f"{name} must be a list of strings")
+
+        def opt_int(name):
+            v = getattr(self, name)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                raise ValueError(f"{name} must be a whole number")
+
+        def num(name):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+                raise ValueError(f"{name} must be a number")
+
         if self.mode not in ("rent", "buy"):
             raise ValueError("mode must be rent or buy")
-        self.areas = [a.strip() for a in self.areas if a and a.strip()][:10]
+        if not isinstance(self.city, str):
+            raise ValueError("city must be a string")
+        for name in ("areas", "furnishing", "must_have", "sources"):
+            strs(name)
+        if not isinstance(self.bhk, list) or not all(isinstance(b, int) and not isinstance(b, bool) for b in self.bhk):
+            raise ValueError("bhk must be a list of whole numbers")
+        for name in ("price_min", "price_max", "carpet_min", "carpet_max"):
+            opt_int(name)
+        num("radius_km")
+        num("max_pages")
+        if not isinstance(self.include_imported, bool):
+            raise ValueError("include_imported must be true or false")
+        if self.tenant not in (None, "family", "bachelor_male", "bachelor_female"):
+            raise ValueError("tenant must be family, bachelor_male or bachelor_female")
+        if self.posted_by not in (None, "owner", "agent"):
+            raise ValueError("posted_by must be owner or agent")
+        self.areas = [a.strip() for a in self.areas if a.strip()][:10]
         self.max_pages = max(1, min(int(self.max_pages), 5))
         self.radius_km = max(0.5, min(float(self.radius_km), 15.0))
-        if not self.city or not self.city.strip():
+        if not self.city.strip():
             raise ValueError("give a city")
         if not self.areas:
             raise ValueError("give at least one area")
@@ -93,5 +126,51 @@ class Listing:
     also_on: list[dict] = field(default_factory=list)    # same flat on other sites
     first_seen: str | None = None     # when this tool first saw it; today = new since last search
 
+    def __post_init__(self):
+        # Every parser, and every row read back from app.db, passes through here: one bad field from
+        # a site (or an older stored row) must never fail a whole search.
+        for name in _TEXT:
+            v = getattr(self, name)
+            if isinstance(v, (dict, list)):
+                v = None
+            elif v is not None and not isinstance(v, str):
+                v = str(v)
+            setattr(self, name, "" if v is None and name in ("title", "description", "society_verdict") else v)
+        for name in _INT:
+            v = getattr(self, name)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                setattr(self, name, to_int(v))
+        self.society_score = self.society_score or 0
+        for name in ("lat", "lon", "distance_km"):
+            try:
+                v = float(getattr(self, name))
+                setattr(self, name, v if math.isfinite(v) else None)
+            except (TypeError, ValueError):
+                setattr(self, name, None)
+        for name in ("amenities", "tenants", "society_reasons", "unverified"):
+            v = getattr(self, name)
+            setattr(self, name, [x for x in v if isinstance(x, str)] if isinstance(v, list) else [])
+        if not isinstance(self.also_on, list):
+            self.also_on = []
+        self.url = https_only(self.url) or ""
+        self.image = https_only(self.image)
+
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+_TEXT = ("source", "id", "mode", "title", "furnishing", "society_name", "project_id", "building_type",
+         "locality", "posted_by", "posted_at", "description", "area", "society_verdict", "first_seen")
+_INT = ("price", "bhk", "deposit", "carpet_sqft", "builtup_sqft", "floor", "total_floors", "society_score")
+
+
+def to_int(v) -> int | None:
+    try:
+        return int(float(str(v).replace(",", "")))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def https_only(url) -> str | None:
+    """Links and images go straight into the page: anything but an https:// URL is dropped."""
+    return url if isinstance(url, str) and url.lower().startswith("https://") else None

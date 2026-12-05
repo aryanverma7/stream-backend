@@ -339,3 +339,102 @@ async def test_flats_page_csp_allows_remote_images(client):
     assert "img-src 'self' data: blob: https:;" in r.headers["Content-Security-Policy"]
     assert r.headers["Content-Security-Policy"] == server.PAGE_CSP.replace("blob:;", "blob: https:;", 1)
     assert "img-src 'self' data: blob:;" in server.PAGE_CSP  # other pages unchanged
+
+
+# --- review fixes: untrusted types, odd pages, imported date, https only, scrubbed fixtures ------
+
+@pytest.mark.parametrize("bad", [
+    {"city": 5}, {"areas": "Baner"}, {"areas": [1]}, {"bhk": ["2"]}, {"bhk": [True]},
+    {"price_max": "50000"}, {"carpet_min": 1.5}, {"furnishing": "semi"}, {"must_have": [None]},
+    {"sources": "nobroker"}, {"include_imported": "yes"}, {"radius_km": "far"}, {"max_pages": None},
+    {"tenant": 3}, {"posted_by": ["owner"]},
+])
+def test_query_refuses_wrong_types_with_a_value_error(bad):
+    with pytest.raises(ValueError):
+        Q(**bad)
+
+
+def test_to_int_and_dates_survive_absurd_numbers():
+    from flats.sources import iso_from_ms, to_int
+    assert to_int("1e999") is None and to_int(float("nan")) is None
+    assert iso_from_ms("9" * 30) is None
+
+
+def test_listing_coerces_odd_field_types_and_keeps_only_https_links():
+    l = L(title=12, locality={"a": 1}, society_name=["x"], description=None, lat="18.5", lon="x",
+          price="32,000", amenities="lift", url="http://x.example/1", image="javascript:alert(1)")
+    assert (l.title, l.locality, l.society_name, l.description) == ("12", None, None, "")
+    assert (l.lat, l.lon, l.price, l.amenities, l.url, l.image) == (18.5, None, 32000, [], "", None)
+    assert L(url="https://x.example/1", image="https://i.example/a.jpg").image == "https://i.example/a.jpg"
+    item = {"id": "7", "seoURL": "x", "image": "http://img.example/a.jpg"}
+    assert magicbricks.parse([item], "rent")[0].image is None
+    card = ('<div class="listing-card x"><div class="favorite-btn" data-propertyid="5" data-propertytype="Apartment"'
+            ' data-url="http://www.squareyards.com/x" data-image="//img.example/a.jpg"></div></div>')
+    sy = squareyards.parse(card, "rent")[0]
+    assert (sy.url, sy.image) == ("", None)
+
+
+def test_ld_json_non_string_fields_do_not_break_import_or_search():
+    page = LD_PAGE.replace('"addressLocality":"Baner"', '"addressLocality":{"name":"Baner"}').replace(
+        '"name":"2 BHK in Sky Towers"', '"name":2')
+    _, ls = imports.import_page(page, "https://housing.com/x", None)
+    one = next(l for l in ls if l.url.endswith("/1"))
+    assert one.locality is None and one.title == "2"
+    assert place(one, {"Baner": (18.56, 73.78)}, 3.0)
+
+
+def test_a_bad_stored_row_is_coerced_or_skipped_never_fatal():
+    store.save([L(source="housing", id="a", locality="Baner")], "rent", imported=True)
+    store.save([L(source="housing", id="b")], "rent", imported=True)
+    c = db.get()
+    bad = {**L(source="housing", id="a").to_dict(), "locality": {"x": 1}, "title": 5}
+    c.execute("UPDATE flat_listings SET data=? WHERE id='a'", (json.dumps(bad),))
+    c.execute("UPDATE flat_listings SET data=? WHERE id='b'", (json.dumps({"nope": 1}),))
+    got = store.imported_since("rent")
+    assert [(l.id, l.locality, l.title) for l in got] == [("a", None, "5")]
+    assert not place(got[0], {"Baner": None}, 3.0) and matches(got[0], Q())
+
+
+def test_a_search_seeing_an_imported_listing_does_not_extend_its_14_days():
+    store.save([L(source="acres99", id="9")], "rent", imported=True)
+    db.get().execute("UPDATE flat_listings SET imported_at='2000-01-01'")
+    store.save([L(source="acres99", id="9")], "rent")  # a search re-saves it
+    assert store.imported_since("rent") == []
+    store.save([L(source="acres99", id="9")], "rent", imported=True)  # importing again does
+    assert [l.id for l in store.imported_since("rent")] == ["9"]
+
+
+@pytest.mark.asyncio
+async def test_routes_answer_400_for_bad_types_and_unreadable_pages(client, monkeypatch):
+    h = _cookie()
+    r = await client.post("/api/flats/search", json={"mode": "rent", "city": "pune", "areas": "Baner"}, headers=h)
+    assert r.status == 400 and "areas" in (await r.json())["error"]
+
+    def boom(*a):
+        raise RecursionError("deep")
+    monkeypatch.setattr(imports, "import_page", boom)
+    r = await client.post("/api/flats/import", json={"url": "https://housing.com/x", "html": "<p>"}, headers=h)
+    assert r.status == 400 and await r.json() == {"error": "Could not read listings from this page"}
+
+
+def test_fixtures_hold_no_personal_data():
+    import re
+    personal = {"CONTACT_NAME", "CONTACT_COMPANY_NAME", "oname", "companyname", "contName", "caCompNameD",
+                "ownerName", "ownerId", "oid", "actualOwner", "pEmailuuid", "smouuid", "userPhoto", "imgUrl"}
+
+    def walk(n):
+        if isinstance(n, dict):
+            for k, v in n.items():
+                if k in personal:
+                    assert v in (None, "", 0, "0", "Sample Agent"), (k, v)
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    for f in FX.glob("*.json"):
+        walk(json.loads(f.read_text()))
+    page = (FX / "squareyards_rent.html").read_text()
+    assert set(re.findall(r'(?i)(?:username|urlslug)\s*=\s*"([^"]*)"', page)) <= {"Sample Agent", "Sample Agent "}
+    assert not re.findall(r'(?i)(?:createdby|data-user|mobilenumber)\s*=\s*"([^"]+)"', page)
+    for f in FX.iterdir():
+        assert not re.search(r"\+91[- ]?[\dX]{10}|tel:\+?[1-9]|[\w.]+@[\w-]+\.(?:com|in)\b", f.read_text()), f

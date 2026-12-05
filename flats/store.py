@@ -8,15 +8,17 @@ import time
 from datetime import date, timedelta
 
 from core import db
+from core.logger import get_logger
 from flats.models import Listing
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS flat_listings (
     source TEXT, id TEXT, mode TEXT, data TEXT, first_seen TEXT, last_seen TEXT,
-    imported INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (source, id));
+    imported_at TEXT, PRIMARY KEY (source, id));  -- set only by an import, never by a search
 CREATE TABLE IF NOT EXISTS flat_geocode (key TEXT PRIMARY KEY, lat REAL, lon REAL);
 CREATE TABLE IF NOT EXISTS flat_pages (url TEXT PRIMARY KEY, fetched_at REAL, items TEXT);
 """
+log = get_logger("flats")
 PAGE_MAX_AGE = 6 * 3600
 PAGE_KEEP = 24 * 3600
 
@@ -34,8 +36,9 @@ def save(listings: list[Listing], mode: str, imported: bool = False) -> dict[tup
         c.executemany(
             """INSERT INTO flat_listings VALUES (?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(source, id) DO UPDATE SET data = excluded.data, mode = excluded.mode,
-                 last_seen = excluded.last_seen, imported = max(imported, excluded.imported)""",
-            [(l.source, l.id, mode, json.dumps(l.to_dict()), today, today, int(imported)) for l in listings])
+                 last_seen = excluded.last_seen, imported_at = coalesce(excluded.imported_at, imported_at)""",
+            [(l.source, l.id, mode, json.dumps(l.to_dict()), today, today, today if imported else None)
+             for l in listings])
         out = {}
         for l in listings:
             row = c.execute("SELECT first_seen FROM flat_listings WHERE source=? AND id=?", (l.source, l.id)).fetchone()
@@ -44,10 +47,17 @@ def save(listings: list[Listing], mode: str, imported: bool = False) -> dict[tup
 
 
 def imported_since(mode: str, days: int = 14) -> list[Listing]:
+    """Listings imported in the last `days`; a search seeing them again does not extend that."""
     cutoff = (date.today() - timedelta(days=days)).isoformat()
-    rows = _c().execute("SELECT data FROM flat_listings WHERE imported=1 AND mode=? AND last_seen>=?",
-                        (mode, cutoff)).fetchall()
-    return [Listing(**json.loads(r["data"])) for r in rows]
+    rows = _c().execute("SELECT source, id, data FROM flat_listings WHERE imported_at>=? AND mode=?",
+                        (cutoff, mode)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            out.append(Listing(**json.loads(r["data"])))
+        except (TypeError, ValueError):  # one bad stored row must not fail every search
+            log.warning("flats: skipping unreadable stored listing %s/%s", r["source"], r["id"])
+    return out
 
 
 def page_get(url: str, max_age: float = PAGE_MAX_AGE, now: float | None = None) -> list[dict] | None:
