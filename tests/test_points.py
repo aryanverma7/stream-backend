@@ -61,6 +61,24 @@ class TestUnknownUserTranslation:
             await points.try_spend("someviewer", 500)
 
 
+class TestBalanceNeededTranslation:
+    @pytest.mark.asyncio
+    async def test_a_cloudbot_balance_needed_becomes_needs_balance(self, monkeypatch):
+        """Callers catch points.NeedsBalance, never the backend's own exception."""
+        monkeypatch.setattr(config, "_data", {})
+        seen = {}
+
+        async def fake_try_spend(username, amount, platform="", refundable=False):
+            seen["refundable"] = refundable
+            raise points.points_cloudbot.BalanceNeeded("someviewer")
+
+        monkeypatch.setattr(points.points_cloudbot, "try_spend", fake_try_spend)
+
+        with pytest.raises(points.NeedsBalance):
+            await points.try_spend("someviewer", 500, platform="youtube", refundable=True)
+        assert seen["refundable"] is True
+
+
 class TestPlatformIsPassedThrough:
     @pytest.mark.asyncio
     async def test_try_spend_hands_the_platform_to_the_cloudbot_backend(self, monkeypatch):
