@@ -68,7 +68,10 @@ class Query:
             raise ValueError("tenant must be family, bachelor_male or bachelor_female")
         if self.posted_by not in (None, "owner", "agent"):
             raise ValueError("posted_by must be owner or agent")
-        self.areas = [a.strip() for a in self.areas if a.strip()][:10]
+        # a repeated entry must never run a site or an area twice
+        self.areas = list(dict.fromkeys(a.strip() for a in self.areas if a.strip()))[:10]
+        for name in ("bhk", "furnishing", "must_have", "sources"):
+            setattr(self, name, list(dict.fromkeys(getattr(self, name))))
         self.max_pages = max(1, min(int(self.max_pages), 5))
         self.radius_km = max(0.5, min(float(self.radius_km), 15.0))
         if not self.city.strip():

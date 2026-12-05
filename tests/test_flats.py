@@ -252,6 +252,13 @@ def test_import_refuses_an_empty_page_and_an_unknown_mode():
         imports.import_page(LD_PAGE.replace("rent", "x"), "https://housing.com/x", None)
 
 
+def test_query_drops_repeated_entries():
+    q = Query(mode="rent", city="pune", areas=["Baner", " Baner ", "Aundh"], bhk=[2, 2, 3],
+              furnishing=["semi", "semi"], must_have=["lift", "lift"], sources=["nobroker", "nobroker"])
+    assert (q.areas, q.bhk, q.furnishing, q.must_have, q.sources) == (
+        ["Baner", "Aundh"], [2, 3], ["semi"], ["lift"], ["nobroker"])
+
+
 def test_scrub_name_pass_is_skipped_without_names():
     import scrub_flat_fixtures as s
     assert s.name_pattern(set()) is None and s.name_pattern({"abc", s.PLACEHOLDER}) is None
