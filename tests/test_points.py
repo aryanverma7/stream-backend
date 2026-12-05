@@ -23,7 +23,7 @@ class TestTrySpend:
     async def test_dispatches_to_the_cloudbot_backend(self, monkeypatch):
         monkeypatch.setattr(config, "_data", {})
 
-        async def fake_try_spend(username, amount, platform=""):
+        async def fake_try_spend(username, amount, platform="", refundable=False):
             return False, 120
 
         monkeypatch.setattr(points.points_cloudbot, "try_spend", fake_try_spend)
@@ -39,7 +39,7 @@ class TestUnknownUserTranslation:
         """
         monkeypatch.setattr(config, "_data", {})
 
-        async def fake_try_spend(username, amount, platform=""):
+        async def fake_try_spend(username, amount, platform="", refundable=False):
             raise points.points_cloudbot.CloudbotUserNotFound("someviewer")
 
         monkeypatch.setattr(points.points_cloudbot, "try_spend", fake_try_spend)
@@ -52,7 +52,7 @@ class TestUnknownUserTranslation:
         """A timeout is an outage, not an unknown viewer."""
         monkeypatch.setattr(config, "_data", {})
 
-        async def fake_try_spend(username, amount, platform=""):
+        async def fake_try_spend(username, amount, platform="", refundable=False):
             raise TimeoutError("no answer")
 
         monkeypatch.setattr(points.points_cloudbot, "try_spend", fake_try_spend)
@@ -71,7 +71,7 @@ class TestPlatformIsPassedThrough:
         monkeypatch.setattr(config, "_data", {})
         seen = {}
 
-        async def fake_try_spend(username, amount, platform=""):
+        async def fake_try_spend(username, amount, platform="", refundable=False):
             seen["platform"] = platform
             return True, None
 
@@ -101,7 +101,7 @@ class TestSpendsAndGrantsAreSerialised:
         active = 0
         overlapped = False
 
-        async def fake_try_spend(username, amount, platform=""):
+        async def fake_try_spend(username, amount, platform="", refundable=False):
             nonlocal active, overlapped
             active += 1
             if active > 1:
@@ -145,14 +145,14 @@ class TestSpendsAndGrantsAreSerialised:
         """
         monkeypatch.setattr(config, "_data", {})
 
-        async def boom(username, amount, platform=""):
+        async def boom(username, amount, platform="", refundable=False):
             raise TimeoutError("no answer")
 
         monkeypatch.setattr(points.points_cloudbot, "try_spend", boom)
         with pytest.raises(TimeoutError):
             await points.try_spend("someviewer", 50)
 
-        async def fine(username, amount, platform=""):
+        async def fine(username, amount, platform="", refundable=False):
             return True, None
 
         monkeypatch.setattr(points.points_cloudbot, "try_spend", fine)

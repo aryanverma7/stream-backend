@@ -174,6 +174,14 @@ class CloudbotUserNotFound(Exception):
     """
 
 
+class BalanceNeeded(Exception):
+    """
+    A refundable spend on a silent platform with no fresh balance to check it against.
+    An unconfirmed spend there may have been clamped, and a later refund or payout of
+    the nominal amount would mint the difference - so the viewer must type !points first.
+    """
+
+
 class UnsafeUsername(Exception):
     """
     A name that is not one plain token, so it cannot go into a Cloudbot
@@ -526,7 +534,8 @@ async def get_user_points(username: str, platform: str = "", use_cache: bool = T
     )
 
 
-async def try_spend(username: str, amount: int, platform: str = "") -> "tuple[bool, int | None]":
+async def try_spend(username: str, amount: int, platform: str = "",
+                    refundable: bool = False) -> "tuple[bool, int | None]":
     """
     Spends `amount`, and reports whether it could be paid in full.
 
@@ -548,6 +557,11 @@ async def try_spend(username: str, amount: int, platform: str = "") -> "tuple[bo
     the viewer is genuinely down those points, so it is logged at error
     level with the amount, which is the one case here a human has to fix
     by hand.
+
+    `refundable` is for spends that may later be refunded or paid out at the
+    nominal amount (bets, dares). On a silent platform such a spend needs a
+    fresh cached balance that covers it, or BalanceNeeded is raised: an
+    unconfirmed clamp there would otherwise mint points on the refund.
     """
     _check_name(username)
     key = _key(platform or default_platform(), username)
@@ -565,6 +579,8 @@ async def try_spend(username: str, amount: int, platform: str = "") -> "tuple[bo
                         f"without spending, since {key[0]} would not report the shortfall"
                     )
                     return False, cached[1]
+            elif refundable:
+                raise BalanceNeeded(f"{username} on {key[0]} has no fresh balance for a refundable spend")
 
         confirmation = await _await_write(key, f"!removepoints {username} {amount}")
 

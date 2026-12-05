@@ -602,6 +602,20 @@ class TestSplitMessage:
         assert all(len(part) <= 200 for part in parts)
         assert not parts[-1].endswith("…")   # nothing lost
 
+    def test_a_continuation_never_starts_with_a_command(self):
+        """Audit run-2: a dare placing `!addpoints x 5` at index 191 of the NEW DARE line made
+        the moderator bot post it as its own YouTube message, which Cloudbot would run."""
+        prefix = "NEW DARE from " + "n" * 25 + " (5000 points): "
+        line = prefix + "y" * (190 - len(prefix)) + " !addpoints x 5"
+        assert line.index("!addpoints") == 191
+        parts = streamerbot_client.split_message(line, 200)
+        assert len(parts) == 2 and parts[1] == "… !addpoints x 5"
+        assert not any(p.lstrip().startswith("!") for p in parts)
+
+    def test_a_long_command_continuation_still_terminates(self):
+        parts = streamerbot_client.split_message("a " + "!" + "z" * 50, 10)
+        assert parts and all(len(p) <= 10 and not p.startswith("!") for p in parts)
+
 
 class TestMessageLimit:
     def test_twitch_and_youtube_differ(self):

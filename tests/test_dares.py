@@ -33,7 +33,7 @@ async def fresh(tmp_path, monkeypatch):
 def ledger(monkeypatch):
     spent, paid = [], []
 
-    async def spend(user, amount, platform=""):
+    async def spend(user, amount, platform="", refundable=False):
         spent.append((user, amount))
         return True, None
 
@@ -129,6 +129,17 @@ class TestFlow:
         monkeypatch.setattr(dares, "try_spend", AsyncMock(return_value=(False, 120)))
         result = await dares.submit_dare("a", "one")
         assert not result["ok"] and "120" in result["reason"] and dares._state.dare is None
+
+    @pytest.mark.asyncio
+    async def test_youtube_dare_needs_a_known_balance(self, monkeypatch):
+        """Audit run-2: an unconfirmed YouTube spend refunded on timeout minted points."""
+        from stream import points_cloudbot
+        points_cloudbot.reset()
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", send)
+        result = await dares.submit_dare("a", "one", platform="youtube")
+        assert not result["ok"] and "!points" in result["reason"] and dares._state.dare is None
+        send.assert_not_called()
 
 
 class TestRaces:

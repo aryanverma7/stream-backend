@@ -322,3 +322,14 @@ async def test_approving_never_collides_with_a_browser_client_id(drive):
     note = sl.add_note(link, "Rahul", "fix", "slow", 1.0, None, "client-guest-1", now=T0)
     ec.add_comment(it["id"], "aryan", "fix", "mine", client_id=f"guest-note-{note['id']}")
     assert sl.approve([note["id"]], "aryan") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["[Re-auth Drive](https://evil.example)", "Rahul\nfake line", "**bold**", "a@b"])
+async def test_guest_name_with_markup_is_refused(drive, name):
+    """Audit run-2: the guest name lands in the streamer's Discord DM."""
+    _, it = _version()
+    link = sl.find(_token((await sl.create(it["id"], 2, "aryan", now=T0))["url"]), now=T0)
+    with pytest.raises(ValueError, match="letters"):
+        sl.add_note(link, name, "fix", "note", 1.0, None, "client-name-01", now=T0)
+    assert sl.add_note(link, "Rahul K. _x-y", "fix", "note", 1.0, None, "client-name-02", now=T0)["name"] == "Rahul K. _x-y"

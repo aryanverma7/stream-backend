@@ -34,7 +34,7 @@ from aiohttp import web
 from core.config import config
 from core.logger import get_logger
 from stream import minigames_common as common
-from stream.points import UnknownUser, UnusableName, no_wallet_reply, try_spend
+from stream.points import NEEDS_BALANCE_MESSAGE, NeedsBalance, UnknownUser, UnusableName, no_wallet_reply, try_spend
 from stream.streamerbot_client import parse_chat_message
 from stream.widget_hub import widget_hub
 
@@ -199,7 +199,9 @@ async def submit_dare(username: str, text: str, platform: str = "twitch") -> dic
         if _state.dare is not None:
             return {"ok": False, "reason": "A dare is already up - wait for it to be answered"}
         try:
-            paid, balance = await try_spend(username, price, platform=platform)
+            paid, balance = await try_spend(username, price, platform=platform, refundable=True)
+        except NeedsBalance:
+            return {"ok": False, "reason": NEEDS_BALANCE_MESSAGE}
         except UnusableName:
             return {"ok": False, "reason": common.UNUSABLE_NAME_MESSAGE}
         except UnknownUser:

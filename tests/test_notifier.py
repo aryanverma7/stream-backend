@@ -258,3 +258,10 @@ async def test_first_run_baselines_cursor_and_skips_history():
     es.record_event("system", "vod_ready", "s", project_id=p["id"], now=T)
     await notifier.run(T + 600)
     assert len(outbox()) == 1
+
+
+def test_display_name_escapes_discord_markdown():
+    """Audit run-2: second guard behind share_links' guest-name check."""
+    assert notifier.display_name("guest:[x](https://e.example)\n**y**") == \
+        r"\[x\]\(https\:\/\/e\.example\) \*\*y\*\*"
+    assert notifier.display_name("Aryan") == "Aryan"

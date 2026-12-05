@@ -58,6 +58,14 @@ class UnusableName(UnknownUser):
     A subclass of UnknownUser so a caller that only knows that one still charges nothing."""
 
 
+class NeedsBalance(Exception):
+    """A refundable spend on a silent platform needs the viewer to type !points first
+    (see points_cloudbot.BalanceNeeded)."""
+
+
+NEEDS_BALANCE_MESSAGE = "Type !points first so I can see your balance, then try again"
+
+
 class NoWallet(Exception):
     """Cloudbot does not run on this platform, so nobody there has points."""
 
@@ -119,7 +127,8 @@ async def subtract_points(username: str, amount: int, platform: str = "") -> Non
     return await points_cloudbot.subtract_points(username, amount, platform)
 
 
-async def try_spend(username: str, amount: int, platform: str = "") -> "tuple[bool, int | None]":
+async def try_spend(username: str, amount: int, platform: str = "",
+                    refundable: bool = False) -> "tuple[bool, int | None]":
     """
     Spend `amount` if the viewer can afford it. The primitive every
     points-charging feature should use.
@@ -147,7 +156,9 @@ async def try_spend(username: str, amount: int, platform: str = "") -> "tuple[bo
     _require_wallet(platform)
     async with _spend_lock:
         try:
-            return await points_cloudbot.try_spend(username, amount, platform)
+            return await points_cloudbot.try_spend(username, amount, platform, refundable=refundable)
+        except points_cloudbot.BalanceNeeded as e:
+            raise NeedsBalance(str(e)) from e
         except points_cloudbot.UnsafeUsername as e:
             raise UnusableName(str(e)) from e
         except points_cloudbot.CloudbotUserNotFound as e:

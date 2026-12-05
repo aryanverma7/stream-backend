@@ -657,6 +657,25 @@ class TestSilentWritePlatforms:
         mock_send.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_refundable_spend_with_no_balance_is_refused_unsent(self, monkeypatch):
+        """Audit run-2: an unconfirmed bet/dare spend would be refunded at full value, minting points."""
+        monkeypatch.setattr(config, "_data", {"cloudbot_silent_write_grace_seconds": 0.05})
+        mock_send = AsyncMock(return_value=True)
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", mock_send)
+
+        with pytest.raises(points_cloudbot.BalanceNeeded):
+            await points_cloudbot.try_spend("someviewer", 350, platform="youtube", refundable=True)
+        mock_send.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_refundable_spend_covered_by_a_held_balance_spends(self, monkeypatch):
+        monkeypatch.setattr(config, "_data", {"cloudbot_silent_write_grace_seconds": 0.05})
+        monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", AsyncMock(return_value=True))
+        _cache_now("someviewer", 1000, platform="youtube")
+
+        assert await points_cloudbot.try_spend("someviewer", 350, platform="youtube", refundable=True) == (True, None)
+
+    @pytest.mark.asyncio
     async def test_a_held_balance_that_covers_it_still_spends(self, monkeypatch):
         monkeypatch.setattr(config, "_data", {"cloudbot_silent_write_grace_seconds": 0.05})
         monkeypatch.setattr(points_cloudbot.streamerbot, "send_chat_message", AsyncMock(return_value=True))

@@ -41,7 +41,7 @@ import time
 from core.config import config
 from core.logger import get_logger
 from stream import minigames_common as common
-from stream.points import UnknownUser, UnusableName, no_wallet_reply, try_spend
+from stream.points import NEEDS_BALANCE_MESSAGE, NeedsBalance, UnknownUser, UnusableName, no_wallet_reply, try_spend
 from stream.streamerbot_client import parse_chat_message
 from stream.widget_hub import widget_hub
 
@@ -413,7 +413,9 @@ async def place_bet(username: str, option: str, amount: int, platform: str = "tw
     bet_id = _state.id
     async with _lock:
         try:
-            paid, balance = await try_spend(username, amount, platform=platform)
+            paid, balance = await try_spend(username, amount, platform=platform, refundable=True)
+        except NeedsBalance:
+            return {"ok": False, "reason": NEEDS_BALANCE_MESSAGE}
         except UnusableName:
             return {"ok": False, "reason": common.UNUSABLE_NAME_MESSAGE}
         except UnknownUser:
