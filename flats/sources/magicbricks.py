@@ -15,6 +15,7 @@ _TYPE = {"Apartment": "apartment", "Studio Apartment": "apartment", "Penthouse":
          "Builder Floor": "builder_floor", "Builder Floor Apartment": "builder_floor",
          "Independent House": "independent", "Villa": "villa"}
 _POSTER = {"Agent": "agent", "Owner": "owner", "Builder": "builder"}
+_POSTER_CODE = {"Owner": "I", "Agent": "A", "Builder": "B"}
 
 
 def extract(html: str) -> list[dict]:
@@ -63,6 +64,9 @@ def parse(items: list[dict], mode: str) -> list[Listing]:
             posted_at=(x.get("postDateT") or "")[:10] or None,
             image=x.get("image"), images=x.get("allImgPath") or [],
             description=" ".join(filter(None, [x.get("dtldesc"), x.get("seoDesc")])),
+            # the contact form's ids (initiateContact); userType as the site's I/A/B code
+            site_ref={**{k: x.get(k) for k in ("encId", "oid", "ct", "ctName", "propTypeD", "sid", "oname")},
+                      "userType": _POSTER_CODE.get(x.get("userType"), "")},
         ))
     return out
 

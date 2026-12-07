@@ -68,6 +68,7 @@ def parse(items: list[dict], mode: str) -> list[Listing]:
             posted_at=iso_from_ms(x.get("lastUpdateDate") or x.get("activationDate")),
             image=x.get("thumbnailImage"), images=_photos(x.get("photos")),
             description=" ".join(filter(None, [x.get("description"), x.get("ownerDescription")])),
+            site_ref={"propertyId": str(x["id"]), "ownerName": x.get("ownerName")},
         ))
     return out
 

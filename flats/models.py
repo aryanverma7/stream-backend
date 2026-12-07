@@ -192,6 +192,7 @@ class Listing:
     nearby: dict | None = None        # {category: {"count", "nearest": {"name", "m"} | None}}; None = unknown
     nearby_score: int | None = None   # categories with at least one hit within 500 m
     commute: dict | None = None       # {"people": [...], "gap_min", "worst_min"}
+    site_ref: dict = field(default_factory=dict)  # the site's own ids a contact reveal needs; never sent to a page
 
     def __post_init__(self):
         # Every parser, and every row read back from app.db, passes through here: one bad field from
@@ -226,6 +227,8 @@ class Listing:
         if self.geo not in ("listing", "society", "area"):
             self.geo = None
         self.approx = self.approx is True
+        if not isinstance(self.site_ref, dict):
+            self.site_ref = {}
         for name in ("nearby", "commute"):
             if not isinstance(getattr(self, name), dict):
                 setattr(self, name, None)

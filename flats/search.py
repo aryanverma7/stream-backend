@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 from core.config import config
 from core.logger import get_logger
-from flats import commute, nearby, photos, society, store
+from flats import blocks, commute, nearby, photos, society, store
 from flats.models import Listing, Query, in_india, km
 from flats.sources import Blocked, Http, magicbricks, nobroker, squareyards
 
@@ -98,7 +98,9 @@ def matches(l: Listing, q: Query) -> bool:
 
 
 def offer(l: Listing) -> dict:
-    return {"source": l.source, "url": l.url, "price": l.price, "posted_by": l.posted_by, "posted_on": l.posted_at}
+    # id and site_ref let a twin's contact be revealed; flats_api strips site_ref before a page sees it
+    return {"source": l.source, "id": l.id, "url": l.url, "price": l.price, "posted_by": l.posted_by,
+            "posted_on": l.posted_at, "site_ref": l.site_ref}
 
 
 def sort_offers(offers: list[dict]) -> list[dict]:
@@ -235,16 +237,21 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
 
         async def one_source(name: str) -> list[Listing]:
             got = []
+            if (wait := blocks.wait(f"source:{name}")) is not None:  # refused lately: skipped until retry_after
+                errors[name] = f"blocked earlier, skipped; tried again in {wait // 60 + 1} min"
+                return got
             for a in areas:
                 try:
                     progress(f"{name}: {a}")
                     got += await SOURCES[name].fetch(q, a, centers[a], http)
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
-                    break
+                    blocks.refused(f"source:{name}")
+                    return got
                 except Exception as e:  # one site breaking must not sink the others
                     log.exception("flats: %s failed on %s", name, a)
                     errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
+            blocks.ok(f"source:{name}")
             return got
 
         batches = await asyncio.gather(*(one_source(s) for s in q.sources))
