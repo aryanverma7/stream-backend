@@ -92,6 +92,22 @@ async def test_a_flats_user_reaches_only_the_flat_finder(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_open_login_leaves_admin_and_editor_closed(client):
+    h = H("stranger")
+    assert (await client.put("/api/config", json={}, headers=h)).status == 403
+    assert (await client.post("/api/editor/notifications/seen", json={}, headers=h)).status == 403
+    for path in ("/api/flatsx", "/flatsx", "/admin/flats"):  # whole segments only
+        r = await client.get(path, headers=h, allow_redirects=False)
+        assert r.status in (302, 403) and r.headers.get("Location", "/flats") == "/flats"
+    # nobody signed in: opening the flat finder opens nothing else
+    assert (await client.get("/api/config")).status == 401
+    assert (await client.get("/api/editor/home")).status == 401
+    for path in ("/editor", "/admin"):
+        r = await client.get(path, allow_redirects=False)
+        assert r.status == 302 and r.headers["Location"].startswith("/auth/login")
+
+
+@pytest.mark.asyncio
 async def test_the_editor_gains_flats_only_while_open(client, monkeypatch):
     h = H("cutguy")
     assert (await client.get("/api/flats/me", headers=h)).status == 200
