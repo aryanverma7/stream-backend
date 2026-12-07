@@ -47,6 +47,29 @@ def test_parsers_fill_the_core_fields(mod, fixture, mode):
     assert all(l.mode == mode for l in ls)
 
 
+@pytest.mark.parametrize("mod,fixture,mode", [
+    (nobroker, "nobroker_rent.json", "rent"),
+    (nobroker, "nobroker_buy.json", "buy"),
+    (magicbricks, "magicbricks_rent.json", "rent"),
+    (acres99, "acres99_rent.json", "rent"),
+    (acres99, "acres99_buy.json", "buy"),
+    (squareyards, "squareyards_rent.html", "rent"),
+])
+def test_parsers_read_a_gallery_https_only_without_repeats(mod, fixture, mode):
+    raw = (FX / fixture).read_text()
+    ls = mod.parse(raw if fixture.endswith(".html") else json.loads(raw), mode)
+    assert any(len(l.images) > 1 for l in ls), "no gallery read"
+    for l in ls:
+        assert all(u.startswith("https://") for u in l.images)
+        assert len(set(l.images)) == len(l.images)
+        if mod is squareyards:  # one picture at two sizes (?aio=...) is kept once
+            assert len({u.split("?")[0] for u in l.images}) == len(l.images)
+        if mod is nobroker:  # /images/<id before the first _>/<file>
+            for u in (u for u in l.images if "/images/" in u):  # not the static placeholder cover
+                folder, file = u.split("/images/")[1].split("/")
+                assert u.startswith("https://assets.nobroker.in/") and file.split("_")[0] == folder
+
+
 def test_99acres_skips_new_project_cards_and_maps_furnishing():
     raw = load("acres99_buy.json")
     assert any("PROP_ID" not in x for x in raw)
@@ -312,7 +335,7 @@ def _cookie(user="aryan", role="admin"):
 async def test_search_job_lifecycle(client, monkeypatch):
     gate = asyncio.Event()
 
-    async def fake_run(q, progress, user, route_limit=None, spent=None):
+    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True):
         progress("magicbricks: Baner")
         await gate.wait()
         return {"listings": [], "errors": {}}

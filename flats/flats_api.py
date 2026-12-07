@@ -134,7 +134,7 @@ async def start(request):
     async def go():
         spent = [0]
         try:
-            job["result"] = await search.run(q, job["progress"].append, name, limit, spent)
+            job["result"] = await search.run(q, job["progress"].append, name, limit, spent, shared=admin)
             job["status"] = "done"
         except Exception as e:
             job.update(status="failed", error=f"{type(e).__name__}: {e}")

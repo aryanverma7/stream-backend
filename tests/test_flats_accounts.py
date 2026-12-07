@@ -77,7 +77,7 @@ def test_old_sessions_table_is_migrated_without_logging_anyone_out():
 
 @pytest.mark.asyncio
 async def test_a_flats_user_reaches_only_the_flat_finder(client, monkeypatch):
-    monkeypatch.setattr(search, "run", lambda *a: asyncio.sleep(0, {"listings": []}))
+    monkeypatch.setattr(search, "run", lambda *a, **k: asyncio.sleep(0, {"listings": []}))
     h = H("stranger")
     assert (await client.get("/flats", headers=h)).status == 200
     r = await client.post("/api/flats/search", json={"mode": "rent", "city": "Pune", "areas": ["Baner"]}, headers=h)
@@ -148,7 +148,7 @@ async def test_callback_clamps_a_flats_users_next(next_path, location):
 
 @pytest.mark.asyncio
 async def test_per_user_limit_with_admin_exempt(client, monkeypatch):
-    monkeypatch.setattr(search, "run", lambda *a: asyncio.sleep(0, {"listings": []}))
+    monkeypatch.setattr(search, "run", lambda *a, **k: asyncio.sleep(0, {"listings": []}))
     monkeypatch.setitem(config._data, "flats_searches_per_hour", 2)
     t = [1000.0]
     monkeypatch.setattr(flats_api, "clock", lambda: t[0])
@@ -177,8 +177,8 @@ async def test_per_user_limit_with_admin_exempt(client, monkeypatch):
 async def test_a_job_is_seen_only_by_its_owner_and_searches_its_imports(client, monkeypatch):
     seen = []
 
-    async def fake_run(q, progress, user, route_limit=None, spent=None):
-        seen.append(user)
+    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True):
+        seen.append((user, shared))
         return {"listings": []}
 
     monkeypatch.setattr(search, "run", fake_run)
@@ -186,7 +186,7 @@ async def test_a_job_is_seen_only_by_its_owner_and_searches_its_imports(client, 
                           headers=H("Stranger"))
     jid = (await r.json())["job"]
     await flats_api.jobs[jid]["task"]
-    assert seen == ["stranger"]
+    assert seen == [("stranger", False)]
     assert (await client.get(f"/api/flats/search/{jid}", headers=H("stranger"))).status == 200
     assert (await client.get(f"/api/flats/search/{jid}", headers=H("aryan"))).status == 404
     body = await (await client.get(f"/api/flats/search/{jid}", headers=H("stranger"))).json()
@@ -219,6 +219,35 @@ async def test_a_strangers_import_never_touches_the_admins_copy(client):
     mine = store.imported_since("rent", "aryan")
     assert [(l.title or "", l.price) for l in mine] == [(mine[0].title or "", 30000)] and "Fake" not in (mine[0].title or "")
     assert store.imported_since("buy", "aryan") == []
+
+
+@pytest.mark.asyncio
+async def test_a_strangers_search_keeps_its_imports_out_of_the_shared_first_seen(monkeypatch):
+    from types import SimpleNamespace
+
+    def mk(id_, price):
+        return Listing(source="nobroker", id=id_, url=f"https://www.nobroker.in/{id_}", mode="rent",
+                       lat=18.56, lon=73.78, price=price, bhk=2)
+
+    async def fetch(q, area, center, http):
+        return [mk("real", 30000)]
+
+    async def nothing(*a, **k):
+        return None
+
+    store.geocode_put("baner, pune", (18.56, 73.78))
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    monkeypatch.setattr(search.nearby, "annotate", nothing)
+    store.save_import([mk("real", 1), mk("unseen", 1)], "rent", "stranger")  # faked copies of real ids
+    q = search.Query(mode="rent", city="Pune", areas=["Baner"], sources=["nobroker"], society="any")
+    out = await search.run(q, user="stranger", shared=False)
+    got = {l["id"]: l for l in out["listings"]}
+    assert got["real"]["price"] == 30000 and got["unseen"]["first_seen"] is None  # scraped copy wins
+    rows = {r["id"] for r in db.get().execute("SELECT id FROM flat_listings")}
+    assert rows == {"real"}  # the stranger's import never reached the shared table
+    store.save_import([mk("unseen", 1)], "rent", "aryan")
+    await search.run(q, user="aryan")  # the admin's own import is shared as before
+    assert {r["id"] for r in db.get().execute("SELECT id FROM flat_listings")} == {"real", "unseen"}
 
 
 @pytest.mark.asyncio
@@ -269,7 +298,7 @@ async def test_commute_for_others_needs_a_daily_allowance_and_spends_it(client, 
     monkeypatch.setitem(config._data, "tomtom_api_key", "k")
     calls = []
 
-    async def fake_run(q, progress, user, route_limit=None, spent=None):
+    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True):
         calls.append(route_limit)
         if spent is not None:
             spent[0] += 7

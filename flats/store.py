@@ -35,19 +35,11 @@ IMPORTS_PER_USER = 2000  # stored imported listings per person; the oldest go fi
 
 
 IMAGE_HASH_DAYS = 90  # a forgotten hash only costs one download again
-_shape_checked = None  # the connection whose flat_imports shape was checked
 
 
 def _c():
-    global _shape_checked
-    conn = db.get()
-    if conn is not _shape_checked:
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(flat_imports)")}
-        if cols and "data" not in cols:  # its first shape only pointed into flat_listings; never released
-            conn.execute("DROP TABLE flat_imports")
-        _shape_checked = conn
     db.ensure(_DDL)
-    return conn
+    return db.get()
 
 
 def save(listings: list[Listing], mode: str) -> dict[tuple[str, str], str]:
