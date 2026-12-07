@@ -59,6 +59,17 @@ def save(listings: list[Listing], mode: str) -> dict[tuple[str, str], str]:
     return out
 
 
+def first_seen(keys: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """Read-only first_seen lookup, for searches that must not write the shared table."""
+    c = _c()
+    out = {}
+    for k in keys:
+        row = c.execute("SELECT first_seen FROM flat_listings WHERE source=? AND id=?", k).fetchone()
+        if row:
+            out[k] = row["first_seen"]
+    return out
+
+
 def save_import(listings: list[Listing], mode: str, username: str) -> None:
     """Store this user's own copy of each listing (only they see it); keeps their newest IMPORTS_PER_USER."""
     _c()

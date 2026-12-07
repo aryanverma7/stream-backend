@@ -243,10 +243,14 @@ async def test_a_strangers_search_keeps_its_imports_out_of_the_shared_first_seen
     out = await search.run(q, user="stranger", shared=False)
     got = {l["id"]: l for l in out["listings"]}
     assert got["real"]["price"] == 30000 and got["unseen"]["first_seen"] is None  # scraped copy wins
-    rows = {r["id"] for r in db.get().execute("SELECT id FROM flat_listings")}
-    assert rows == {"real"}  # the stranger's import never reached the shared table
+    assert got["real"]["first_seen"] is None
+    assert db.get().execute("SELECT COUNT(*) FROM flat_listings").fetchone()[0] == 0  # nothing written
+    db.get().execute("INSERT INTO flat_listings VALUES ('nobroker','real','rent','{}','2026-01-01','2026-01-01',NULL)")
+    out = await search.run(q, user="stranger", shared=False)
+    assert {l["id"]: l for l in out["listings"]}["real"]["first_seen"] == "2026-01-01"  # read, not moved
+    assert db.get().execute("SELECT last_seen FROM flat_listings").fetchone()[0] == "2026-01-01"
     store.save_import([mk("unseen", 1)], "rent", "aryan")
-    await search.run(q, user="aryan")  # the admin's own import is shared as before
+    await search.run(q, user="aryan")  # the admin's search and own import are shared as before
     assert {r["id"] for r in db.get().execute("SELECT id FROM flat_listings")} == {"real", "unseen"}
 
 

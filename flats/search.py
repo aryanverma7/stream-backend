@@ -183,7 +183,7 @@ def route_budget() -> int:
 async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: int | None = None,
               spent: list[int] | None = None, shared: bool = True) -> dict:
     """user: whose imported pages join the search (each person sees only their own). shared: False for
-    anyone but the admin, whose imported rows then stay out of flat_listings (first_seen). route_limit lowers
+    anyone but the admin: the search then writes nothing to flat_listings and only reads first_seen. route_limit lowers
     the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance)."""
     spent = [0] if spent is None else spent
     errors: dict[str, str] = {}
@@ -253,19 +253,18 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         if shared:
             batches.append(own)
         raw = {(l.source, l.id): l for b in batches for l in b}  # pages overlap; same id once
-        private = set()  # a non-admin's imported rows: never written to the shared flat_listings
         if not shared:  # a scraped copy wins, so a faked import cannot stand in for a real listing
             for l in own:
-                if (k := (l.source, l.id)) not in raw:
-                    raw[k] = l
-                    private.add(k)
+                raw.setdefault((l.source, l.id), l)
         for l in raw.values():
             l.also_on, l.offers, l.unverified = [], [], []  # imported rows carry what a previous search set
         placed = [l for l in raw.values() if place(l, centers, q.radius_km)]
         corr = society.corroboration(placed)
         for l in placed:
             society.classify(l, corr)
-        first_seen = store.save([l for l in placed if (l.source, l.id) not in private], q.mode)
+        # only the admin's searches move the shared first_seen; anyone else's would eat their "new" marks
+        first_seen = (store.save(placed, q.mode) if shared
+                      else store.first_seen([(l.source, l.id) for l in placed]))
         for l in placed:
             l.first_seen = first_seen.get((l.source, l.id))
         kept = merge_duplicates([l for l in placed if matches(l, q)])

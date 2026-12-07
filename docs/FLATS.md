@@ -12,16 +12,24 @@ while this is on). The Flats page then opens for everyone and shows "Sign in wit
 visitor; searching and importing still need a sign-in. Turning it off again signs those people out.
 
 - Each person may start **Searches per hour per person** searches an hour (default 6); you are not
-  limited. Only one search runs at a time across everyone.
+  limited.
+- Two searches can run at once: one of yours, and one shared by everyone else (so they never
+  hold up yours). While the shared one runs, another person's search is refused until it ends.
+- Searching by commute time spends your paid route keys, so others get **Route requests per day
+  for others** a day between them (default 0: only you can search by commute).
 - A search's results are seen only by the person who started it.
 - An imported page belongs to whoever imported it: their searches include it, nobody else's do.
+  Each person may import 20 pages an hour (you are not limited) and keeps their newest 2000
+  imported listings.
+- The "new" mark (first seen) follows your searches only. Someone else's search shows the dates
+  your searches recorded but never changes them, and their imported listings never get one.
 
 ## Searching
 
 Open the Flats page on the site, pick rent or buy, the city and up to 10 areas, then the filters
 (BHK, price, carpet area, furnishing, must-have amenities, tenant type, owner or agent) and
 **Search**. A search takes a minute or more: the hub waits several seconds between pages so the
-sites do not block it. Progress shows while it runs; only one search runs at a time.
+sites do not block it. Progress shows while it runs; see "Who can use it" for how many run at once.
 
 - **Searched by the hub:** MagicBricks, NoBroker, SquareYards.
 - **Imported by you:** 99acres and Housing.com (Makaan too). These sites block automated
@@ -141,7 +149,11 @@ nobroker, squareyards. **Imported, never fetched**: 99acres and Housing/Makaan b
 headless browser, TLS impersonation or any other way around a block. The owner posts the page to
 `/api/flats/import` (`flats/imports.py` detects the site by host, then page markers; Housing via generic ld+json,
 untested against a real page); rows get `imported=1` and join searches of that mode for 14 days. Searches are
-in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`, 409 while one runs). Tables `flat_listings`,
+in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`) in two slots: the admin's and one shared by
+everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_hour`, commute only within the shared
+daily `flats_others_routes_per_day` (0 = refused), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
+(2000) stored; their searches run with `search.run(shared=False)`, which never writes `flat_listings` and only reads
+`first_seen` (`store.first_seen`), and their imports join only their own searches, a scraped copy winning. Tables `flat_listings`,
 `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`). Geocoding is Nominatim, 1 request/s, cached forever.
 Society scoring lives in `flats/society.py`; the sites' own society flags are ignored.
 **Nearby** (`flats/nearby.py`): Overpass, one POST per <=13x13 block of 0.01 deg cells (at most 6 per search, 2 s
