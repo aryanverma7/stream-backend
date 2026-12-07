@@ -22,6 +22,11 @@ def km(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 6371 * 2 * math.asin(math.sqrt(h))
 
 
+def in_india(lat, lon) -> bool:
+    """India's bounding box: anything outside is a parse or geocoding error."""
+    return lat is not None and lon is not None and 6 <= lat <= 38 and 68 <= lon <= 98
+
+
 def _is_num(v) -> bool:
     return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
 
@@ -205,6 +210,9 @@ class Listing:
                 setattr(self, name, v if math.isfinite(v) else None)
             except (TypeError, ValueError):
                 setattr(self, name, None)
+        # Outside India is a parse error, and near a pole it would break every distance step.
+        if not in_india(self.lat, self.lon):
+            self.lat = self.lon = None
         for name in ("amenities", "tenants", "society_reasons", "unverified"):
             v = getattr(self, name)
             setattr(self, name, [x for x in v if isinstance(x, str)] if isinstance(v, list) else [])

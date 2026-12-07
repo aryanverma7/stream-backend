@@ -400,7 +400,7 @@ def test_listing_coerces_odd_field_types_and_keeps_only_https_links():
     l = L(title=12, locality={"a": 1}, society_name=["x"], description=None, lat="18.5", lon="x",
           price="32,000", amenities="lift", url="http://x.example/1", image="javascript:alert(1)")
     assert (l.title, l.locality, l.society_name, l.description) == ("12", None, None, "")
-    assert (l.lat, l.lon, l.price, l.amenities, l.url, l.image) == (18.5, None, 32000, [], "", None)
+    assert (l.lat, l.lon, l.price, l.amenities, l.url, l.image) == (None, None, 32000, [], "", None)  # half a position is none
     assert L(url="https://x.example/1", image="https://i.example/a.jpg").image == "https://i.example/a.jpg"
     item = {"id": "7", "seoURL": "x", "image": "http://img.example/a.jpg"}
     assert magicbricks.parse([item], "rent")[0].image is None

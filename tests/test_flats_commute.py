@@ -174,9 +174,9 @@ async def test_ttt_is_the_average_of_two_login_and_two_logout_slots():
 @pytest.mark.asyncio
 async def test_route_all_keeps_short_and_equal_commutes():
     # both offices share coordinates here, so each flat's two people get the same times
-    table = {**_times(1.0, (40, 40), (40, 40)), **_times(2.0, (70, 70), (70, 70))}
+    table = {**_times(11.0, (40, 40), (40, 40)), **_times(12.0, (70, 70), (70, 70))}
     r = FakeRouter(table)
-    ok, slow, unrouted = L(id="a", lat=1.0), L(id="b", lat=2.0), L(id="c", lat=3.0)
+    ok, slow, unrouted = L(id="a", lat=11.0), L(id="b", lat=12.0), L(id="c", lat=13.0)
     errors = {}
     kept = await commute.route_all(r, [ok, slow, unrouted], OFFICES, C, errors)
     assert kept == [ok] and ok.commute["worst_min"] == 40 and slow.commute["worst_min"] == 70
@@ -317,6 +317,34 @@ async def test_run_in_commute_mode_searches_localities_and_sorts_by_worst_commut
     assert [l["commute"]["worst_min"] for l in out["listings"]] == [30, 30, 40]
     assert all(l["geo"] == "listing" and l["nearby"] is not None for l in out["listings"])
     assert out["errors"] == {}
+
+
+def test_position_outside_india_is_dropped_and_a_pole_gives_no_cells():
+    assert (L(lat=90, lon=77.6).lat, L(lat=90, lon=77.6).lon) == (None, None)
+    assert L(lat=12.97, lon=0).lat is None and L(lat=12.97, lon=77.6).lat == 12.97
+    assert nearby.cells_around(89.99999, 77.6) == [] and len(nearby.cells_around(12.97, 77.6)) <= 9
+
+
+@pytest.mark.asyncio
+async def test_search_with_a_lat_90_listing_finishes(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    store.geocode_put("koramangala, bengaluru", (12.935, 77.624))
+    store.geocode_put("north pole, bengaluru", (90.0, 77.624))
+
+    async def fetch(q, area, center, http):
+        return [L(id=f"pole-{area}", lat=90, lon=77.6, locality=area),
+                L(id=f"ok-{area}", lat=None, lon=None, locality=area)]
+
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    q = Query(mode="rent", city="Bengaluru", areas=["Koramangala", "North Pole"], sources=["nobroker"], society="any")
+    with aioresponses() as m:
+        m.post(nearby.OVERPASS, payload=OVERPASS_FX, repeat=True)
+        out = await asyncio.wait_for(search.run(q), 10)
+    got = {l["id"]: l for l in out["listings"]}
+    assert set(got) == {"pole-Koramangala", "ok-Koramangala", "pole-North Pole", "ok-North Pole"}
+    assert got["pole-Koramangala"]["lat"] == 12.935 and got["pole-Koramangala"]["geo"] == "area"
+    assert got["pole-North Pole"]["lat"] is None and got["pole-North Pole"]["nearby"] is None
 
 
 # --- Query validation -------------------------------------------------------------------------------

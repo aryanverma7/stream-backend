@@ -17,6 +17,7 @@ OVERPASS = "https://overpass-api.de/api/interpreter"
 UA = {"User-Agent": "flat-finder (personal)"}  # Overpass, like Nominatim, wants a descriptive one
 RADIUS_M = 500
 PAD_KM = 0.6          # cells fetched around a listing: a bit more than RADIUS_M
+MAX_CELLS = 16        # a listing in India needs at most 3x3 cells
 BLOCK = 13            # cells per query side: 0.13 degrees, about 14 km
 MAX_QUERIES = 6       # per search
 GAP_SECONDS = 2       # between two queries
@@ -91,6 +92,8 @@ def cell(lat: float, lon: float) -> tuple[int, int]:
 def cells_around(lat: float, lon: float) -> list[tuple[int, int]]:
     dlat, dlon = PAD_KM / 111.0, PAD_KM / (111.0 * math.cos(math.radians(lat)))
     (i0, j0), (i1, j1) = cell(lat - dlat, lon - dlon), cell(lat + dlat, lon + dlon)
+    if (i1 - i0 + 1) * (j1 - j0 + 1) > MAX_CELLS:  # near a pole: nothing sane to fetch
+        return []
     return [(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
 
 
@@ -151,6 +154,6 @@ async def annotate(http, listings: list[Listing], errors: dict) -> None:
             errors["nearby"] = "results spread too wide; nearby places are unknown for some flats"
     for l in located:
         cs = cells_around(l.lat, l.lon)
-        if all(c in have for c in cs):
+        if cs and all(c in have for c in cs):
             l.nearby = summarize(l.lat, l.lon, [p for c in cs for p in have[c]])
             l.nearby_score = sum(v["count"] > 0 for v in l.nearby.values())

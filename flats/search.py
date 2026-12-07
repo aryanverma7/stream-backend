@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from core.config import config
 from core.logger import get_logger
 from flats import commute, nearby, society, store
-from flats.models import Listing, Query, km
+from flats.models import Listing, Query, in_india, km
 from flats.sources import Blocked, Http, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
@@ -130,6 +130,7 @@ async def locate(http: Http, listings: list[Listing], centers: dict, q: Query) -
             l.geo = "listing"
             continue
         center = centers.get(l.area)
+        center = center if center and in_india(*center) else None
         if l.society_name and lookups < SOCIETY_LOOKUPS:
             where = f"{l.society_name}, {l.locality or l.area}"
             lookups += store.geocode_get(f"{where}, {q.city}".lower()) is None
@@ -138,7 +139,7 @@ async def locate(http: Http, listings: list[Listing], centers: dict, q: Query) -
             except Exception as e:
                 log.warning("flats: society geocode failed: %s", type(e).__name__)
                 hit = None
-            if hit and (center is None or km(hit, center) <= q.radius_km):
+            if hit and in_india(*hit) and (center is None or km(hit, center) <= q.radius_km):
                 l.lat, l.lon, l.geo = *hit, "society"
                 continue
         if center:
