@@ -1,7 +1,7 @@
 """Two-office commute search: driving times from TomTom with typical Wednesday traffic.
 
 TTT (time to travel) per person = average of login (to the office, departing 09:00 and 10:00) and
-logout (back, departing 16:30 and 17:00): 4 route calls per person per flat, each cached 30 days in
+logout (back, departing 16:30 and 17:30): 4 route calls per person per flat, each cached 30 days in
 flat_routes under rounded coordinates, so flats in one society share them."""
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from flats.models import Listing, km
 log = get_logger("flats")
 ROUTE_URL = "https://api.tomtom.com/routing/1/calculateRoute/{a}:{b}/json"
 IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving
-SLOTS = {"wed0900": (9, 0), "wed1000": (10, 0), "wed1630": (16, 30), "wed1700": (17, 0)}
-LOGIN, LOGOUT = ("wed0900", "wed1000"), ("wed1630", "wed1700")
+SLOTS = {"wed0900": (9, 0), "wed1000": (10, 0), "wed1630": (16, 30), "wed1730": (17, 30)}
+LOGIN, LOGOUT = ("wed0900", "wed1000"), ("wed1630", "wed1730")
 ROUND_DEG = 0.002
 CONCURRENCY = 4
 ELLIPSE_SLACK_KM = 8

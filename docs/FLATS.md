@@ -44,10 +44,10 @@ only a guide.
 Instead of areas, give the two offices (a name and an address each). The hub finds the
 localities between them, searches those (and any areas you gave), and keeps flats where both
 of you have a short commute of about the same length. Defaults: at most 60 minutes each, at
-most 15 minutes apart, by car (or motorcycle).
+most 10 minutes apart, by car (or motorcycle).
 
 Each person's time is the average of the drive in (leaving 09:00 and 10:00) and the drive back
-(leaving 16:30 and 17:00) on the coming Wednesday, with TomTom's typical traffic for those hours.
+(leaving 16:30 and 17:30) on the coming Wednesday, with TomTom's typical traffic for those hours.
 Flats are sorted by the longer of the two commutes. A commute search takes a few minutes.
 
 **Setup:** sign up free at https://developer.tomtom.com/, create an app, and paste its key into

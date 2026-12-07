@@ -49,7 +49,7 @@ def check_commute(c) -> dict | None:
                 or not all(isinstance(o.get(k), str) and o[k].strip() for k in ("label", "address"))):
             raise ValueError("each office needs a label and an address")
         clean.append({"label": o["label"].strip()[:60], "address": o["address"].strip()[:200]})
-    ttt, gap = c.get("max_ttt_min", 60), c.get("max_gap_min", 15)
+    ttt, gap = c.get("max_ttt_min", 60), c.get("max_gap_min", 10)
     if not _is_num(ttt) or not 5 <= ttt <= 240:
         raise ValueError("max_ttt_min must be a number from 5 to 240")
     if not _is_num(gap) or not 0 <= gap <= 240:
