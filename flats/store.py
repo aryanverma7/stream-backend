@@ -86,7 +86,12 @@ def cache_get(table: str, key: str, now: float | None = None):
     assert table in CACHE_TABLES
     now = time.time() if now is None else now
     row = _c().execute(f"SELECT fetched_at, data FROM {table} WHERE key=?", (key,)).fetchone()
-    return None if row is None or now - row["fetched_at"] > CACHE_MAX_AGE else json.loads(row["data"])
+    if row is None or now - row["fetched_at"] > CACHE_MAX_AGE:
+        return None
+    try:
+        return json.loads(row["data"])
+    except (TypeError, ValueError):  # a corrupt row is a miss, never a failed search
+        return None
 
 
 def cache_put(table: str, items: dict, now: float | None = None) -> None:

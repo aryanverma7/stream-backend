@@ -347,6 +347,33 @@ async def test_search_with_a_lat_90_listing_finishes(monkeypatch):
     assert got["pole-North Pole"]["lat"] is None and got["pole-North Pole"]["nearby"] is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", [(51.5, -0.12), None])
+async def test_office_abroad_or_missing_ends_the_search_before_scraping(monkeypatch, where):
+    from types import SimpleNamespace
+    store.geocode_put("embassy, bengaluru", (12.95, 77.60))
+    store.geocode_put("london, bengaluru", where)
+    asked = []
+
+    async def fetch(q, area, center, http):
+        asked.append(area)
+        return []
+
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
+              commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "London"}]})
+    with aioresponses() as m:  # any Overpass call would fail: nothing is mocked
+        out = await search.run(q)
+    assert asked == [] and out["listings"] == [] and calls(m) == 0
+    assert out["errors"] == {"commute": "office Her not found on the map"}
+
+
+def test_corrupt_cache_row_is_a_miss():
+    store.cache_put("flat_pois", {"good": [1], "bad": 0})
+    db.get().execute("UPDATE flat_pois SET data='{not json' WHERE key='bad'")
+    assert store.cache_get("flat_pois", "good") == [1] and store.cache_get("flat_pois", "bad") is None
+
+
 # --- Query validation -------------------------------------------------------------------------------
 
 OFF = [{"label": "Me", "address": "Embassy Tech Village"}, {"label": "Her", "address": "Manyata Tech Park"}]

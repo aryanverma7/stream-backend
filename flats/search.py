@@ -182,11 +182,13 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
                 except Exception as e:
                     log.warning("flats: office geocode failed: %s", type(e).__name__)
                     hit = None
-                if hit is None:
+                if hit is None or not in_india(*hit):
                     errors["commute"] = f"office {o['label']} not found on the map"
-                    break
+                    # no office, no commute: scraping every area would only return nothing
+                    return {"query": vars(q), "errors": errors, "listings": [],
+                            "counts": {"found": 0, "in_areas": 0, "shown": 0, "by_source": {}}}
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
-            else:
+            if offices:
                 o1, o2 = [(o["lat"], o["lon"]) for o in offices]
                 progress("localities between the offices")
                 try:
