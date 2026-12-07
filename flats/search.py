@@ -204,6 +204,10 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
                 if name.casefold() not in mine:  # OSM's "Koramangala" is the user's "koramangala"
                     mine.add(name.casefold())
                     centers[name] = (lat, lon)
+            if not centers:  # no typed areas and nothing from OSM: there is nowhere to search
+                why = "OpenStreetMap (Overpass) did not answer" if errors.pop("commute_areas", None) \
+                    else "no localities were found between the offices"
+                errors["commute"] = f"{why}; add areas by hand"
             extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
         areas = list(centers)
 

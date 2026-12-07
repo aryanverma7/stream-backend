@@ -296,11 +296,13 @@ async def test_a_429_stops_routing_for_the_search():
 
 
 @pytest.mark.asyncio
-async def test_router_paces_to_four_a_second_and_retries_a_429_once():
-    slept = []
+async def test_router_paces_to_four_a_second_and_retries_a_429_once(monkeypatch):
+    slept, clock = [], [100.0]
+    monkeypatch.setattr(commute, "monotonic", lambda: clock[0])
 
     async def sleep(s):
         slept.append(s)
+        clock[0] += s
 
     with aioresponses() as m:
         m.get(TOMTOM, status=429)
@@ -309,10 +311,8 @@ async def test_router_paces_to_four_a_second_and_retries_a_429_once():
             r = commute.Router(http, "k", "car", 1200, datetime(2026, 12, 9).date())
             got = [await r.seconds((12.95, 77.60 + i * 0.01), (12.93, 77.68), "wed0900") for i in range(4)]
     assert got == [1800] * 4 and r.stopped is None and calls(m) == 5
-    assert commute.RETRY_429_SECONDS in slept
-    paced = [s for s in slept if s != commute.RETRY_429_SECONDS]
-    # the fake sleep takes no time, so each request is booked a quarter second after the one before
-    assert [round(s, 1) for s in paced] == [0.2, 0.5, 0.7, 1.0]
+    # the 2 s backoff already spaces the retry; each later request waits its quarter second
+    assert slept == [commute.RETRY_429_SECONDS, 0.25, 0.25, 0.25]
 
 
 @pytest.mark.asyncio
@@ -336,11 +336,13 @@ async def test_the_tomtom_key_never_reaches_the_log(caplog):
         m.get(TOMTOM, status=500)
         m.get(TOMTOM, exception=aiohttp.ClientConnectionError(f"failed https://api.tomtom.com/?key={secret}"))
         m.get(TOMTOM, payload={"nope": 1})
+        m.get(TOMTOM, exception=ValueError(f"bad https://api.tomtom.com/x?key={secret}"))
         async with Http(sleep=_nosleep) as http:
             r = commute.Router(http, secret, "car", 1200, datetime(2026, 12, 9).date())
-            for lon in (77.60, 77.62, 77.64):
+            for lon in (77.60, 77.62, 77.64, 77.66):  # a failed route returns None, never raises
                 assert await r.seconds((12.95, lon), (12.93, 77.68), "wed0900") is None
-    assert caplog.records and secret not in caplog.text
+    assert caplog.records and secret not in caplog.text and "key=" not in caplog.text
+    assert "ValueError from https://api.tomtom.com/routing/1/calculateRoute/" in caplog.text
 
 
 def test_candidate_localities_inside_the_ellipse_most_balanced_first():
@@ -430,6 +432,23 @@ async def test_candidate_matching_a_user_area_in_another_case_is_not_scraped_twi
             {"type": "node", "lat": 12.95, "lon": 77.66, "tags": {"place": "suburb", "name": "Halfway"}}]})
         await search.run(q)
     assert asked == ["koramangala", "Halfway"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overpass, says", [
+    ({"payload": {"elements": []}}, "no localities were found between the offices; add areas by hand"),
+    ({"status": 500}, "OpenStreetMap (Overpass) did not answer; add areas by hand")])
+async def test_commute_search_with_no_areas_and_no_localities_says_so(monkeypatch, overpass, says):
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {"tomtom_api_key": "k"})
+    store.geocode_put("embassy, bengaluru", (12.95, 77.60))
+    store.geocode_put("manyata, bengaluru", (12.95, 77.70))
+    q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
+              commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
+    with aioresponses() as m:
+        m.post(nearby.OVERPASS, repeat=True, **overpass)
+        out = await search.run(q)
+    assert out["listings"] == [] and out["errors"]["commute"] == says and "commute_areas" not in out["errors"]
 
 
 def test_position_outside_india_is_dropped_and_a_pole_gives_no_cells():

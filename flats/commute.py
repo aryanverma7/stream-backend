@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import math
-import time
 from datetime import date, datetime, timedelta, timezone
+from time import monotonic
 from urllib.parse import urlencode
 
 from core.logger import get_logger
@@ -65,7 +65,7 @@ class Router:
         return await self.memo[k]
 
     async def _pace(self) -> None:
-        now = time.monotonic()
+        now = monotonic()
         wait, self.next_at = self.next_at - now, max(now, self.next_at) + MIN_INTERVAL
         if wait > 0:
             await self.http.sleep(wait)
@@ -103,7 +103,7 @@ class Router:
                     return None
                 secs = data["routes"][0]["summary"]["travelTimeInSeconds"]
             except Exception as e:  # never log str(e): it can carry the URL, and the URL carries the key
-                log.warning("flats: TomTom route failed: %s", type(e).__name__)
+                log.warning("flats: TomTom route failed: %s from %s", type(e).__name__, url.split("?")[0])
                 return None
         if isinstance(secs, bool) or not isinstance(secs, (int, float)) or not secs >= 0:
             return None
