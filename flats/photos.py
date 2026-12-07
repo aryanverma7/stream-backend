@@ -1,6 +1,6 @@
 """Each picture once: a flat's gallery (its own photos plus those of its twins on other sites) loses
 repeats by exact URL, then by picture, using a 64-bit difference hash of each photo. Hashes are kept
-in flat_image_hash forever; the image bytes are never stored."""
+in flat_image_hash for 90 days; the image bytes are never stored."""
 from __future__ import annotations
 
 import asyncio

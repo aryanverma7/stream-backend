@@ -131,7 +131,7 @@ NoBroker `photos[].imagesMap.medium`, 99acres `PROPERTY_IMAGES`, SquareYards eve
 card (one per picture), Housing ld+json `image` string or list. `merge_duplicates` unions twins' images (kept copy's
 first). `flats/photos.py` runs last on the result only: exact-URL dedupe, then a 64-bit `dhash` (Pillow, gray 9x8)
 of photos on the sources' CDNs (`HOSTS`), 2 MB / 10 s / 4 at a time / no redirects / 300 downloads per search; a
-photo within Hamming 6 of a kept one is dropped. Hashes in `flat_image_hash` (hex, forever; a failed download is NULL
+photo within Hamming 6 of a kept one is dropped. Hashes in `flat_image_hash` (hex, kept 90 days; a failed download is NULL
 for a day and the photo kept); image bytes never stored. **Offers**: `Listing.offers` `[{source, url, price,
 posted_by, posted_on}]` for the kept copy and every twin, `search.sort_offers` (cheapest first, unknown last), and
 `price_low`/`price_high`; `also_on` stays for older pages. Scraped by the hub with plain aiohttp (`Http` in
