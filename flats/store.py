@@ -34,11 +34,18 @@ PAGE_KEEP = 24 * 3600
 IMPORTS_PER_USER = 2000  # stored imported listings per person; the oldest go first
 
 
+IMAGE_HASH_DAYS = 90  # a forgotten hash only costs one download again
+_shape_checked = None  # the connection whose flat_imports shape was checked
+
+
 def _c():
+    global _shape_checked
     conn = db.get()
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(flat_imports)")}
-    if cols and "data" not in cols:  # its first shape only pointed into flat_listings; never released
-        conn.execute("DROP TABLE flat_imports")
+    if conn is not _shape_checked:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(flat_imports)")}
+        if cols and "data" not in cols:  # its first shape only pointed into flat_listings; never released
+            conn.execute("DROP TABLE flat_imports")
+        _shape_checked = conn
     db.ensure(_DDL)
     return conn
 
@@ -158,3 +165,4 @@ def image_hash_put(hashes: dict[str, int | None], now: float | None = None) -> N
     with db.transaction() as c:
         c.executemany("INSERT OR REPLACE INTO flat_image_hash VALUES (?, ?, ?)",
                       [(u, None if h is None else f"{h:016x}", now) for u, h in hashes.items()])
+        c.execute("DELETE FROM flat_image_hash WHERE fetched_at < ?", (now - IMAGE_HASH_DAYS * 86400,))

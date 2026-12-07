@@ -426,3 +426,31 @@ async def test_import_parses_off_the_event_loop(client, monkeypatch):
     r = await client.post("/api/flats/import", json={"url": "https://housing.com/rent/x", "html": "<p>nothing</p>"},
                           headers=H("stranger"))
     assert r.status == 400
+
+
+@pytest.mark.asyncio
+async def test_a_running_search_is_never_evicted(client, monkeypatch):
+    gate = asyncio.Event()
+
+    async def slow(*a, **k):
+        await gate.wait()
+        return {"listings": []}
+
+    monkeypatch.setattr(search, "run", slow)
+    body = {"mode": "rent", "city": "Pune", "areas": ["Baner"]}
+    r = await client.post("/api/flats/search", json=body, headers=H("aryan"))
+    admin_job = (await r.json())["job"]
+    for i in range(flats_api.MAX_JOBS + 3):  # others' quick searches fill the job list
+        flats_api.jobs[f"done{i}"] = {"status": "done", "admin": False, "user": "x", "task": None}
+    monkeypatch.setattr(search, "run", lambda *a, **k: asyncio.sleep(0, {"listings": []}))
+    assert (await client.post("/api/flats/search", json=body, headers=H("stranger"))).status == 202
+    assert admin_job in flats_api.jobs
+    assert (await client.post("/api/flats/search", json=body, headers=H("aryan"))).status == 409
+    gate.set()
+    await flats_api.jobs[admin_job]["task"]
+
+
+def test_old_image_hashes_are_pruned():
+    store.image_hash_put({"https://a/1.jpg": 5}, now=0)
+    store.image_hash_put({"https://a/2.jpg": 6}, now=store.IMAGE_HASH_DAYS * 86400 + 1)
+    assert store.image_hash_get("https://a/1.jpg", now=store.IMAGE_HASH_DAYS * 86400 + 1)[0] is False

@@ -123,8 +123,8 @@ async def start(request):
     # two slots, one at a time each (the sites rate-limit): the admin's, and one every other person shares
     if any(j["status"] == "running" and j["admin"] == admin for j in jobs.values()):
         return web.json_response({"error": "A search is already running"}, status=409)
-    while len(jobs) >= MAX_JOBS:
-        jobs.pop(next(iter(jobs)))
+    while len(jobs) >= MAX_JOBS:  # forget the oldest finished search; a running one (at most two) is never dropped
+        jobs.pop(next(k for k, j in jobs.items() if j["status"] != "running"))
     jid = uuid.uuid4().hex[:12]
     job = jobs[jid] = {"status": "running", "progress": [], "result": None, "error": None, "user": name,
                        "admin": admin}
