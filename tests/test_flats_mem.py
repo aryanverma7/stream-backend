@@ -4,10 +4,12 @@ import asyncio
 import json
 import logging
 import re
+import time
 from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
+import aiohttp
 import pytest_asyncio
 from aioresponses import aioresponses
 from aiohttp.test_utils import TestClient, TestServer
@@ -174,28 +176,73 @@ async def test_99acres_refuses_the_hub():
 
 # --- the mem -----------------------------------------------------------------------------------
 
+async def invite(client, owner, who):
+    r = await client.post("/api/flats/mem/invites", json={"username": who}, headers=H(owner))
+    return r, (await r.json())
+
+
+async def join(client, owner, who):
+    r, body = await invite(client, owner, who)
+    iid = next(i["id"] for i in body["mem"]["invites"] if i["username"] == who.lower())
+    return await client.post(f"/api/flats/mem/invites/{iid}/accept", headers=H(who))
+
+
 @pytest.mark.asyncio
-async def test_mem_create_members_roles_and_limits(client, monkeypatch):
+async def test_mem_create_invite_accept_roles_and_limits(client, monkeypatch):
     r = await client.post("/api/flats/mem", json={"name": "Flat hunt"}, headers=H("aryan"))
     body = await r.json()
     assert r.status == 201 and body["mem"]["owner"] == "aryan" and "owner's site sign-ins" in body["mem"]["notice"]
     assert (await client.post("/api/flats/mem", json={"name": "Two"}, headers=H("aryan"))).status == 409
-    assert (await client.post("/api/flats/mem/members", json={"username": "Roomie"}, headers=H("aryan"))).status == 200
+    r, body = await invite(client, "aryan", "Roomie")
+    assert r.status == 201 and [i["username"] for i in body["mem"]["invites"]] == ["roomie"]
+    assert (await invite(client, "aryan", "roomie"))[0].status == 409  # already invited
+    # invited is not joined: the invitee sees it, and is in no household yet
+    got = await (await client.get("/api/flats/mem", headers=H("roomie"))).json()
+    assert got["mem"] is None and got["invites"] == [{"id": got["invites"][0]["id"], "name": "Flat hunt",
+                                                      "owner": "aryan"}]
+    iid = got["invites"][0]["id"]
+    assert (await client.post(f"/api/flats/mem/invites/{iid}/accept", headers=H("intruder"))).status == 404
+    assert (await client.post(f"/api/flats/mem/invites/{iid}/accept", headers=H("roomie"))).status == 200
+    assert mem.real_mem("roomie")["id"] == mem.real_mem("aryan")["id"]
     assert (await client.post("/api/flats/mem", json={"name": "Mine"}, headers=H("roomie"))).status == 409  # one mem
+    assert (await invite(client, "aryan", "roomie"))[0].status == 409  # already a member
     # a contributor cannot manage
-    assert (await client.post("/api/flats/mem/members", json={"username": "x"}, headers=H("roomie"))).status == 403
+    assert (await invite(client, "roomie", "x"))[0].status == 403
     assert (await client.delete("/api/flats/mem", headers=H("roomie"))).status == 403
     assert (await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
                               headers=H("roomie"))).status == 403
-    assert (await client.post("/api/flats/mem/members", json={"username": "bad name!"},
-                              headers=H("aryan"))).status == 400
+    assert (await invite(client, "aryan", "bad name!"))[0].status == 400
     monkeypatch.setitem(config._data, "flats_mem_max_members", 99)  # clamped to the hard ceiling of 6
     assert mem.max_members() == 6
-    monkeypatch.setitem(config._data, "flats_mem_max_members", 2)
-    assert (await client.post("/api/flats/mem/members", json={"username": "third"}, headers=H("aryan"))).status == 409
+    monkeypatch.setitem(config._data, "flats_mem_max_members", 3)
+    r, body = await invite(client, "aryan", "third")
+    assert r.status == 201
+    assert (await invite(client, "aryan", "fourth"))[0].status == 409  # the pending invite holds a place
+    third = body["mem"]["invites"][0]["id"]
+    assert (await client.delete(f"/api/flats/mem/invites/{third}", headers=H("roomie"))).status == 403
+    assert (await client.delete(f"/api/flats/mem/invites/{third}", headers=H("aryan"))).status == 200  # cancelled
+    assert (await (await client.get("/api/flats/mem", headers=H("third"))).json())["invites"] == []
+    assert (await client.post(f"/api/flats/mem/invites/{third}/accept", headers=H("third"))).status == 404
     r = await client.delete("/api/flats/mem/members/roomie", headers=H("aryan"))
     assert [m["username"] for m in (await r.json())["mem"]["members"]] == ["aryan"]
     assert (await (await client.get("/api/flats/mem", headers=H("roomie"))).json())["mem"] is None
+
+
+@pytest.mark.asyncio
+async def test_decline_and_a_member_elsewhere_cannot_accept(client):
+    await client.post("/api/flats/mem", json={"name": "A"}, headers=H("aryan"))
+    await client.post("/api/flats/mem", json={"name": "B"}, headers=H("other"))
+    await invite(client, "aryan", "roomie")
+    await invite(client, "other", "roomie")
+    a, b = (i["id"] for i in (await (await client.get("/api/flats/mem", headers=H("roomie"))).json())["invites"])
+    r = await client.post(f"/api/flats/mem/invites/{a}/decline", headers=H("roomie"))
+    assert r.status == 200 and [i["id"] for i in (await r.json())["invites"]] == [b]
+    assert (await client.post(f"/api/flats/mem/invites/{a}/accept", headers=H("roomie"))).status == 404
+    await invite(client, "aryan", "busy")
+    await client.post("/api/flats/mem", json={"name": "Own"}, headers=H("busy"))
+    busy = (await (await client.get("/api/flats/mem", headers=H("busy"))).json())["invites"][0]["id"]
+    assert (await client.post(f"/api/flats/mem/invites/{busy}/accept", headers=H("busy"))).status == 409
+    assert (await client.post("/api/flats/mem/invites/nope/accept", headers=H("busy"))).status == 404
 
 
 @pytest.mark.asyncio
@@ -203,18 +250,24 @@ async def test_delete_mem_removes_jars(client):
     await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
     mid = mem.real_mem("aryan")["id"]
     mem.set_site(mid, "nobroker", jar={"cookies": [["s", SECRET, "nobroker.in", "/"]]}, status="connected")
+    await invite(client, "aryan", "roomie")
     assert (await client.delete("/api/flats/mem", headers=H("aryan"))).status == 200
     assert db.get().execute("SELECT count(*) FROM flat_mem_sites").fetchone()[0] == 0
-    assert mem.membership("aryan") is None
+    assert mem.membership("aryan") is None and mem.invites_for("roomie") == []
 
 
 @pytest.mark.asyncio
-async def test_personal_lists_join_the_household_on_add(client):
+async def test_personal_lists_join_the_household_only_on_accept(client):
     hh.mark("roomie", "nobroker", "p1", "like")  # makes roomie a personal mem
     assert (await (await client.get("/api/flats/mem", headers=H("roomie"))).json())["mem"] is None
     await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
-    assert (await client.post("/api/flats/mem/members", json={"username": "roomie"}, headers=H("aryan"))).status == 200
-    assert hh.household(mem.real_mem("aryan")["id"], "aryan", [("nobroker", "p1")])["likes"] == 1
+    mid = mem.real_mem("aryan")["id"]
+    r, body = await invite(client, "aryan", "roomie")
+    assert hh.household(mid, "aryan", [("nobroker", "p1")])["likes"] == 0  # private until accepted
+    assert (await (await client.get("/api/flats/lists?kind=liked", headers=H("aryan"))).json())["listings"] == []
+    iid = body["mem"]["invites"][0]["id"]
+    assert (await client.post(f"/api/flats/mem/invites/{iid}/accept", headers=H("roomie"))).status == 200
+    assert hh.household(mid, "aryan", [("nobroker", "p1")])["likes"] == 1
 
 
 # --- sign-in through the routes ----------------------------------------------------------------
@@ -285,6 +338,64 @@ async def test_five_login_starts_per_mem_per_hour(client, monkeypatch):
     assert codes == [200] * 5 + [429]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail", ["client_error", "timeout", "wrong_code", "abandoned"])
+async def test_a_failed_sign_in_leaves_a_working_connection_alone(client, monkeypatch, fail):
+    mid = connected()
+    before = mem.site_row(mid, "nobroker")
+
+    async def start_login(phone):
+        if fail == "client_error":
+            raise aiohttp.ClientError("down")
+        if fail == "timeout":
+            raise TimeoutError
+        return connectors.step("otp", "code", {"jar": {"phone": phone}})
+
+    async def continue_login(state, answer):
+        assert "_last4" not in state  # hub bookkeeping never reaches the connector
+        raise LoginError("Wrong code")
+    monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(start_login=start_login,
+                                                                        continue_login=continue_login))
+    r = await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9000011111"}, headers=H("aryan"))
+    if fail in ("client_error", "timeout"):
+        assert r.status == 502
+    else:
+        lid = (await r.json())["login_id"]
+        if fail == "wrong_code":
+            r = await client.post(f"/api/flats/mem/sites/nobroker/login/{lid}", json={"answer": "0000"},
+                                  headers=H("aryan"))
+            assert r.status == 400
+        else:  # the person never types the code: the login row expires on its own
+            assert mem.login_get(lid, mid, "nobroker", now=time.time() + mem.LOGIN_SECONDS + 1) is None
+    after = mem.site_row(mid, "nobroker")
+    assert {k: after[k] for k in ("status", "jar", "phone_last4")} == \
+        {k: before[k] for k in ("status", "jar", "phone_last4")} and after["status"] == "connected"
+    job_with("aryan", L(site_ref={"propertyId": "p1"}))
+    monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789"}))
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
+    assert r.status == 200  # still usable for reveals
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("works", [False, True])
+async def test_search_source_backoff_resets_only_after_a_fetch_worked(monkeypatch, works):
+    from flats import search
+    from flats.models import Query
+    store.geocode_put("koramangala, bengaluru", (12.95, 77.65))
+    blocks.refused("source:nobroker", "403")
+    blocks.clear_wait("source:nobroker")
+
+    async def fetch(q, area, center, http):
+        if not works:
+            raise RuntimeError("site changed its page")
+        return []
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    with aioresponses():
+        await search.run(Query(mode="rent", city="Bengaluru", areas=["koramangala"], sources=["nobroker"],
+                               society="any"))
+    assert blocks.refused("source:nobroker", "403") - time.time() == pytest.approx(1800 if works else 3600, abs=5)
+
+
 def test_retry_after_doubles_caps_and_clears_on_success():
     assert blocks.refused("k", "x", now=0) == 1800
     assert blocks.refused("k", "x", now=0) == 3600
@@ -315,7 +426,7 @@ class FakeSite:
 def connected(owner="aryan", site="nobroker", *members):
     mid = mem.real_mem(owner)["id"] if mem.real_mem(owner) else mem.create(owner, "Hunt")
     for u in members:
-        mem.add_member(owner, u)
+        mem.accept(u, mem.invite(owner, u))
     mem.set_site(mid, site, jar={"cookies": [["s", SECRET, "nobroker.in", "/"]], "phone": "9876543210"},
                  status="connected")
     return mid
@@ -329,7 +440,7 @@ def job_with(user, *listings):
 @pytest.mark.asyncio
 async def test_reveal_needs_a_mem(client):
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("loner"))
-    assert r.status == 403 and (await r.json())["error"] == "Join or create a membership first"
+    assert r.status == 403 and (await r.json())["error"] == "Join or create a household first"
     assert (await client.get("/api/flats/contacts", headers=H("loner"))).status == 403
 
 
@@ -380,7 +491,7 @@ async def test_reveal_errors_and_refusal(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_ten_reveals_an_hour_admin_exempt(client, monkeypatch):
     connected("boss")
-    mem.add_member("boss", "roomie")
+    mem.accept("roomie", mem.invite("boss", "roomie"))
     job_with("roomie", *[L(id=f"p{i}", site_ref={"propertyId": f"p{i}"}) for i in range(11)])
     monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789"}))
     codes = [(await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": f"p{i}"},
@@ -469,6 +580,9 @@ async def test_hide_rules_counts_and_show_hidden(client):
     assert "p1" not in {l["id"] for l in await results(client)}  # dislikes > likes
     await post("called", "roomie", source="nobroker", id="p2")
     assert {l["id"] for l in await results(client)} == {"p3"}
+    flats_api.jobs["aryan"]["show_hidden"] = False
+    r = await (await client.get("/api/flats/search/aryan", headers=H("aryan"))).json()
+    assert r["result"]["hidden_count"] == 2  # the page can offer "2 hidden" without asking for them
     shown = {l["id"]: l["hidden"] for l in await results(client, show_hidden=True)}
     assert shown == {"p1": True, "p2": True, "p3": False}
 

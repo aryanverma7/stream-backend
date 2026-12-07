@@ -85,7 +85,7 @@ def handles(fn):
 
 @handles
 async def get_mem(request, user):
-    return web.json_response({"mem": mem.view(user), "notice": mem.NOTICE})
+    return web.json_response({"mem": mem.view(user), "notice": mem.NOTICE, "invites": mem.invites_for(user)})
 
 
 @handles
@@ -101,10 +101,35 @@ async def delete_mem(request, user):
     return web.json_response({"ok": True})
 
 
+def _iid(request) -> int:
+    try:
+        return int(request.match_info["id"])
+    except ValueError:
+        raise mem.MemError("No such invite", 404) from None
+
+
 @handles
-async def add_member(request, user):
-    mem.add_member(user, (await _body(request)).get("username"))
+async def invite(request, user):
+    mem.invite(user, (await _body(request)).get("username"))
+    return web.json_response({"mem": mem.view(user)}, status=201)
+
+
+@handles
+async def cancel_invite(request, user):
+    mem.cancel(user, _iid(request))
     return web.json_response({"mem": mem.view(user)})
+
+
+@handles
+async def accept_invite(request, user):
+    mem.accept(user, _iid(request))
+    return web.json_response({"mem": mem.view(user)})
+
+
+@handles
+async def decline_invite(request, user):
+    mem.decline(user, _iid(request))
+    return web.json_response({"invites": mem.invites_for(user)})
 
 
 @handles
@@ -123,19 +148,12 @@ def _site(request) -> str:
 
 
 def _owned(user: str) -> int:
-    m = mem.real_mem(user)
-    if m is None:
-        raise mem.MemError("Join or create a household first", 403)
-    if m["role"] != "owner":
-        raise mem.MemError("Only the household's owner can do this", 403)
-    return m["id"]
+    return mem.owned(user)["id"]
 
 
 @handles
 async def sites(request, user):
-    m = mem.real_mem(user)
-    if m is None:
-        raise mem.MemError("Join or create a household first", 403)
+    m = mem.need(user)
     out = []
     for site in connectors.SITES:
         row = mem.site_row(m["id"], site) or {}
@@ -150,7 +168,7 @@ def _step_out(lid: str | None, step: dict) -> dict:
     return {"login_id": lid, "ask": step["ask"], "captcha_image": step["captcha_image"], "message": step["message"]}
 
 
-async def _signed_in(mid: int, site: str, step: dict) -> dict:
+async def _signed_in(mid: int, site: str, step: dict, last4: str) -> dict:
     jar = step["state"]["jar"]
     plan = None
     try:
@@ -158,25 +176,27 @@ async def _signed_in(mid: int, site: str, step: dict) -> dict:
     except Exception as e:  # the plan is a nicety; the sign-in already worked
         log.info("flats: %s plan check failed: %s", site, type(e).__name__)
     blocks.ok(_key(mid, site))
-    mem.set_site(mid, site, jar=jar, status="connected", detail=None, plan=plan)
+    mem.set_site(mid, site, jar=jar, status="connected", detail=None, plan=plan, phone_last4=last4)
     return _step_out(None, step)
 
 
-async def _run_step(mid: int, site: str, coro, lid: str):
+async def _run_step(mid: int, site: str, coro, lid: str, last4: str):
+    """One login step. The site's row (and a still-good connection) is untouched until a sign-in succeeds: an
+    unfinished login lives only in flat_mem_logins, so a lost network, a wrong code or an abandoned OTP costs
+    nothing but that row."""
     try:
         step = await coro
     except Refused as e:
         return _err(str(e), 409, retry_after=_paused(mid, site, str(e)))
     except LoginError as e:
         mem.login_done(lid)
-        mem.set_site(mid, site, status="signed_out", detail=str(e))
         return _err(str(e), 400)
     except (aiohttp.ClientError, TimeoutError):
         return _err("Could not reach the site; try again", 502)
     if step["ask"] is None:
         mem.login_done(lid)
-        return web.json_response(await _signed_in(mid, site, step))
-    mem.login_put(lid, mid, site, step["state"])
+        return web.json_response(await _signed_in(mid, site, step, last4))
+    mem.login_put(lid, mid, site, {**step["state"], "_last4": last4})
     return web.json_response(_step_out(lid, step))
 
 
@@ -191,9 +211,8 @@ async def login_start(request, user):
     if (wait := _over(_logins.setdefault(mid, deque()), LOGINS_PER_HOUR)) is not None:
         return _err(f"At most {LOGINS_PER_HOUR} sign-ins an hour; try again later", 429, retry_after=wait)
     _logins[mid].append(clock())
-    mem.set_site(mid, site, status="pending", detail=None, phone_last4=phone[-4:])
     lid = uuid.uuid4().hex
-    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid)
+    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid, phone[-4:])
 
 
 @handles
@@ -206,7 +225,8 @@ async def login_continue(request, user):
     answer = (await _body(request)).get("answer")
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 20:
         return _err("Type the code or the picture's text", 400)
-    return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid)
+    last4 = state.pop("_last4", None)
+    return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid, last4)
 
 
 @handles
@@ -266,10 +286,7 @@ def _ids(b: dict) -> tuple[str, str]:
 @handles
 async def reveal(request, user):
     source, lid = _ids(await _body(request))
-    m = mem.real_mem(user)
-    if m is None:
-        return _err("Join or create a membership first", 403)
-    mid = m["id"]
+    mid = mem.need(user)["id"]
     if row := hh.contact_get(mid, source, lid):  # never spend an unlock twice
         return web.json_response({"contact": hh.shown(row, user)})
     if source not in connectors.SITES or (mem.site_row(mid, source) or {}).get("status") not in ("connected",
@@ -317,10 +334,7 @@ async def reveal(request, user):
 
 
 def _need_mem(user: str) -> int:
-    m = mem.real_mem(user)
-    if m is None:
-        raise mem.MemError("Join or create a membership first", 403)
-    return m["id"]
+    return mem.need(user)["id"]
 
 
 @handles
@@ -397,7 +411,10 @@ def register_routes(app: web.Application) -> None:
     r.add_get("/api/flats/mem", get_mem)
     r.add_post("/api/flats/mem", create_mem)
     r.add_delete("/api/flats/mem", delete_mem)
-    r.add_post("/api/flats/mem/members", add_member)
+    r.add_post("/api/flats/mem/invites", invite)
+    r.add_delete("/api/flats/mem/invites/{id}", cancel_invite)
+    r.add_post("/api/flats/mem/invites/{id}/accept", accept_invite)
+    r.add_post("/api/flats/mem/invites/{id}/decline", decline_invite)
     r.add_delete("/api/flats/mem/members/{username}", remove_member)
     r.add_get("/api/flats/mem/sites", sites)
     r.add_post("/api/flats/mem/sites/{site}/login", login_start)

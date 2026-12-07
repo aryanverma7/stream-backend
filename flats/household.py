@@ -252,18 +252,19 @@ def vote(user: str, mid: int, phone, verdict: str) -> dict:
     return {"votes": tally(h), "likely_broker": likely_broker(h)}
 
 
-def annotate(listings: list[dict], user: str, show_hidden: bool) -> list[dict]:
+def annotate(listings: list[dict], user: str, show_hidden: bool) -> tuple[list[dict], int]:
     """A search's listings as this user sees them: household counts, their household's contact, and (unless
-    show_hidden) without flats the household disliked, called or revealed."""
+    show_hidden) without flats the household disliked, called or revealed. Also returns how many the rules hid."""
     m = mem.membership(user)
     mid = m["id"] if m else None
-    out = []
+    out, n_hidden = [], 0
     for l in listings:
         ks = keys_of(l)
         h = household(mid, user, ks)
         ct = contact_for(mid, user, ks)
         hide = hidden(h) or ct is not None
+        n_hidden += hide
         if hide and not show_hidden:
             continue
         out.append({**public(l), "household": h, "contact": ct, "hidden": hide})
-    return out
+    return out, n_hidden

@@ -236,7 +236,7 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         areas = list(centers)
 
         async def one_source(name: str) -> list[Listing]:
-            got = []
+            got, fetched = [], False
             if (wait := blocks.wait(f"source:{name}")) is not None:  # refused lately: skipped until retry_after
                 errors[name] = f"blocked earlier, skipped; tried again in {wait // 60 + 1} min"
                 return got
@@ -244,6 +244,7 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 try:
                     progress(f"{name}: {a}")
                     got += await SOURCES[name].fetch(q, a, centers[a], http)
+                    fetched = True
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
                     blocks.refused(f"source:{name}")
@@ -251,7 +252,8 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 except Exception as e:  # one site breaking must not sink the others
                     log.exception("flats: %s failed on %s", name, a)
                     errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
-            blocks.ok(f"source:{name}")
+            if fetched:  # only a page that came back proves the site lets the hub in again
+                blocks.ok(f"source:{name}")
             return got
 
         batches = await asyncio.gather(*(one_source(s) for s in q.sources))

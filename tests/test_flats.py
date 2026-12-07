@@ -356,7 +356,7 @@ async def test_search_job_lifecycle(client, monkeypatch):
             break
         await asyncio.sleep(0.01)
     assert body["status"] == "done" and body["progress"] == ["magicbricks: Baner"]
-    assert body["result"] == {"listings": [], "errors": {}}
+    assert body["result"] == {"listings": [], "errors": {}, "hidden_count": 0}
     opts = await (await client.get("/api/flats/options", headers=h)).json()
     assert "squareyards" in opts["scraped"] and "housing" in opts["imported"]
 

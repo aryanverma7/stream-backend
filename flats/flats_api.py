@@ -155,8 +155,9 @@ async def status(request):
         return web.json_response({"error": "No such search"}, status=404)
     out = {k: v for k, v in job.items() if k not in ("task", "user", "admin", "show_hidden")}
     if job["result"]:  # the household's view, worked out on every poll so a mark or an undo shows at once
-        out["result"] = {**job["result"], "listings": household.annotate(
-            job["result"].get("listings", []), job["user"], job.get("show_hidden", False))}
+        shown, n_hidden = household.annotate(job["result"].get("listings", []), job["user"],
+                                             job.get("show_hidden", False))
+        out["result"] = {**job["result"], "listings": shown, "hidden_count": n_hidden}
     return web.json_response(out)
 
 

@@ -107,9 +107,11 @@ best effort: the hub reads the standard listing data in the page, and if a Housi
 
 A **household** is one flat hunt shared by a few people (you and a roommate, say): up to
 **People per household** (default 4, at most 6, owner included). Anyone signed in can create
-one and becomes its owner; the owner adds people by GitHub username, and removes them (anyone
-may also leave). **Every member uses the owner's site sign-ins and paid plans** to see owner
-contacts. A person is in at most one household.
+one and becomes its owner; the owner invites people by GitHub username (an invite holds a place
+until it is accepted, declined or cancelled), and removes them (anyone may also leave). The
+invited person sees the invite on the Flats page and joins only by accepting it; their own likes
+and views join the household then, not before. **Every member uses the owner's site sign-ins and
+paid plans** to see owner contacts. A person is in at most one household.
 
 **Connecting a site** (owner only, Flats page > Household > Sites): type the phone number of
 your NoBroker or MagicBricks account. The site sends you a code by SMS; type it into the page.
@@ -221,14 +223,19 @@ keeps the whole cookie jar (`{"cookies": [[name, value, domain, path]], "phone"}
 `Listing.site_ref` (stripped by `household.public` before any page sees a listing). `flats/blocks.py`: refusal backoff
 per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h, `ok()` resets,
 `clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (`personal=1` = an invisible mem of one made on
-a first mark; it becomes real on create, or merges into the household that adds the person), `flat_mem_members`
-(username PRIMARY KEY), `flat_mem_sites` (jar JSON, status, `plan`), `flat_mem_logins` (10 min), `flat_contacts`
+a first mark; it becomes real on create, or merges into a household when the person accepts its invite),
+`flat_mem_members` (username PRIMARY KEY), `flat_mem_invites` (pending; counted against the size limit),
+`flat_mem_sites` (jar JSON, status, `plan`; changed only by a finished sign-in, a refusal or a reveal), `flat_mem_logins`
+(10 min; the only record of a sign-in in progress), `flat_contacts`
 (phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`), `flat_votes`
 (phone sha256, username), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_kept` (a listing snapshot
 taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`). `flats/household.py`
 holds counts, hide rules, lists, contacts, votes and the in-memory 10 s undo (a snapshot of the rows a change touches,
-put back exactly). `flats/mem_api.py` routes: `mem`, `mem/members`, `mem/sites[/{site}/login[/{id}]|/retry]`,
+put back exactly). `flats/mem_api.py` routes: `mem` (GET also lists the user's `invites`), `mem/invites` (POST invite, DELETE `/{id}` cancel,
+`/{id}/accept`, `/{id}/decline`), `DELETE mem/members/{username}`, `mem/sites[/{site}/login[/{id}]|/retry]`,
 `contacts`, `contacts/reveal`, `contacts/hide`, `votes`, `marks`, `viewed`, `called`, `lists`, `undo`. Reveal finds the
 listing in the user's jobs (offers included), their imports, `flat_listings` or `flat_kept`. `GET search/{id}`
-annotates on every poll (`household`, `contact`, `hidden`) and drops hidden flats unless `Query.show_hidden`. Limits
+annotates on every poll (`household`, `contact`, `hidden`), drops hidden flats unless `Query.show_hidden`, and reports
+`result.hidden_count` (how many the household rules hid). A search source's backoff resets only when at least one of
+its area fetches succeeded. Limits
 (in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour.

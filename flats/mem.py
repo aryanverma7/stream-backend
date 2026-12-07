@@ -2,7 +2,8 @@
 
 A mem holds the site cookie jars, the contacts it revealed, and its members' likes, dislikes, views and calls.
 A user in no mem who marks a listing gets a personal mem (personal=1): invisible as a mem, it only keeps their
-lists. Creating a real mem turns it into one; being added to someone else's moves its marks there.
+lists. Creating a real mem turns it into one. Nobody is added to a mem: the owner invites, and only when the
+invitee accepts do they join and do their personal marks move there.
 Jars never leave this module except to a connector: no route, log or error message carries one."""
 from __future__ import annotations
 
@@ -32,6 +33,8 @@ CREATE INDEX IF NOT EXISTS flat_mem_marks_l ON flat_mem_marks (mem_id, source, l
 CREATE TABLE IF NOT EXISTS flat_mem_called (mem_id INTEGER, source TEXT, listing_id TEXT, how TEXT, by TEXT, at REAL,
     PRIMARY KEY (mem_id, source, listing_id, how));
 CREATE TABLE IF NOT EXISTS flat_kept (source TEXT, id TEXT, data TEXT, PRIMARY KEY (source, id));
+CREATE TABLE IF NOT EXISTS flat_mem_invites (id INTEGER PRIMARY KEY, mem_id INTEGER, username TEXT, at REAL,
+    UNIQUE (mem_id, username));
 """
 # flat_kept: the listing as it was when someone marked, called or revealed it, so the lists can show it later
 # (searches by anyone but the admin write nothing to flat_listings).
@@ -101,17 +104,23 @@ def create(owner: str, name: str) -> int:
     return _new(owner, name, personal=False)
 
 
-def _owned(username: str) -> dict:
+def need(username: str) -> dict:
+    """The user's real mem, or a 403."""
     m = real_mem(username)
     if m is None:
         raise MemError("Join or create a household first", 403)
+    return m
+
+
+def owned(username: str) -> dict:
+    m = need(username)
     if m["role"] != "owner":
         raise MemError("Only the household's owner can do this", 403)
     return m
 
 
 def delete(username: str) -> int:
-    mid = _owned(username)["id"]
+    mid = owned(username)["id"]
     _drop(mid)
     return mid
 
@@ -120,38 +129,80 @@ def _drop(mid: int) -> None:
     c()
     with db.transaction() as t:
         for table in ("flat_mem_members", "flat_mem_sites", "flat_mem_logins", "flat_contacts", "flat_mem_marks",
-                      "flat_mem_called"):
+                      "flat_mem_called", "flat_mem_invites"):
             t.execute(f"DELETE FROM {table} WHERE mem_id=?", (mid,))
         t.execute("DELETE FROM flat_mems WHERE id=?", (mid,))
 
 
-def add_member(username: str, who: str) -> None:
-    mid = _owned(username)["id"]
+def _count(mid: int) -> int:
+    """Members plus pending invites: an invite holds a place."""
+    return c().execute("SELECT (SELECT count(*) FROM flat_mem_members WHERE mem_id=?) + "
+                       "(SELECT count(*) FROM flat_mem_invites WHERE mem_id=?)", (mid, mid)).fetchone()[0]
+
+
+def invite(username: str, who: str) -> int:
+    """The owner invites a GitHub username; nothing about them changes until they accept."""
+    mid = owned(username)["id"]
     who = who.strip().lower() if isinstance(who, str) else ""
     if not _USER.match(who):
         raise MemError("That is not a GitHub username")
-    other = membership(who)
-    if other and not other["personal"]:
-        raise MemError("They are already in a household", 409)
-    n = c().execute("SELECT count(*) FROM flat_mem_members WHERE mem_id=?", (mid,)).fetchone()[0]
-    if n >= max_members():
+    if c().execute("SELECT 1 FROM flat_mem_members WHERE mem_id=? AND username=?", (mid, who)).fetchone():
+        raise MemError("Already in this household", 409)
+    if c().execute("SELECT 1 FROM flat_mem_invites WHERE mem_id=? AND username=?", (mid, who)).fetchone():
+        raise MemError("Already invited", 409)
+    if _count(mid) >= max_members():
         raise MemError(f"A household has at most {max_members()} people", 409)
+    return c().execute("INSERT INTO flat_mem_invites (mem_id, username, at) VALUES (?, ?, ?)",
+                       (mid, who, time.time())).lastrowid
+
+
+def invites_for(username: str) -> list[dict]:
+    rows = c().execute("""SELECT i.id, m.name, m.owner FROM flat_mem_invites i JOIN flat_mems m ON m.id = i.mem_id
+                          WHERE i.username=? ORDER BY i.at""", (username.lower(),)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _invite(iid: int, username: str) -> dict:
+    row = c().execute("SELECT * FROM flat_mem_invites WHERE id=? AND username=?", (iid, username.lower())).fetchone()
+    if row is None:
+        raise MemError("No such invite", 404)
+    return dict(row)
+
+
+def accept(username: str, iid: int) -> None:
+    """Join the inviting mem; the user's personal likes and views come along only now."""
+    username = username.lower()
+    inv = _invite(iid, username)
+    other = membership(username)
+    if other and not other["personal"]:
+        raise MemError("Leave your household first", 409)
+    mid = inv["mem_id"]
     with db.transaction() as t:
-        if other:  # their personal likes and views come along
+        if other:
             t.execute("UPDATE flat_mem_marks SET mem_id=? WHERE mem_id=?", (mid, other["id"]))
             t.execute("UPDATE OR IGNORE flat_mem_called SET mem_id=? WHERE mem_id=?", (mid, other["id"]))
             for table in ("flat_mem_members", "flat_mem_called"):
                 t.execute(f"DELETE FROM {table} WHERE mem_id=?", (other["id"],))
             t.execute("DELETE FROM flat_mems WHERE id=?", (other["id"],))
-        t.execute("INSERT INTO flat_mem_members VALUES (?, ?, 'contributor', ?)", (mid, who, time.time()))
+        t.execute("DELETE FROM flat_mem_invites WHERE username=?", (username,))  # one mem each: the rest lapse
+        t.execute("INSERT INTO flat_mem_members VALUES (?, ?, 'contributor', ?)", (mid, username, time.time()))
+
+
+def decline(username: str, iid: int) -> None:
+    _invite(iid, username)
+    c().execute("DELETE FROM flat_mem_invites WHERE id=?", (iid,))
+
+
+def cancel(username: str, iid: int) -> None:
+    mid = owned(username)["id"]
+    if not c().execute("DELETE FROM flat_mem_invites WHERE id=? AND mem_id=?", (iid, mid)).rowcount:
+        raise MemError("No such invite", 404)
 
 
 def remove_member(username: str, who: str) -> None:
     """The owner removes a contributor; a contributor may also leave on their own."""
     who = who.lower()
-    m = real_mem(username)
-    if m is None:
-        raise MemError("Join or create a household first", 403)
+    m = need(username)
     if who != username.lower() and m["role"] != "owner":
         raise MemError("Only the household's owner can do this", 403)
     if who == m["owner"]:
@@ -166,8 +217,12 @@ def view(username: str) -> dict | None:
         return None
     rows = c().execute("SELECT username, role FROM flat_mem_members WHERE mem_id=? ORDER BY added_at",
                        (m["id"],)).fetchall()
-    return {"id": m["id"], "name": m["name"], "owner": m["owner"], "my_role": m["role"],
-            "members": [dict(r) for r in rows], "max_members": max_members(), "notice": NOTICE}
+    out = {"id": m["id"], "name": m["name"], "owner": m["owner"], "my_role": m["role"],
+           "members": [dict(r) for r in rows], "max_members": max_members(), "notice": NOTICE}
+    if m["role"] == "owner":
+        out["invites"] = [dict(r) for r in c().execute(
+            "SELECT id, username FROM flat_mem_invites WHERE mem_id=? ORDER BY at", (m["id"],)).fetchall()]
+    return out
 
 
 # --- site sign-ins -----------------------------------------------------------------------------

@@ -1,7 +1,8 @@
 """Site connectors: the hub signs in to a property site with the owner's own account and reveals owner contacts.
 
-A connector is a module with `NAME` and five async functions (see `Connector`); a new site is a new module added to
-CONNECTORS. Hard rules every connector follows:
+A connector is a module with `NAME` and async `start_login(phone)` and `continue_login(state, answer)` (each a `step`),
+`check(jar)` ({"signed_in", "plan"}) and `reveal(jar, listing)` (a `contact`, or raises `RevealError`); a new site is
+a new module added to CONNECTORS. Hard rules every connector follows:
 - never solve, bypass or fake a captcha, an OTP, a browser fingerprint or any bot check: a captcha is fetched and shown
   to the person, an OTP comes from the person, a fingerprint field is sent empty;
 - a refusal (403/406/429, a challenge page, a reply it does not understand) raises `Refused`; the caller marks the
@@ -16,7 +17,6 @@ import asyncio
 import json
 import time
 from http.cookies import SimpleCookie
-from typing import Protocol
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -47,15 +47,6 @@ class RevealError(Exception):
     def __init__(self, kind: str, message: str):
         super().__init__(message)
         self.kind = kind
-
-
-class Connector(Protocol):
-    NAME: str
-
-    async def start_login(self, phone: str) -> dict: ...                # -> Step
-    async def continue_login(self, state: dict, answer: str) -> dict: ...  # -> Step
-    async def check(self, jar: dict) -> dict: ...                       # -> {"signed_in", "plan"}
-    async def reveal(self, jar: dict, listing) -> dict: ...             # -> Contact, or raises RevealError
 
 
 def step(ask: str | None, message: str, state: dict, captcha_image: str | None = None) -> dict:
