@@ -97,6 +97,21 @@ async def test_overpass_down_leaves_nearby_unknown_and_nothing_else_fails():
     assert "Overpass" in errors["nearby"] and ls[0].nearby is None and ls[0].nearby_score is None
 
 
+@pytest.mark.asyncio
+async def test_overpass_error_remark_is_not_cached():
+    partial = {**OVERPASS_FX, "remark": "runtime error: Query timed out in \"query\" at line 1"}
+    with aioresponses() as m:
+        m.post(nearby.OVERPASS, payload=partial)
+        m.post(nearby.OVERPASS, payload=OVERPASS_FX)
+        async with Http(sleep=_nosleep) as http:
+            ls, errors = [L()], {}
+            await nearby.annotate(http, ls, errors)
+            assert ls[0].nearby is None and "Overpass" in errors["nearby"]
+            ls, errors = [L()], {}
+            await nearby.annotate(http, ls, errors)
+        assert calls(m) == 2 and ls[0].nearby is not None and errors == {}
+
+
 def test_nearby_required_drops_listings_missing_a_category():
     hit = {c: {"count": 0, "nearest": None} for c in NEARBY}
     has_gym = L(nearby={**hit, "gym": {"count": 2, "nearest": {"name": None, "m": 90}}})
@@ -204,8 +219,14 @@ def test_prefilter_drops_far_and_lopsided_and_orders_by_balance():
     slight = L(id="slight", lat=12.92, lon=77.66)   # a bit off centre
     far = L(id="far", lat=13.30, lon=77.65)         # ~44 km from both
     nowhere = L(id="nowhere", lat=None, lon=None)
-    out = commute.prefilter([slight, near1, far, mid, nowhere], o1, o2, 60)
+    out = commute.prefilter([slight, near1, far, mid, nowhere], o1, o2, 60, 10)
     assert [l.id for l in out] == ["mid", "slight"]
+    assert "near1" in [l.id for l in commute.prefilter([near1], o1, o2, 60, 15)]  # a raised gap keeps it
+
+
+def test_prefilter_keeps_a_flat_near_two_close_offices():
+    flat = L(lat=12.95, lon=77.635)  # 0.5 vs 1.6 km: lopsided as a ratio, minutes apart by car
+    assert commute.prefilter([flat], (12.95, 77.64), (12.95, 77.65), 60, 10) == [flat]
 
 
 ROUTE = {"routes": [{"summary": {"travelTimeInSeconds": 1800}}]}
@@ -255,6 +276,34 @@ async def test_a_429_stops_routing_for_the_search():
             assert await commute.route_all(r, ls, offices, C, errors) == []
     assert calls(m) <= commute.CONCURRENCY and "TomTom refused" in errors["commute"]
     assert "3 flats left out" in errors["commute"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_a_refused_key_stops_routing(status):
+    offices = [{"label": "Me", "lat": 12.95, "lon": 77.64}, {"label": "Her", "lat": 12.93, "lon": 77.68}]
+    ls = [L(id=str(i), lat=12.94 + i * 0.01, lon=77.66) for i in range(3)]
+    with aioresponses() as m:
+        m.get(TOMTOM, status=status, repeat=True)
+        async with Http(sleep=_nosleep) as http:
+            r = commute.Router(http, "k", "car", 1200, datetime(2026, 12, 9).date())
+            assert await commute.route_all(r, ls, offices, C, {}) == []
+    assert r.stopped == "key" and calls(m) <= commute.CONCURRENCY
+
+
+@pytest.mark.asyncio
+async def test_the_tomtom_key_never_reaches_the_log(caplog):
+    import aiohttp
+    secret = "SECRETKEY123"
+    with aioresponses() as m:
+        m.get(TOMTOM, status=500)
+        m.get(TOMTOM, exception=aiohttp.ClientConnectionError(f"failed https://api.tomtom.com/?key={secret}"))
+        m.get(TOMTOM, payload={"nope": 1})
+        async with Http(sleep=_nosleep) as http:
+            r = commute.Router(http, secret, "car", 1200, datetime(2026, 12, 9).date())
+            for lon in (77.60, 77.62, 77.64):
+                assert await r.seconds((12.95, lon), (12.93, 77.68), "wed0900") is None
+    assert caplog.records and secret not in caplog.text
 
 
 def test_candidate_localities_inside_the_ellipse_most_balanced_first():

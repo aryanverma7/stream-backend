@@ -188,18 +188,17 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
                     return {"query": vars(q), "errors": errors, "listings": [],
                             "counts": {"found": 0, "in_areas": 0, "shown": 0, "by_source": {}}}
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
-            if offices:
-                o1, o2 = [(o["lat"], o["lon"]) for o in offices]
-                progress("localities between the offices")
-                try:
-                    cands = await commute.candidate_areas(http, o1, o2)
-                except Exception as e:
-                    log.warning("flats: locality search failed: %s %s", type(e).__name__, e)
-                    errors["commute_areas"] = "OpenStreetMap (Overpass) did not answer; searched your areas only"
-                    cands = []
-                for name, lat, lon in cands:
-                    centers.setdefault(name, (lat, lon))
-                extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
+            o1, o2 = [(o["lat"], o["lon"]) for o in offices]
+            progress("localities between the offices")
+            try:
+                cands = await commute.candidate_areas(http, o1, o2)
+            except Exception as e:
+                log.warning("flats: locality search failed: %s %s", type(e).__name__, e)
+                errors["commute_areas"] = "OpenStreetMap (Overpass) did not answer; searched your areas only"
+                cands = []
+            for name, lat, lon in cands:
+                centers.setdefault(name, (lat, lon))
+            extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
         areas = list(centers)
 
         async def one_source(name: str) -> list[Listing]:
@@ -234,7 +233,7 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
         await locate(http, kept, centers, q)
         if q.commute:  # cheap straight-line cut first: fewer cells to ask Overpass about, fewer routes
             kept = commute.prefilter(kept, *[(o["lat"], o["lon"]) for o in offices],
-                                     q.commute["max_ttt_min"]) if len(offices) == 2 else []
+                                     q.commute["max_ttt_min"], q.commute["max_gap_min"])
         progress("nearby places")
         await nearby.annotate(http, kept, errors)
         if q.nearby_required:

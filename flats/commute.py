@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 from core.logger import get_logger
 from flats import nearby, store
-from flats.models import Listing, km
+from flats.models import Listing, _is_num, km
 
 log = get_logger("flats")
 ROUTE_URL = "https://api.tomtom.com/routing/1/calculateRoute/{a}:{b}/json"
@@ -110,15 +110,16 @@ def summary(labels: list[str], times: list[tuple[float, float]]) -> dict:
     return {"people": people, "gap_min": abs(ttt[0] - ttt[1]), "worst_min": max(ttt)}
 
 
-def prefilter(listings: list[Listing], o1, o2, max_ttt: float) -> list[Listing]:
-    """Drop flats no drive could fit (straight line over max_ttt * 0.45 km) or clearly lopsided;
+def prefilter(listings: list[Listing], o1, o2, max_ttt: float, max_gap: float) -> list[Listing]:
+    """Drop flats no drive could fit (straight line over max_ttt * 0.45 km) or clearly lopsided (distance
+    gap over half the longer leg and over what max_gap minutes could cover, so close offices keep their flats);
     the rest most balanced first, so a budget running out cuts the least likely ones."""
     keep = []
     for l in listings:
         if l.lat is None or l.lon is None:
             continue
         d1, d2 = km((l.lat, l.lon), o1), km((l.lat, l.lon), o2)
-        if max(d1, d2) <= max_ttt * 0.45 and abs(d1 - d2) <= max(d1, d2) / 2:
+        if max(d1, d2) <= max_ttt * 0.45 and abs(d1 - d2) <= max(max(d1, d2) / 2, max_gap * 0.45):
             keep.append((abs(d1 - d2), l))
     return [l for _, l in sorted(keep, key=lambda t: t[0])]
 
@@ -171,6 +172,6 @@ async def candidate_areas(http, o1, o2) -> list[list]:
                                            f"({mid[0] - dlat},{mid[1] - dlon},{mid[0] + dlat},{mid[1] + dlon});out;")
         places = [[e["tags"]["name"], e["lat"], e["lon"]] for e in data.get("elements") or []
                   if isinstance(e, dict) and isinstance(e.get("tags"), dict) and isinstance(e["tags"].get("name"), str)
-                  and nearby._num(e.get("lat")) and nearby._num(e.get("lon"))]
+                  and _is_num(e.get("lat")) and _is_num(e.get("lon"))]
         store.cache_put("flat_places", {k: places})
     return pick_places(places, o1, o2)

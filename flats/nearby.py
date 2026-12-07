@@ -10,7 +10,7 @@ import aiohttp
 
 from core.logger import get_logger
 from flats import store
-from flats.models import NEARBY, Listing, km
+from flats.models import NEARBY, Listing, _is_num, km
 
 log = get_logger("flats")
 OVERPASS = "https://overpass-api.de/api/interpreter"
@@ -66,10 +66,6 @@ def categories(tags: dict) -> set[str]:
     return cats
 
 
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-
-
 def parse(data: dict) -> list[list]:
     """Overpass JSON ('out center') -> [[category, name, lat, lon], ...]; ways and relations by their centre."""
     out = []
@@ -78,7 +74,7 @@ def parse(data: dict) -> list[list]:
             continue
         pos = e.get("center") if isinstance(e.get("center"), dict) else e
         tags = e.get("tags") if isinstance(e.get("tags"), dict) else {}
-        if not (_num(pos.get("lat")) and _num(pos.get("lon"))):
+        if not (_is_num(pos.get("lat")) and _is_num(pos.get("lon"))):
             continue
         name = tags.get("name") if isinstance(tags.get("name"), str) else None
         out += [[c, name, pos["lat"], pos["lon"]] for c in sorted(categories(tags))]
