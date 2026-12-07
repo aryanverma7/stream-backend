@@ -72,8 +72,10 @@ def first_seen(keys: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
 
 
 def save_import(listings: list[Listing], mode: str, username: str) -> None:
-    """Store this user's own copy of each listing (only they see it); keeps their newest IMPORTS_PER_USER."""
+    """Store this user's own copy of each listing (only they see it); keeps their newest IMPORTS_PER_USER.
+    site_ref is dropped: a contact reveal only ever sends the site ids the hub scraped itself."""
     _c()
+    listings = [Listing(**{**l.to_dict(), "site_ref": {}}) for l in listings]
     name, today = username.lower(), date.today().isoformat()
     with db.transaction() as c:
         c.executemany("INSERT OR REPLACE INTO flat_imports VALUES (?, ?, ?, ?, ?, ?)",  # REPLACE: newest rowid
@@ -93,7 +95,7 @@ def imported_since(mode: str, username: str, days: int = IMPORT_DAYS) -> list[Li
     out = []
     for r in rows:
         try:
-            out.append(Listing(**json.loads(r["data"])))
+            out.append(Listing(**{**json.loads(r["data"]), "site_ref": {}}))  # a page anyone can fake: its ids
         except (TypeError, ValueError):  # one bad stored row must not fail every search
             log.warning("flats: skipping unreadable stored listing %s/%s", r["source"], r["id"])
     return out

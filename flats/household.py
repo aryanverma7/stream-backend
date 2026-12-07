@@ -15,7 +15,7 @@ from flats import mem
 from flats.connectors import ten_digits
 
 UNDO_SECONDS = 10
-_undo: dict[str, dict] = {}  # token -> {user, until, table, where, params, rows}; in memory, 10 s
+_undo: dict[str, dict] = {}  # token -> {user, mid, until, table, where, params, rows}; in memory, 10 s
 clock = time.monotonic
 LIKELY_BROKER_PLACES = 3
 
@@ -35,15 +35,16 @@ def keys_of(l: dict) -> list[tuple[str, str]]:
     return list(dict.fromkeys((str(s), str(i)) for s, i in ks if s and i))
 
 
-def keep(listing: dict) -> None:
-    """Remember the listing (as seen now) for the lists page."""
+def keep(mid: int, listing: dict) -> None:
+    """Remember the listing (as this household saw it now) for its lists page."""
     if listing.get("source") and listing.get("id"):
-        mem.c().execute("INSERT OR REPLACE INTO flat_kept VALUES (?, ?, ?)",
-                        (listing["source"], listing["id"], json.dumps(listing)))
+        mem.c().execute("INSERT OR REPLACE INTO flat_mem_kept VALUES (?, ?, ?, ?)",
+                        (mid, listing["source"], listing["id"], json.dumps(listing)))
 
 
-def kept(source: str, lid: str) -> dict | None:
-    row = mem.c().execute("SELECT data FROM flat_kept WHERE source=? AND id=?", (source, lid)).fetchone()
+def kept(mid: int, source: str, lid: str) -> dict | None:
+    row = mem.c().execute("SELECT data FROM flat_mem_kept WHERE mem_id=? AND source=? AND id=?",
+                          (mid, source, lid)).fetchone()
     try:
         return json.loads(row["data"]) if row else None
     except ValueError:
@@ -52,14 +53,14 @@ def kept(source: str, lid: str) -> dict | None:
 
 # --- undo --------------------------------------------------------------------------------------
 
-def _snapshot(user: str, table: str, where: str, params: tuple) -> str:
+def _snapshot(user: str, mid: int, table: str, where: str, params: tuple) -> str:
     """Remember the rows `where` selects now; undo puts exactly these back."""
     rows = [dict(r) for r in mem.c().execute(f"SELECT * FROM {table} WHERE {where}", params).fetchall()]
     now = clock()
     for t in [t for t, u in _undo.items() if u["until"] < now]:
         del _undo[t]
     token = secrets.token_urlsafe(12)
-    _undo[token] = {"user": user, "until": now + UNDO_SECONDS, "table": table, "where": where, "params": params,
+    _undo[token] = {"user": user, "mid": mid, "until": now + UNDO_SECONDS, "table": table, "where": where, "params": params,
                     "rows": rows}
     return token
 
@@ -69,13 +70,20 @@ def undo(user: str, token) -> bool:
     if not u or u["user"] != user or u["until"] < clock():
         return False
     del _undo[token]  # single use
-    mem.c()
+    m = mem.membership(user)
+    if not m or m["id"] != u["mid"]:  # the household was deleted, merged away or left meanwhile
+        return False
     with db.transaction() as t:
         t.execute(f"DELETE FROM {u['table']} WHERE {u['where']}", u["params"])
         for r in u["rows"]:
             t.execute(f"INSERT INTO {u['table']} ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})",
                       tuple(r.values()))
     return True
+
+
+def forget_undo(user: str) -> None:
+    for t in [t for t, u in _undo.items() if u["user"] == user]:
+        del _undo[t]
 
 
 # --- marks, views, calls -----------------------------------------------------------------------
@@ -85,8 +93,7 @@ def mark(user: str, source: str, lid: str, kind: str) -> str:
     mid = mem.mem_id_for_marks(user)
     where, params = "mem_id=? AND source=? AND listing_id=? AND username=? AND kind IN ('like','dislike')", \
         (mid, source, lid, user)
-    token = _snapshot(user, "flat_mem_marks", where, params)
-    mem.c()
+    token = _snapshot(user, mid, "flat_mem_marks", where, params)
     with db.transaction() as t:
         t.execute(f"DELETE FROM flat_mem_marks WHERE {where}", params)
         if kind != "clear":
@@ -97,8 +104,7 @@ def mark(user: str, source: str, lid: str, kind: str) -> str:
 def viewed(user: str, source: str, lid: str) -> str:
     mid = mem.mem_id_for_marks(user)
     where, params = "mem_id=? AND source=? AND listing_id=? AND username=? AND kind='viewed'", (mid, source, lid, user)
-    token = _snapshot(user, "flat_mem_marks", where, params)
-    mem.c()
+    token = _snapshot(user, mid, "flat_mem_marks", where, params)
     with db.transaction() as t:
         t.execute(f"DELETE FROM flat_mem_marks WHERE {where}", params)
         t.execute("INSERT INTO flat_mem_marks VALUES (?, ?, ?, ?, 'viewed', ?)", (mid, source, lid, user, time.time()))
@@ -108,7 +114,7 @@ def viewed(user: str, source: str, lid: str) -> str:
 def called(user: str, source: str, lid: str, how: str = "called", mid: int | None = None) -> str:
     mid = mem.mem_id_for_marks(user) if mid is None else mid
     where, params = "mem_id=? AND source=? AND listing_id=? AND how=?", (mid, source, lid, how)
-    token = _snapshot(user, "flat_mem_called", where, params)
+    token = _snapshot(user, mid, "flat_mem_called", where, params)
     mem.c().execute("INSERT OR REPLACE INTO flat_mem_called VALUES (?, ?, ?, ?, ?, ?)",
                     (mid, source, lid, how, user, time.time()))
     return token
@@ -155,16 +161,20 @@ def lists(user: str, kind: str) -> list[dict]:
     elif kind == "viewed":
         rows = mem.c().execute("SELECT source, listing_id, max(at) AS at FROM flat_mem_marks WHERE mem_id=? AND "
                                "kind='viewed' GROUP BY source, listing_id ORDER BY at DESC", (mid,)).fetchall()
-    else:  # liked/disliked: listings the household's counts lean that way
+    else:  # liked/disliked: candidates are listings with at least one such mark; the counts decide below
         rows = mem.c().execute("SELECT source, listing_id, max(at) AS at FROM flat_mem_marks WHERE mem_id=? AND "
                                "kind=? GROUP BY source, listing_id ORDER BY at DESC",
                                (mid, kind[:-1] if kind == "liked" else "dislike")).fetchall()
     out = []
     for r in rows:
-        l = kept(r["source"], r["listing_id"]) or {"source": r["source"], "id": r["listing_id"]}
+        l = kept(mid, r["source"], r["listing_id"]) or {"source": r["source"], "id": r["listing_id"]}
         h = household(mid, user, keys_of(l))
-        if kind == "liked" and not h["likes"] or kind == "disliked" and not h["dislikes"]:
-            continue  # the person's mark lives on another copy of this flat that was later cleared
+        if kind in ("liked", "disliked"):
+            # Liked is more likes than dislikes, Disliked the reverse; a tie is in neither, except that your own
+            # mark always shows in your list
+            lean = h["likes"] - h["dislikes"] if kind == "liked" else h["dislikes"] - h["likes"]
+            if lean <= 0 and h["my_mark"] != kind[:-1]:
+                continue
         out.append({**public(l), "household": h, "contact": contact_for(mid, user, keys_of(l))})
     return out
 
@@ -194,7 +204,7 @@ def contact_put(mid: int, source: str, lid: str, ct: dict, place: str | None, us
 
 def hide_contact(user: str, mid: int, source: str, lid: str, hide: bool = True) -> str:
     where, params = "mem_id=? AND source=? AND listing_id=?", (mid, source, lid)
-    token = _snapshot(user, "flat_contacts", where, params)
+    token = _snapshot(user, mid, "flat_contacts", where, params)
     mem.c().execute(f"UPDATE flat_contacts SET hidden=? WHERE {where}", (int(hide), *params))
     return token
 

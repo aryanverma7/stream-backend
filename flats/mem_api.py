@@ -61,10 +61,13 @@ def _key(mid: int, site: str) -> str:
     return f"mem:{mid}:{site}"
 
 
-def _paused(mid: int, site: str, reason: str) -> int:
-    """Record a refusal: the site row goes blocked with the reason; returns seconds until it may be tried."""
+def _paused(mid: int, site: str, reason: str) -> int | None:
+    """Record a refusal: an existing site row goes blocked with the reason; returns seconds until it may be tried.
+    Nothing is recorded for a household deleted while the site was answering."""
+    if not mem.alive(mid):
+        return None
     until = blocks.refused(_key(mid, site), reason)
-    mem.set_site(mid, site, status="blocked", detail=reason[:200])
+    mem.update_site(mid, site, status="blocked", detail=reason[:200])
     log.warning("flats: %s refused household %s: %s", site, mid, reason)  # reason is a status and a path only
     return int(until - time.time()) + 1
 
@@ -123,6 +126,7 @@ async def cancel_invite(request, user):
 @handles
 async def accept_invite(request, user):
     mem.accept(user, _iid(request))
+    hh.forget_undo(user)  # their tokens point at the personal lists that just merged away
     return web.json_response({"mem": mem.view(user)})
 
 
@@ -157,9 +161,10 @@ async def sites(request, user):
     out = []
     for site in connectors.SITES:
         row = mem.site_row(m["id"], site) or {}
-        out.append({"site": site, "status": row.get("status") or "signed_out", "detail": row.get("detail"),
-                    "phone_last4": row.get("phone_last4"), "plan": row.get("plan"),
-                    "retry_after": blocks.wait(_key(m["id"], site))})
+        wait = blocks.wait(_key(m["id"], site))  # a refused first sign-in has a wait but no row
+        out.append({"site": site, "status": row.get("status") or ("blocked" if wait else "signed_out"),
+                    "detail": row.get("detail"), "phone_last4": row.get("phone_last4"), "plan": row.get("plan"),
+                    "retry_after": wait})
     return web.json_response({"sites": out})
 
 
@@ -168,35 +173,47 @@ def _step_out(lid: str | None, step: dict) -> dict:
     return {"login_id": lid, "ask": step["ask"], "captcha_image": step["captcha_image"], "message": step["message"]}
 
 
-async def _signed_in(mid: int, site: str, step: dict, last4: str) -> dict:
+def _cancelled():
+    return _err("This sign-in was cancelled", 409)
+
+
+async def _signed_in(mid: int, site: str, step: dict, last4: str, lid: str) -> dict | None:
     jar = step["state"]["jar"]
     plan = None
     try:
         plan = (await connectors.get(site).check(jar)).get("plan")
     except Exception as e:  # the plan is a nicety; the sign-in already worked
         log.info("flats: %s plan check failed: %s", site, type(e).__name__)
+    if not mem.finish_login(lid, mid, site, jar=jar, status="connected", detail=None, plan=plan,
+                            phone_last4=last4):
+        return None  # disconnected or household deleted while the site answered: the jar is dropped
     blocks.ok(_key(mid, site))
-    mem.set_site(mid, site, jar=jar, status="connected", detail=None, plan=plan, phone_last4=last4)
     return _step_out(None, step)
 
 
-async def _run_step(mid: int, site: str, coro, lid: str, last4: str):
+async def _run_step(mid: int, site: str, coro, lid: str, last4: str, fresh: bool = False):
     """One login step. The site's row (and a still-good connection) is untouched until a sign-in succeeds: an
     unfinished login lives only in flat_mem_logins, so a lost network, a wrong code or an abandoned OTP costs
-    nothing but that row."""
+    nothing but that row. The row exists from before the first call, so Disconnect or deleting the household
+    while a step is out cancels it, and whatever the site answers then is dropped."""
     try:
         step = await coro
     except Refused as e:
+        if not mem.login_done(lid):
+            return _cancelled()
         return _err(str(e), 409, retry_after=_paused(mid, site, str(e)))
     except LoginError as e:
         mem.login_done(lid)
         return _err(str(e), 400)
     except (aiohttp.ClientError, TimeoutError):
+        if fresh:  # nothing to continue from
+            mem.login_done(lid)
         return _err("Could not reach the site; try again", 502)
     if step["ask"] is None:
-        mem.login_done(lid)
-        return web.json_response(await _signed_in(mid, site, step, last4))
-    mem.login_put(lid, mid, site, {**step["state"], "_last4": last4})
+        out = await _signed_in(mid, site, step, last4, lid)
+        return web.json_response(out) if out else _cancelled()
+    if not mem.login_step(lid, {**step["state"], "_last4": last4}):
+        return _cancelled()
     return web.json_response(_step_out(lid, step))
 
 
@@ -212,7 +229,8 @@ async def login_start(request, user):
         return _err(f"At most {LOGINS_PER_HOUR} sign-ins an hour; try again later", 429, retry_after=wait)
     _logins[mid].append(clock())
     lid = uuid.uuid4().hex
-    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid, phone[-4:])
+    mem.login_put(lid, mid, site, {"_busy": True})
+    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid, phone[-4:], fresh=True)
 
 
 @handles
@@ -222,6 +240,8 @@ async def login_continue(request, user):
     state = mem.login_get(lid, mid, site)
     if state is None:
         return _err("This sign-in has expired; start again", 404)
+    if state.get("_busy"):
+        return _err("Still waiting for the site; try again in a moment", 409)
     answer = (await _body(request)).get("answer")
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 20:
         return _err("Type the code or the picture's text", 400)
@@ -245,8 +265,9 @@ async def retry(request, user):
 
 # --- reveal ------------------------------------------------------------------------------------
 
-def find_listing(user: str, source: str, lid: str) -> dict | None:
-    """The listing (with its site_ref) from the user's searches, imports, the shared table or a kept copy."""
+def find_listing(user: str, mid: int, source: str, lid: str) -> dict | None:
+    """The listing from the user's searches, the hub's shared table, their imports or their household's kept copy.
+    site_ref (what a reveal sends the site) only ever comes from the hub's own scrape: never from an import."""
     from flats import flats_api
     for job in list(flats_api.jobs.values()):
         if job["user"] != user or not job.get("result"):
@@ -259,13 +280,15 @@ def find_listing(user: str, source: str, lid: str) -> dict | None:
                     return {**{k: l.get(k) for k in ("mode", "bhk", "society_name", "area", "locality")},
                             **{k: o.get(k) for k in ("source", "id", "url", "price", "posted_by", "site_ref")}}
     c = store._c()
-    row = c.execute("SELECT data FROM flat_imports WHERE username=? AND source=? AND id=?",
-                    (user, source, lid)).fetchone() or \
-        c.execute("SELECT data FROM flat_listings WHERE source=? AND id=?", (source, lid)).fetchone()
     try:
-        return json.loads(row["data"]) if row else hh.kept(source, lid)
+        if row := c.execute("SELECT data FROM flat_listings WHERE source=? AND id=?", (source, lid)).fetchone():
+            return json.loads(row["data"])
+        if row := c.execute("SELECT data FROM flat_imports WHERE username=? AND source=? AND id=?",
+                            (user, source, lid)).fetchone():
+            return {**json.loads(row["data"]), "site_ref": {}}
     except ValueError:
         return None
+    return hh.kept(mid, source, lid)
 
 
 def _as_listing(d: dict) -> Listing | None:
@@ -298,7 +321,7 @@ async def reveal(request, user):
         return _err("Another contact is being revealed; try again in a moment", 409)
     if not _admin(request) and (wait := _over(_reveals.setdefault(user, deque()), REVEALS_PER_HOUR)) is not None:
         return _err(f"At most {REVEALS_PER_HOUR} contacts an hour; try again later", 429, retry_after=wait)
-    found = find_listing(user, source, lid)
+    found = find_listing(user, mid, source, lid)
     listing = _as_listing(found) if found else None
     if listing is None:
         return _err("Search for this flat again first", 404)
@@ -314,20 +337,21 @@ async def reveal(request, user):
         except Refused as e:
             return _err(str(e), 409, retry_after=_paused(mid, source, str(e)))
         except RevealError as e:
-            mem.set_site(mid, source, jar=jar)  # cookies the site refreshed still count
+            mem.update_site(mid, source, jar=jar)  # cookies the site refreshed still count
             if e.kind == "signed_out":
-                mem.set_site(mid, source, status="signed_out", detail=str(e))
+                mem.update_site(mid, source, status="signed_out", detail=str(e))
             elif e.kind == "blocked":
                 return _err(str(e), 409, kind=e.kind, retry_after=_paused(mid, source, str(e)))
             return _err(str(e), 409, kind=e.kind)
         except (aiohttp.ClientError, TimeoutError):
             return _err("Could not reach the site; try again", 502)
+        if not mem.update_site(mid, source, jar=jar, status="connected", detail=None):
+            return _err(f"{source} was disconnected meanwhile; nothing was saved", 409)
         blocks.ok(_key(mid, source))
-        mem.set_site(mid, source, jar=jar, status="connected", detail=None)
         hh.contact_put(mid, source, lid, ct, found.get("society_name") or found.get("area") or found.get("locality"),
                        user)
         hh.called(user, source, lid, "revealed", mid)
-        hh.keep(found)
+        hh.keep(mid, found)
         return web.json_response({"contact": hh.shown(hh.contact_get(mid, source, lid), user)})
     finally:
         _revealing.discard(mid)
@@ -363,8 +387,9 @@ async def votes(request, user):
 # --- lists -------------------------------------------------------------------------------------
 
 def _keep_if_found(user: str, source: str, lid: str) -> None:
-    if found := find_listing(user, source, lid):
-        hh.keep(found)
+    mid = mem.mem_id_for_marks(user)
+    if found := find_listing(user, mid, source, lid):
+        hh.keep(mid, found)
 
 
 @handles

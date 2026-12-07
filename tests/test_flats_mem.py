@@ -249,7 +249,7 @@ async def test_decline_and_a_member_elsewhere_cannot_accept(client):
 async def test_delete_mem_removes_jars(client):
     await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
     mid = mem.real_mem("aryan")["id"]
-    mem.set_site(mid, "nobroker", jar={"cookies": [["s", SECRET, "nobroker.in", "/"]]}, status="connected")
+    seed_site(mid, "nobroker", jar={"cookies": [["s", SECRET, "nobroker.in", "/"]]}, status="connected")
     await invite(client, "aryan", "roomie")
     assert (await client.delete("/api/flats/mem", headers=H("aryan"))).status == 200
     assert db.get().execute("SELECT count(*) FROM flat_mem_sites").fetchone()[0] == 0
@@ -423,12 +423,18 @@ class FakeSite:
         return self.result
 
 
+def seed_site(mid, site, **fields):
+    """A site row as a finished sign-in leaves it (finish_login is the only thing that makes one)."""
+    mem.login_put("seed", mid, site, {})
+    assert mem.finish_login("seed", mid, site, **fields)
+
+
 def connected(owner="aryan", site="nobroker", *members):
     mid = mem.real_mem(owner)["id"] if mem.real_mem(owner) else mem.create(owner, "Hunt")
     for u in members:
         mem.accept(u, mem.invite(owner, u))
-    mem.set_site(mid, site, jar={"cookies": [["s", SECRET, "nobroker.in", "/"]], "phone": "9876543210"},
-                 status="connected")
+    seed_site(mid, site, jar={"cookies": [["s", SECRET, "nobroker.in", "/"]], "phone": "9876543210"},
+              status="connected")
     return mid
 
 
@@ -635,6 +641,113 @@ async def test_hide_contact_and_undo(client):
     assert (await (await client.get("/api/flats/contacts", headers=H("aryan"))).json())["contacts"] == []
     await client.post("/api/flats/undo", json={"undo_token": tok}, headers=H("aryan"))
     assert len((await (await client.get("/api/flats/contacts", headers=H("aryan"))).json())["contacts"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reveal_finishing_after_disconnect_saves_nothing(client, monkeypatch):
+    mid = connected()
+    job_with("aryan", L(site_ref={"propertyId": "p1"}))
+    gate = asyncio.Event()
+
+    class Slow(FakeSite):
+        async def reveal(self, jar, listing):
+            await gate.wait()
+            return await super().reveal(jar, listing)
+    monkeypatch.setattr(connectors, "get", lambda site: Slow({"name": "Ravi", "phone": "9123456789"}))
+    pending = asyncio.create_task(client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"},
+                                              headers=H("aryan")))
+    while mid not in mem_api._revealing:
+        await asyncio.sleep(0.001)
+    assert (await client.delete("/api/flats/mem/sites/nobroker", headers=H("aryan"))).status == 200
+    gate.set()
+    assert (await pending).status == 409
+    assert mem.site_row(mid, "nobroker") is None and hh.contact_get(mid, "nobroker", "p1") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["signed_in", "refused"])
+async def test_a_login_finishing_after_the_household_is_deleted_saves_nothing(client, monkeypatch, outcome):
+    mid = mem.create("aryan", "Hunt")
+    gate, started = asyncio.Event(), asyncio.Event()
+
+    async def start_login(phone):
+        started.set()
+        await gate.wait()
+        if outcome == "refused":
+            raise Refused("403 on /otp")
+        return connectors.step(None, "", {"jar": {"cookies": [["s", SECRET, "nobroker.in", "/"]]}})
+
+    async def check(jar):
+        return {"plan": None}
+    monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(start_login=start_login, check=check))
+    pending = asyncio.create_task(client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
+                                              headers=H("aryan")))
+    await started.wait()
+    assert (await client.delete("/api/flats/mem", headers=H("aryan"))).status == 200
+    gate.set()
+    assert (await pending).status == 409
+    assert db.get().execute("SELECT count(*) FROM flat_mem_sites").fetchone()[0] == 0
+    assert blocks.wait(f"mem:{mid}:nobroker") is None
+    assert mem.create("aryan", "Again") != mid  # a deleted household's id is never handed out again
+
+
+def test_old_flat_mems_table_is_migrated_to_autoincrement(tmp_path):
+    db.use_path_for_tests(tmp_path / "old.db")
+    db.get().executescript("CREATE TABLE flat_mems (id INTEGER PRIMARY KEY, name TEXT, owner TEXT, created_at REAL,"
+                           " personal INTEGER DEFAULT 0); INSERT INTO flat_mems VALUES (1, 'A', 'a', 0, 0),"
+                           " (2, 'B', 'b', 0, 0);")
+    mem.c().execute("DELETE FROM flat_mems WHERE id=2")
+    assert "AUTOINCREMENT" in db.get().execute("SELECT sql FROM sqlite_master WHERE name='flat_mems'").fetchone()[0]
+    assert mem.create("c", "C") == 3 and mem.alive(1)
+
+
+@pytest.mark.asyncio
+async def test_a_planted_import_cannot_steer_another_households_reveal(client, monkeypatch):
+    victim = connected()
+    connected("evil")
+    # the attacker imports a forged page carrying the victim's listing id, and marks it
+    store.save_import([L(site_ref={"propertyId": "forged"})], "rent", "evil")
+    assert store.imported_since("rent", "evil")[0].site_ref == {}
+    hh.keep(mem.real_mem("evil")["id"], {**L().to_dict(), "site_ref": {"propertyId": "forged"}})
+    assert (await client.post("/api/flats/marks", json={"source": "nobroker", "id": "p1", "kind": "like"},
+                              headers=H("evil"))).status == 200
+    assert mem_api.find_listing("aryan", victim, "nobroker", "p1") is None  # never another household's copy
+    hh.keep(victim, {**L().to_dict(), "site_ref": {"propertyId": "p1"}})  # the victim's own kept copy
+    seen = []
+
+    class Spy(FakeSite):
+        async def reveal(self, jar, listing):
+            seen.append(listing.site_ref)
+            return await super().reveal(jar, listing)
+    monkeypatch.setattr(connectors, "get", lambda site: Spy({"name": None, "phone": "9123456789"}))
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
+    assert r.status == 200 and seen == [{"propertyId": "p1"}]
+
+
+def test_liked_and_disliked_follow_the_balance_and_your_own_mark():
+    connected("aryan", "nobroker", "a", "b", "c")
+    for who, kind in (("aryan", "like"), ("a", "dislike"), ("b", "dislike")):  # 1 like, 2 dislikes
+        hh.mark(who, "nobroker", "p1", kind)
+    for who, kind in (("a", "like"), ("b", "dislike")):  # a tie
+        hh.mark(who, "nobroker", "p2", kind)
+    ids = lambda who, kind: {l["id"] for l in hh.lists(who, kind)}  # noqa: E731
+    assert ids("c", "liked") == set() and ids("c", "disliked") == {"p1"}  # the tie is in neither
+    assert ids("aryan", "liked") == {"p1"}  # your own like still shows to you
+    assert ids("a", "liked") == {"p2"} and ids("b", "disliked") == {"p1", "p2"}
+
+
+@pytest.mark.asyncio
+async def test_undo_from_a_personal_list_is_void_after_accepting(client):
+    tok = hh.mark("roomie", "nobroker", "p1", "like")
+    old = mem.membership("roomie")["id"]
+    connected("aryan", "nobroker", "roomie")
+    assert (await client.post("/api/flats/undo", json={"undo_token": tok}, headers=H("roomie"))).status == 410
+    assert db.get().execute("SELECT count(*) FROM flat_mem_marks WHERE mem_id=?", (old,)).fetchone()[0] == 0
+    kept_tok = hh.mark("roomie", "nobroker", "p9", "like")
+    hh.mark("y", "nobroker", "p1", "like")
+    iid = mem.invite("aryan", "y")
+    assert (await client.post(f"/api/flats/mem/invites/{iid}/accept", headers=H("y"))).status == 200
+    assert not any(u["user"] == "y" for u in hh._undo.values()) and kept_tok in hh._undo  # accept drops only theirs
 
 
 # --- 072 advisories ----------------------------------------------------------------------------

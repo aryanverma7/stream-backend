@@ -140,7 +140,8 @@ household that revealed a number sees the number itself.
 and every listing shows the household's likes, dislikes and who viewed it. New searches leave
 out flats the household dislikes more than likes, and flats already called or revealed (the
 same flat on another site counts too); tick **Show hidden** to bring them back, marked. The
-Liked / Disliked / Viewed / Called lists show those flats. Without a household your marks are
+Liked (more likes than dislikes) / Disliked (more dislikes than likes) / Viewed / Called lists show
+those flats; a tie is in neither, but your own like or dislike always shows in your list. Without a household your marks are
 just yours. Every mark can be undone for 10 seconds.
 
 ## What the society verdict means
@@ -220,21 +221,23 @@ the URL, Google's in a header, so failures log only the error type and the URL w
 `reveal(jar, listing)` -> Contact or `RevealError(kind)`; `Refused` = the site refused). `Site` paces 3 s per site,
 keeps the whole cookie jar (`{"cookies": [[name, value, domain, path]], "phone"}`) and raises `Refused` on
 403/406/429, a challenge page or an unreadable reply; errors carry a status and a path only. Parsers keep reveal ids in
-`Listing.site_ref` (stripped by `household.public` before any page sees a listing). `flats/blocks.py`: refusal backoff
+`Listing.site_ref` (stripped by `household.public` before any page sees a listing; imports never keep one, so only
+the hub's own scrape steers a reveal). `flats/blocks.py`: refusal backoff
 per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h, `ok()` resets,
-`clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (`personal=1` = an invisible mem of one made on
+`clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (id AUTOINCREMENT, never reused; an older table is migrated; `personal=1` = an invisible mem of one made on
 a first mark; it becomes real on create, or merges into a household when the person accepts its invite),
 `flat_mem_members` (username PRIMARY KEY), `flat_mem_invites` (pending; counted against the size limit),
-`flat_mem_sites` (jar JSON, status, `plan`; changed only by a finished sign-in, a refusal or a reveal), `flat_mem_logins`
+`flat_mem_sites` (jar JSON, status, `plan`; made only by a finished sign-in whose login row still exists, then only UPDATEd, so a reveal or sign-in
+finishing after Disconnect or a household delete writes nothing), `flat_mem_logins`
 (10 min; the only record of a sign-in in progress), `flat_contacts`
 (phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`), `flat_votes`
-(phone sha256, username), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_kept` (a listing snapshot
-taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`). `flats/household.py`
+(phone sha256, username), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_mem_kept` (per household: a
+listing snapshot taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`). `flats/household.py`
 holds counts, hide rules, lists, contacts, votes and the in-memory 10 s undo (a snapshot of the rows a change touches,
-put back exactly). `flats/mem_api.py` routes: `mem` (GET also lists the user's `invites`), `mem/invites` (POST invite, DELETE `/{id}` cancel,
+put back exactly; void once the user's household changed, and dropped when they accept an invite). `flats/mem_api.py` routes: `mem` (GET also lists the user's `invites`), `mem/invites` (POST invite, DELETE `/{id}` cancel,
 `/{id}/accept`, `/{id}/decline`), `DELETE mem/members/{username}`, `mem/sites[/{site}/login[/{id}]|/retry]`,
 `contacts`, `contacts/reveal`, `contacts/hide`, `votes`, `marks`, `viewed`, `called`, `lists`, `undo`. Reveal finds the
-listing in the user's jobs (offers included), their imports, `flat_listings` or `flat_kept`. `GET search/{id}`
+listing in the user's jobs (offers included), `flat_listings`, their imports (no `site_ref`) or their household's `flat_mem_kept`. `GET search/{id}`
 annotates on every poll (`household`, `contact`, `hidden`), drops hidden flats unless `Query.show_hidden`, and reports
 `result.hidden_count` (how many the household rules hid). A search source's backoff resets only when at least one of
 its area fetches succeeded. Limits

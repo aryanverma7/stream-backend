@@ -15,7 +15,7 @@ from core import db
 from core.config import config
 
 _DDL = """
-CREATE TABLE IF NOT EXISTS flat_mems (id INTEGER PRIMARY KEY, name TEXT, owner TEXT, created_at REAL,
+CREATE TABLE IF NOT EXISTS flat_mems (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, owner TEXT, created_at REAL,
     personal INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS flat_mem_members (mem_id INTEGER, username TEXT PRIMARY KEY, role TEXT, added_at REAL);
 CREATE TABLE IF NOT EXISTS flat_mem_sites (mem_id INTEGER, site TEXT, jar TEXT, status TEXT, detail TEXT,
@@ -32,12 +32,16 @@ CREATE TABLE IF NOT EXISTS flat_mem_marks (mem_id INTEGER, source TEXT, listing_
 CREATE INDEX IF NOT EXISTS flat_mem_marks_l ON flat_mem_marks (mem_id, source, listing_id);
 CREATE TABLE IF NOT EXISTS flat_mem_called (mem_id INTEGER, source TEXT, listing_id TEXT, how TEXT, by TEXT, at REAL,
     PRIMARY KEY (mem_id, source, listing_id, how));
-CREATE TABLE IF NOT EXISTS flat_kept (source TEXT, id TEXT, data TEXT, PRIMARY KEY (source, id));
+DROP TABLE IF EXISTS flat_kept;
+CREATE TABLE IF NOT EXISTS flat_mem_kept (mem_id INTEGER, source TEXT, id TEXT, data TEXT,
+    PRIMARY KEY (mem_id, source, id));
 CREATE TABLE IF NOT EXISTS flat_mem_invites (id INTEGER PRIMARY KEY, mem_id INTEGER, username TEXT, at REAL,
     UNIQUE (mem_id, username));
 """
-# flat_kept: the listing as it was when someone marked, called or revealed it, so the lists can show it later
-# (searches by anyone but the admin write nothing to flat_listings).
+# flat_mem_kept: the listing as the household saw it when someone marked, called or revealed it, so the lists can
+# show it later (searches by anyone but the admin write nothing to flat_listings). Per mem, so nobody's import can
+# stand in for another household's copy. flat_mems ids are AUTOINCREMENT: a deleted household's id is never reused,
+# so a late write for it finds nothing.
 LOGIN_SECONDS = 600
 HARD_MAX = 6
 NOTICE = "Every member uses the owner's site sign-ins (and their paid plans) to see owner contacts."
@@ -50,9 +54,30 @@ class MemError(Exception):
         self.status = status
 
 
+_migrated = None  # the connection flat_mems was last checked on
+
+
 def c():
+    global _migrated
+    conn = db.get()
+    if conn is not _migrated and not conn.in_transaction:
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE name='flat_mems'").fetchone()
+        if row and "AUTOINCREMENT" not in row[0].upper():  # made before ids stopped being reused
+            conn.executescript("""BEGIN IMMEDIATE;
+ALTER TABLE flat_mems RENAME TO flat_mems_old;
+CREATE TABLE flat_mems (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, owner TEXT, created_at REAL,
+    personal INTEGER DEFAULT 0);
+INSERT INTO flat_mems (id, name, owner, created_at, personal) SELECT id, name, owner, created_at, personal
+    FROM flat_mems_old;
+DROP TABLE flat_mems_old;
+COMMIT;""")
+        _migrated = conn
     db.ensure(_DDL)
-    return db.get()
+    return conn
+
+
+def alive(mid: int) -> bool:
+    return c().execute("SELECT 1 FROM flat_mems WHERE id=?", (mid,)).fetchone() is not None
 
 
 def max_members() -> int:
@@ -129,7 +154,7 @@ def _drop(mid: int) -> None:
     c()
     with db.transaction() as t:
         for table in ("flat_mem_members", "flat_mem_sites", "flat_mem_logins", "flat_contacts", "flat_mem_marks",
-                      "flat_mem_called", "flat_mem_invites"):
+                      "flat_mem_called", "flat_mem_invites", "flat_mem_kept"):
             t.execute(f"DELETE FROM {table} WHERE mem_id=?", (mid,))
         t.execute("DELETE FROM flat_mems WHERE id=?", (mid,))
 
@@ -181,7 +206,8 @@ def accept(username: str, iid: int) -> None:
         if other:
             t.execute("UPDATE flat_mem_marks SET mem_id=? WHERE mem_id=?", (mid, other["id"]))
             t.execute("UPDATE OR IGNORE flat_mem_called SET mem_id=? WHERE mem_id=?", (mid, other["id"]))
-            for table in ("flat_mem_members", "flat_mem_called"):
+            t.execute("UPDATE OR IGNORE flat_mem_kept SET mem_id=? WHERE mem_id=?", (mid, other["id"]))
+            for table in ("flat_mem_members", "flat_mem_called", "flat_mem_kept"):
                 t.execute(f"DELETE FROM {table} WHERE mem_id=?", (other["id"],))
             t.execute("DELETE FROM flat_mems WHERE id=?", (other["id"],))
         t.execute("DELETE FROM flat_mem_invites WHERE username=?", (username,))  # one mem each: the rest lapse
@@ -232,15 +258,33 @@ def site_row(mid: int, site: str) -> dict | None:
     return dict(row) if row else None
 
 
-def set_site(mid: int, site: str, **fields) -> None:
-    """Upsert the given columns; jar (a dict) is stored as JSON."""
+def _cols(fields: dict) -> tuple[str, tuple]:
     if "jar" in fields and fields["jar"] is not None:
         fields["jar"] = json.dumps(fields["jar"])
     fields["updated_at"] = time.time()
-    c().execute("INSERT OR IGNORE INTO flat_mem_sites (mem_id, site, status) VALUES (?, ?, 'signed_out')",
-                (mid, site))
-    cols = ", ".join(f"{k}=?" for k in fields)
-    c().execute(f"UPDATE flat_mem_sites SET {cols} WHERE mem_id=? AND site=?", (*fields.values(), mid, site))
+    return ", ".join(f"{k}=?" for k in fields), tuple(fields.values())
+
+
+def update_site(mid: int, site: str, **fields) -> bool:
+    """Write the given columns (jar, a dict, as JSON) to a site row that still exists in a mem that still exists.
+    False: it was disconnected or the household deleted meanwhile, and the caller drops its result."""
+    cols, vals = _cols(fields)
+    return c().execute(f"""UPDATE flat_mem_sites SET {cols} WHERE mem_id=? AND site=?
+                           AND EXISTS (SELECT 1 FROM flat_mems WHERE id=?)""", (*vals, mid, site, mid)).rowcount > 0
+
+
+def finish_login(lid: str, mid: int, site: str, **fields) -> bool:
+    """A sign-in worked: the only way a site row is made. Only while its login row still exists (Disconnect and
+    deleting the household remove it), so a late success cannot bring back a jar."""
+    cols, vals = _cols(fields)
+    c()
+    with db.transaction() as t:
+        if not t.execute("DELETE FROM flat_mem_logins WHERE id=? AND mem_id=? AND site=?", (lid, mid, site)).rowcount:
+            return False
+        t.execute("INSERT OR IGNORE INTO flat_mem_sites (mem_id, site, status) VALUES (?, ?, 'signed_out')",
+                  (mid, site))
+        t.execute(f"UPDATE flat_mem_sites SET {cols} WHERE mem_id=? AND site=?", (*vals, mid, site))
+    return True
 
 
 def jar(mid: int, site: str) -> dict | None:
@@ -265,6 +309,13 @@ def login_put(lid: str, mid: int, site: str, state: dict, now: float | None = No
                 (lid, mid, site, json.dumps(state), now + LOGIN_SECONDS))
 
 
+def login_step(lid: str, state: dict, now: float | None = None) -> bool:
+    """The site asked for another code: keep its state, only if the login was not cancelled meanwhile."""
+    now = time.time() if now is None else now
+    return c().execute("UPDATE flat_mem_logins SET state=?, expires_at=? WHERE id=?",
+                       (json.dumps(state), now + LOGIN_SECONDS, lid)).rowcount > 0
+
+
 def login_get(lid: str, mid: int, site: str, now: float | None = None) -> dict | None:
     now = time.time() if now is None else now
     row = c().execute("SELECT state FROM flat_mem_logins WHERE id=? AND mem_id=? AND site=? AND expires_at>=?",
@@ -272,5 +323,6 @@ def login_get(lid: str, mid: int, site: str, now: float | None = None) -> dict |
     return json.loads(row["state"]) if row else None
 
 
-def login_done(lid: str) -> None:
-    c().execute("DELETE FROM flat_mem_logins WHERE id=?", (lid,))
+def login_done(lid: str) -> bool:
+    """Forget the login; False if it was already gone (cancelled by Disconnect or a household delete)."""
+    return c().execute("DELETE FROM flat_mem_logins WHERE id=?", (lid,)).rowcount > 0
