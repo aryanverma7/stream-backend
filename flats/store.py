@@ -17,7 +17,12 @@ CREATE TABLE IF NOT EXISTS flat_listings (
     imported_at TEXT, PRIMARY KEY (source, id));  -- set only by an import, never by a search
 CREATE TABLE IF NOT EXISTS flat_geocode (key TEXT PRIMARY KEY, lat REAL, lon REAL);
 CREATE TABLE IF NOT EXISTS flat_pages (url TEXT PRIMARY KEY, fetched_at REAL, items TEXT);
+CREATE TABLE IF NOT EXISTS flat_pois (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);    -- one 0.01 deg cell
+CREATE TABLE IF NOT EXISTS flat_routes (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- travel seconds
+CREATE TABLE IF NOT EXISTS flat_places (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- localities between offices
 """
+CACHE_TABLES = ("flat_pois", "flat_routes", "flat_places")
+CACHE_MAX_AGE = 30 * 86400
 log = get_logger("flats")
 PAGE_MAX_AGE = 6 * 3600
 PAGE_KEEP = 24 * 3600
@@ -74,6 +79,25 @@ def page_put(url: str, items: list[dict], now: float | None = None) -> None:
     with db.transaction() as c:
         c.execute("INSERT OR REPLACE INTO flat_pages VALUES (?, ?, ?)", (url, now, json.dumps(items)))
         c.execute("DELETE FROM flat_pages WHERE fetched_at < ?", (now - PAGE_KEEP,))
+
+
+def cache_get(table: str, key: str, now: float | None = None):
+    """The JSON stored under key if younger than 30 days, else None."""
+    assert table in CACHE_TABLES
+    now = time.time() if now is None else now
+    row = _c().execute(f"SELECT fetched_at, data FROM {table} WHERE key=?", (key,)).fetchone()
+    return None if row is None or now - row["fetched_at"] > CACHE_MAX_AGE else json.loads(row["data"])
+
+
+def cache_put(table: str, items: dict, now: float | None = None) -> None:
+    """Store several key -> JSON value pairs in one transaction; drops rows past 30 days."""
+    assert table in CACHE_TABLES
+    now = time.time() if now is None else now
+    _c()
+    with db.transaction() as c:
+        c.executemany(f"INSERT OR REPLACE INTO {table} VALUES (?, ?, ?)",
+                      [(k, now, json.dumps(v)) for k, v in items.items()])
+        c.execute(f"DELETE FROM {table} WHERE fetched_at < ?", (now - CACHE_MAX_AGE,))
 
 
 def geocode_get(key: str):

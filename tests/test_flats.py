@@ -331,6 +331,15 @@ async def test_search_job_lifecycle(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_commute_search_without_a_tomtom_key_is_refused_at_submit(client, monkeypatch):
+    body = {"mode": "rent", "city": "Bengaluru", "areas": [],
+            "commute": {"offices": [{"label": "A", "address": "x"}, {"label": "B", "address": "y"}]}}
+    r = await client.post("/api/flats/search", json=body, headers=_cookie())
+    assert r.status == 400 and (await r.json())["error"] == "Add a TomTom key in Settings"
+    assert flats_api.jobs == {}
+
+
+@pytest.mark.asyncio
 async def test_import_route_saves_and_caps_the_body(client, monkeypatch):
     h = _cookie()
     r = await client.post("/api/flats/import", json={"url": "https://housing.com/x", "html": LD_PAGE}, headers=h)
@@ -373,7 +382,7 @@ async def test_flats_page_csp_allows_remote_images(client):
 @pytest.mark.parametrize("bad", [
     {"city": 5}, {"areas": "Baner"}, {"areas": [1]}, {"bhk": ["2"]}, {"bhk": [True]},
     {"price_max": "50000"}, {"carpet_min": 1.5}, {"furnishing": "semi"}, {"must_have": [None]},
-    {"sources": "nobroker"}, {"include_imported": "yes"}, {"radius_km": "far"}, {"max_pages": None},
+    {"sources": "nobroker"}, {"include_imported": "yes"}, {"radius_km": "far"}, {"max_pages": "2"},
     {"tenant": 3}, {"posted_by": ["owner"]},
 ])
 def test_query_refuses_wrong_types_with_a_value_error(bad):

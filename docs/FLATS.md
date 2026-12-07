@@ -25,6 +25,38 @@ sites do not block it. Progress shows while it runs; only one search runs at a t
   filters could not be checked (for example "furnishing", or carpet area estimated from built-up).
 - The same flat posted on several sites is shown once, with the other sites listed under it.
 
+## Nearby essentials
+
+Every flat lists what is within 500 m of it (straight line): gym, ATM or bank, salon, grocery,
+school, hospital or clinic, pharmacy, park, metro, bus stop, restaurant or cafe, petrol pump,
+with how many and the nearest one. The number beside it is how many of those 12 kinds are close.
+"Must be nearby" drops flats missing any kind you tick. The places come from OpenStreetMap, so a
+small shop nobody mapped is missing; a newly asked part of the city takes a few extra seconds,
+after which it is remembered for 30 days. If OpenStreetMap does not answer, the result says so
+and the flats are shown without this.
+
+A flat's map position comes from the site, or else from looking up its society's name, or else
+it is the area's centre; the last is marked **approximate**, and its nearby list and commute are
+only a guide.
+
+## Two-office commute
+
+Instead of areas, give the two offices (a name and an address each). The hub finds the
+localities between them, searches those (and any areas you gave), and keeps flats where both
+of you have a short commute of about the same length. Defaults: at most 60 minutes each, at
+most 15 minutes apart, by car (or motorcycle).
+
+Each person's time is the average of the drive in (leaving 09:00 and 10:00) and the drive back
+(leaving 16:30 and 17:00) on the coming Wednesday, with TomTom's typical traffic for those hours.
+Flats are sorted by the longer of the two commutes. A commute search takes a few minutes.
+
+**Setup:** sign up free at https://developer.tomtom.com/, create an app, and paste its key into
+Settings > Flat finder > TomTom API key. Without it a commute search says "Add a TomTom key in
+Settings". The free key allows 2,500 route requests a day; one flat costs 8, flats in one
+society share them, and every answer is remembered for 30 days. One search makes at most 1,200
+(Settings > Flat finder > Route requests per search); past that, or if TomTom says the day's
+limit is used up, the remaining flats are left out and the result says how many.
+
 ## Importing 99acres and Housing.com
 
 1. Open the search on 99acres or Housing.com in your own browser, with the filters you want.
@@ -67,3 +99,13 @@ untested against a real page); rows get `imported=1` and join searches of that m
 in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`, 409 while one runs). Tables `flat_listings`,
 `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`). Geocoding is Nominatim, 1 request/s, cached forever.
 Society scoring lives in `flats/society.py`; the sites' own society flags are ignored.
+**Nearby** (`flats/nearby.py`): Overpass, one POST per <=13x13 block of 0.01 deg cells (at most 6 per search, 2 s
+apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `errors["nearby"]` and `nearby: null`.
+`Listing.geo` is `listing`/`society`/`area` (`search.locate`, after `store.save`, so a stand-in position is never
+stored; society lookups capped at 40 per search and must fall within `radius_km` of the area). **Commute**
+(`flats/commute.py`): `Query.commute` (two offices); localities from Overpass `place=suburb|neighbourhood|quarter`
+inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days); TomTom routing with `departAt`
+on the next Wednesday (IST), 4 calls per person per flat, cached in `flat_routes` by origin/destination rounded to
+0.002 deg + slot + travel mode; straight-line prefilter, at most 4 concurrent, per-search cap `flats_route_budget`,
+a 429 or 401/403 stops routing. Config: `tomtom_api_key` (never logged; the URL carries it, so errors log only
+their type), section "Flat finder".

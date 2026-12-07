@@ -10,9 +10,10 @@ import uuid
 
 from aiohttp import web
 
+from core.config import config
 from core.logger import get_logger
 from flats import imports, search, store
-from flats.models import AMENITIES, FURNISHING, IMPORTED, SCRAPED, Query
+from flats.models import AMENITIES, FURNISHING, IMPORTED, NEARBY, SCRAPED, TRAVEL_MODES, Query
 
 log = get_logger("flats")
 jobs: dict[str, dict] = {}  # ponytail: in memory, lost on restart; persist if a search must survive one
@@ -25,7 +26,8 @@ async def options(_):
                               "scraped": SCRAPED, "imported": IMPORTED,
                               "society": ["strict", "likely", "any"],
                               "tenant": ["family", "bachelor_male", "bachelor_female"],
-                              "posted_by": ["owner", "agent"]})
+                              "posted_by": ["owner", "agent"],
+                              "nearby": NEARBY, "travel_mode": TRAVEL_MODES})
 
 
 async def start(request):
@@ -36,6 +38,8 @@ async def start(request):
         return web.json_response({"error": "Body is nested too deeply"}, status=400)
     except (TypeError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
+    if q.commute and not str(config.get("tomtom_api_key") or "").strip():
+        return web.json_response({"error": "Add a TomTom key in Settings"}, status=400)
     if any(j["status"] == "running" for j in jobs.values()):
         return web.json_response({"error": "A search is already running"}, status=409)
     while len(jobs) >= MAX_JOBS:

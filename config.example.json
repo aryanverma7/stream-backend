@@ -172,5 +172,7 @@
   "current_game": "valorant",
   "gta_ocr_mode": "act",
   "deadlock_ocr_mode": "act",
-  "gta_ocr_debounce_seconds": 8
+  "gta_ocr_debounce_seconds": 8,
+  "tomtom_api_key": "",
+  "flats_route_budget": 1200
 }

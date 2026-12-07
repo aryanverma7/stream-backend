@@ -11,6 +11,48 @@ FURNISHING = ("furnished", "semi", "unfurnished")
 SCRAPED = ("magicbricks", "nobroker", "squareyards")   # fetched by the hub itself
 IMPORTED = ("acres99", "housing")   # these block automated clients; you send their pages from your own browser
 SOURCES = SCRAPED + IMPORTED
+NEARBY = ("gym", "atm", "salon", "grocery", "school", "hospital", "pharmacy", "park", "metro",
+          "bus_stop", "restaurant", "petrol")
+TRAVEL_MODES = ("car", "motorcycle")
+
+
+def km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    la1, lo1, la2, lo2 = map(math.radians, (*a, *b))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(h))
+
+
+def _is_num(v) -> bool:
+    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def check_commute(c) -> dict | None:
+    """The commute block of a Query, checked, with its defaults filled in."""
+    if c is None:
+        return None
+    if not isinstance(c, dict):
+        raise ValueError("commute must be an object or null")
+    bad = set(c) - {"offices", "max_ttt_min", "max_gap_min", "travel_mode"}
+    if bad:
+        raise ValueError(f"unknown commute field: {sorted(bad)}")
+    offices = c.get("offices")
+    if not isinstance(offices, list) or len(offices) != 2:
+        raise ValueError("commute needs exactly two offices")
+    clean = []
+    for o in offices:
+        if (not isinstance(o, dict) or set(o) - {"label", "address"}
+                or not all(isinstance(o.get(k), str) and o[k].strip() for k in ("label", "address"))):
+            raise ValueError("each office needs a label and an address")
+        clean.append({"label": o["label"].strip()[:60], "address": o["address"].strip()[:200]})
+    ttt, gap = c.get("max_ttt_min", 60), c.get("max_gap_min", 15)
+    if not _is_num(ttt) or not 5 <= ttt <= 240:
+        raise ValueError("max_ttt_min must be a number from 5 to 240")
+    if not _is_num(gap) or not 0 <= gap <= 240:
+        raise ValueError("max_gap_min must be a number from 0 to 240")
+    mode = c.get("travel_mode", "car")
+    if mode not in TRAVEL_MODES:
+        raise ValueError("travel_mode must be car or motorcycle")
+    return {"offices": clean, "max_ttt_min": ttt, "max_gap_min": gap, "travel_mode": mode}
 
 
 @dataclass
@@ -29,9 +71,11 @@ class Query:
     tenant: str | None = None         # rent only: "family" | "bachelor_male" | "bachelor_female"
     posted_by: str | None = None      # "owner" | "agent" | None = both
     radius_km: float = 3.0            # how far from an area's centre still counts as that area
-    max_pages: int = 2                # per source, per area
+    max_pages: int | None = None      # per source, per area; default 2, or 1 in commute mode
     sources: list[str] = field(default_factory=lambda: list(SCRAPED))
     include_imported: bool = True     # also show pages you imported from 99acres/Housing (last 14 days)
+    nearby_required: list[str] = field(default_factory=list)  # subset of NEARBY, each within 500 m
+    commute: dict | None = None       # two-office commute search, see check_commute
 
     def __post_init__(self):
         # The body is untrusted JSON: a wrong type must be a 400 now, not a scrape failing minutes later.
@@ -54,8 +98,11 @@ class Query:
             raise ValueError("mode must be rent or buy")
         if not isinstance(self.city, str):
             raise ValueError("city must be a string")
-        for name in ("areas", "furnishing", "must_have", "sources"):
+        for name in ("areas", "furnishing", "must_have", "sources", "nearby_required"):
             strs(name)
+        self.commute = check_commute(self.commute)
+        if self.max_pages is None:
+            self.max_pages = 1 if self.commute else 2
         if not isinstance(self.bhk, list) or not all(isinstance(b, int) and not isinstance(b, bool) for b in self.bhk):
             raise ValueError("bhk must be a list of whole numbers")
         for name in ("price_min", "price_max", "carpet_min", "carpet_max"):
@@ -70,19 +117,22 @@ class Query:
             raise ValueError("posted_by must be owner or agent")
         # a repeated entry must never run a site or an area twice
         self.areas = list(dict.fromkeys(a.strip() for a in self.areas if a.strip()))[:10]
-        for name in ("bhk", "furnishing", "must_have", "sources"):
+        for name in ("bhk", "furnishing", "must_have", "sources", "nearby_required"):
             setattr(self, name, list(dict.fromkeys(getattr(self, name))))
         self.max_pages = max(1, min(int(self.max_pages), 5))
         self.radius_km = max(0.5, min(float(self.radius_km), 15.0))
         if not self.city.strip():
             raise ValueError("give a city")
-        if not self.areas:
-            raise ValueError("give at least one area")
+        if not self.areas and not self.commute:
+            raise ValueError("give at least one area, or two offices")
         if self.society not in ("strict", "likely", "any"):
             raise ValueError("society must be strict, likely or any")
         bad = set(self.must_have) - set(AMENITIES)
         if bad:
             raise ValueError(f"unknown must-have: {sorted(bad)}; known: {AMENITIES}")
+        bad = set(self.nearby_required) - set(NEARBY)
+        if bad:
+            raise ValueError(f"unknown nearby category: {sorted(bad)}; known: {NEARBY}")
         bad = set(self.furnishing) - set(FURNISHING)
         if bad:
             raise ValueError(f"unknown furnishing: {sorted(bad)}")
@@ -128,6 +178,11 @@ class Listing:
     unverified: list[str] = field(default_factory=list)  # filters this listing passed only for lack of data
     also_on: list[dict] = field(default_factory=list)    # same flat on other sites
     first_seen: str | None = None     # when this tool first saw it; today = new since last search
+    geo: str | None = None            # where lat/lon came from: "listing" | "society" | "area"
+    approx: bool = False              # True when lat/lon is only the area's centre
+    nearby: dict | None = None        # {category: {"count", "nearest": {"name", "m"} | None}}; None = unknown
+    nearby_score: int | None = None   # categories with at least one hit within 500 m
+    commute: dict | None = None       # {"people": [...], "gap_min", "worst_min"}
 
     def __post_init__(self):
         # Every parser, and every row read back from app.db, passes through here: one bad field from
@@ -155,6 +210,14 @@ class Listing:
             setattr(self, name, [x for x in v if isinstance(x, str)] if isinstance(v, list) else [])
         if not isinstance(self.also_on, list):
             self.also_on = []
+        if self.geo not in ("listing", "society", "area"):
+            self.geo = None
+        self.approx = self.approx is True
+        for name in ("nearby", "commute"):
+            if not isinstance(getattr(self, name), dict):
+                setattr(self, name, None)
+        if isinstance(self.nearby_score, bool) or not isinstance(self.nearby_score, (int, type(None))):
+            self.nearby_score = None
         self.url = https_only(self.url) or ""
         self.image = https_only(self.image)
 

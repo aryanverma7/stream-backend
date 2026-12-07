@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import time
+from datetime import datetime
 from urllib.parse import urlencode
 
+from core.config import config
 from core.logger import get_logger
-from flats import society, store
-from flats.models import Listing, Query
+from flats import commute, nearby, society, store
+from flats.models import Listing, Query, km
 from flats.sources import Blocked, Http, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
@@ -33,12 +34,6 @@ async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | Non
     center = (float(res[0]["lat"]), float(res[0]["lon"])) if res else None
     store.geocode_put(key, center)
     return center
-
-
-def km(a: tuple[float, float], b: tuple[float, float]) -> float:
-    la1, lo1, la2, lo2 = map(math.radians, (*a, *b))
-    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    return 6371 * 2 * math.asin(math.sqrt(h))
 
 
 def place(l: Listing, centers: dict[str, tuple | None], radius: float) -> bool:
@@ -122,8 +117,51 @@ def merge_duplicates(listings: list[Listing]) -> list[Listing]:
     return kept
 
 
+SOCIETY_LOOKUPS = 40  # per search, Nominatim at 1/s
+
+
+async def locate(http: Http, listings: list[Listing], centers: dict, q: Query) -> None:
+    """Fill lat/lon where the site gave none: the society's own spot on the map if Nominatim knows
+    it (and it lies in the area), else the area's centre, flagged approx. Runs after store.save,
+    so a stand-in position is never stored as if the site had given it."""
+    lookups = 0
+    for l in listings:
+        if l.lat and l.lon:
+            l.geo = "listing"
+            continue
+        center = centers.get(l.area)
+        if l.society_name and lookups < SOCIETY_LOOKUPS:
+            where = f"{l.society_name}, {l.locality or l.area}"
+            lookups += store.geocode_get(f"{where}, {q.city}".lower()) is None
+            try:
+                hit = await geocode(http, where, q.city)
+            except Exception as e:
+                log.warning("flats: society geocode failed: %s", type(e).__name__)
+                hit = None
+            if hit and (center is None or km(hit, center) <= q.radius_km):
+                l.lat, l.lon, l.geo = *hit, "society"
+                continue
+        if center:
+            l.lat, l.lon, l.geo, l.approx = *center, "area", True
+
+
+def near_enough(l: Listing, need: list[str]) -> bool:
+    if l.nearby is None:  # unknown never hides a flat
+        l.unverified.append("nearby places")
+        return True
+    return all(l.nearby[c]["count"] for c in need)
+
+
+def route_budget() -> int:
+    try:
+        return max(1, int(config.get("flats_route_budget", 1200)))
+    except (TypeError, ValueError):
+        return 1200
+
+
 async def run(q: Query, progress=lambda msg: None) -> dict:
     errors: dict[str, str] = {}
+    extra: dict = {}
     async with Http() as http:
         centers = {}
         for a in q.areas:
@@ -135,9 +173,35 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
             if centers[a] is None:
                 errors[f"geocode:{a}"] = "area not found on the map; matched by name only"
 
+        offices = []
+        if q.commute:
+            for o in q.commute["offices"]:
+                try:
+                    hit = await geocode(http, o["address"], q.city)
+                except Exception as e:
+                    log.warning("flats: office geocode failed: %s", type(e).__name__)
+                    hit = None
+                if hit is None:
+                    errors["commute"] = f"office {o['label']} not found on the map"
+                    break
+                offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
+            else:
+                o1, o2 = [(o["lat"], o["lon"]) for o in offices]
+                progress("localities between the offices")
+                try:
+                    cands = await commute.candidate_areas(http, o1, o2)
+                except Exception as e:
+                    log.warning("flats: locality search failed: %s %s", type(e).__name__, e)
+                    errors["commute_areas"] = "OpenStreetMap (Overpass) did not answer; searched your areas only"
+                    cands = []
+                for name, lat, lon in cands:
+                    centers.setdefault(name, (lat, lon))
+                extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
+        areas = list(centers)
+
         async def one_source(name: str) -> list[Listing]:
             got = []
-            for a in q.areas:
+            for a in areas:
                 try:
                     progress(f"{name}: {a}")
                     got += await SOURCES[name].fetch(q, a, centers[a], http)
@@ -151,21 +215,39 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
 
         batches = await asyncio.gather(*(one_source(s) for s in q.sources))
 
-    if q.include_imported:
-        batches.append(store.imported_since(q.mode))
-    raw = {(l.source, l.id): l for b in batches for l in b}  # pages overlap; same id once
-    for l in raw.values():
-        l.also_on, l.unverified = [], []  # imported rows carry what a previous search set
-    placed = [l for l in raw.values() if place(l, centers, q.radius_km)]
-    corr = society.corroboration(placed)
-    for l in placed:
-        society.classify(l, corr)
-    first_seen = store.save(placed, q.mode)
-    for l in placed:
-        l.first_seen = first_seen.get((l.source, l.id))
-    kept = merge_duplicates([l for l in placed if matches(l, q)])
-    kept.sort(key=lambda l: (-l.society_score, l.price or 0))
+        if q.include_imported:
+            batches.append(store.imported_since(q.mode))
+        raw = {(l.source, l.id): l for b in batches for l in b}  # pages overlap; same id once
+        for l in raw.values():
+            l.also_on, l.unverified = [], []  # imported rows carry what a previous search set
+        placed = [l for l in raw.values() if place(l, centers, q.radius_km)]
+        corr = society.corroboration(placed)
+        for l in placed:
+            society.classify(l, corr)
+        first_seen = store.save(placed, q.mode)
+        for l in placed:
+            l.first_seen = first_seen.get((l.source, l.id))
+        kept = merge_duplicates([l for l in placed if matches(l, q)])
+        await locate(http, kept, centers, q)
+        if q.commute:  # cheap straight-line cut first: fewer cells to ask Overpass about, fewer routes
+            kept = commute.prefilter(kept, *[(o["lat"], o["lon"]) for o in offices],
+                                     q.commute["max_ttt_min"]) if len(offices) == 2 else []
+        progress("nearby places")
+        await nearby.annotate(http, kept, errors)
+        if q.nearby_required:
+            kept = [l for l in kept if near_enough(l, q.nearby_required)]
+        if q.commute and kept:
+            progress("commute times")
+            router = commute.Router(http, str(config.get("tomtom_api_key") or "").strip(),
+                                    q.commute["travel_mode"], route_budget(),
+                                    commute.next_wednesday(datetime.now(commute.IST)))
+            kept = await commute.route_all(router, kept, offices, q.commute, errors)
+    if q.commute:
+        kept.sort(key=lambda l: (l.commute["worst_min"], -l.society_score, l.price or 0))
+    else:
+        kept.sort(key=lambda l: (-l.society_score, l.price or 0))
     return {
+        **extra,
         "query": vars(q),
         "counts": {"found": len(raw), "in_areas": len(placed), "shown": len(kept),
                    "by_source": {s: sum(l.source == s for l in raw.values()) for s in {l.source for l in raw.values()}}},
