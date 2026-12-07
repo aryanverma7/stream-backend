@@ -96,8 +96,8 @@ used up, the remaining flats are left out and the result says how many.
 1. Open the search on 99acres or Housing.com in your own browser, with the filters you want.
 2. Send the page to the hub from the Flats page's import box (the page's address and its HTML).
    Say rent or buy if the address does not make it obvious.
-3. The hub reads the listings out of the page and keeps them for 14 days. Every search in the
-   same mode (rent or buy) includes them, unless you switch imported listings off.
+3. The hub reads the listings out of the page and keeps them for 14 days. Every one of your own
+   searches in the same mode (rent or buy) includes them, unless you switch imported listings off.
 
 A saved MagicBricks or SquareYards page can be imported the same way. Housing.com reading is
 best effort: the hub reads the standard listing data in the page, and if a Housing page shows
@@ -131,9 +131,10 @@ open), flats `FLATS_PATHS` (`/flats`, `/api/flats`, `/auth/logout`); outside the
 `home_path(role)`, and the callback clamps `next` the same way. While open, `FLATS_OPEN_PATHS` (`/flats`,
 `/api/flats/options`) need no session; with it off `/flats` still redirects to login. `GET /api/flats/me` ->
 `{username, role}`. Per-user limit `flats_searches_per_hour` (default 6, admin exempt, in memory, 429 with
-`retry_after`); the 409 one-search-at-a-time stays global. Jobs carry their user (lowercased) and another user's job id
-is a 404. Imports are recorded in `flat_imports (source, id, username)`; `search.run(q, progress, user)` includes only
-that user's imports (rows imported before this table have no importer and are no longer shown).
+`retry_after`); the 409 is per slot (the admin's slot and one slot shared by everyone else). Jobs carry their user
+(lowercased) and another user's job id is a 404. Each import is that user's own copy in `flat_imports (username,
+source, id, mode, data, imported_at)`; `search.run(q, progress, user)` includes only that user's imports of that mode
+from the last 14 days.
 **Photos**: every parser fills `Listing.images` (https, max 20, `image` = `images[0]`): MagicBricks `allImgPath`,
 NoBroker `photos[].imagesMap.medium`, 99acres `PROPERTY_IMAGES`, SquareYards every `img.squareyards.com` URL in the
 card (one per picture), Housing ld+json `image` string or list. `merge_duplicates` unions twins' images (kept copy's
@@ -148,13 +149,14 @@ between pages; its block page gets one `BLOCK_RETRY_SECONDS` wait, then `Blocked
 nobroker, squareyards. **Imported, never fetched**: 99acres and Housing/Makaan block automated clients; never add a
 headless browser, TLS impersonation or any other way around a block. The owner posts the page to
 `/api/flats/import` (`flats/imports.py` detects the site by host, then page markers; Housing via generic ld+json,
-untested against a real page); rows get `imported=1` and join searches of that mode for 14 days. Searches are
+untested against a real page); rows go to `flat_imports (username, source, id)` and join that user's searches of that
+mode for 14 days. Searches are
 in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`) in two slots: the admin's and one shared by
 everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_hour`, commute only within the shared
 daily `flats_others_routes_per_day` (0 = refused), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
 (2000) stored; their searches run with `search.run(shared=False)`, which never writes `flat_listings` and only reads
 `first_seen` (`store.first_seen`), and their imports join only their own searches, a scraped copy winning. Tables `flat_listings`,
-`flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`). Geocoding is Nominatim, 1 request/s, cached forever.
+`flat_imports`, `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`). Geocoding is Nominatim, 1 request/s, cached forever.
 Society scoring lives in `flats/society.py`; the sites' own society flags are ignored.
 **Nearby** (`flats/nearby.py`): Overpass, one POST per <=13x13 block of 0.01 deg cells (at most 6 per search, 2 s
 apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `errors["nearby"]` and `nearby: null`.
