@@ -180,8 +180,11 @@ def route_budget() -> int:
         return 1200
 
 
-async def run(q: Query, progress=lambda msg: None, user: str = "") -> dict:
-    """user: whose imported pages join the search (each person sees only their own)."""
+async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: int | None = None,
+              spent: list[int] | None = None) -> dict:
+    """user: whose imported pages join the search (each person sees only their own). route_limit lowers
+    the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance)."""
+    spent = [0] if spent is None else spent
     errors: dict[str, str] = {}
     extra: dict = {}
     async with Http() as http:
@@ -268,8 +271,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "") -> dict:
             kept = [l for l in kept if near_enough(l, q.nearby_required)]
         if q.commute and kept:
             progress("commute times")
-            day, spent = commute.next_wednesday(datetime.now(commute.IST)), [0]  # one budget for both
-            routers = [commute.Router(http, key, q.commute["travel_mode"], route_budget(), day, p, spent)
+            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget for both providers
+            budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
+            routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, spent)
                        for p, key in commute.route_keys().items()]
             kept = await commute.route_all(routers, kept, offices, q.commute, errors)
         progress("photos")

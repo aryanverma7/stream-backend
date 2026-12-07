@@ -192,17 +192,16 @@ def test_page_cache_hits_within_six_hours_then_misses():
 
 
 def test_imported_listings_come_back_for_their_mode_only():
-    first = store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")
-    store.save([L(source="acres99", id="9")], "rent")  # a later search keeps the imported flag
-    assert first[("acres99", "9")]
+    store.save_import([L(source="acres99", id="9")], "rent", "aryan")
+    store.save([L(source="acres99", id="9")], "rent")  # a later search keeps the imported copy
     assert [l.id for l in store.imported_since("rent", "Aryan")] == ["9"]
     assert store.imported_since("buy", "aryan") == []
 
 
 def test_imports_belong_to_their_importer():
-    store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")
-    store.save([L(source="acres99", id="8")], "rent", imported_by="guest")
-    store.save([L(source="acres99", id="8")], "rent", imported_by="aryan")  # both imported it: both see it
+    store.save_import([L(source="acres99", id="9")], "rent", "aryan")
+    store.save_import([L(source="acres99", id="8")], "rent", "guest")
+    store.save_import([L(source="acres99", id="8")], "rent", "aryan")  # both imported it: both see it
     assert sorted(l.id for l in store.imported_since("rent", "aryan")) == ["8", "9"]
     assert [l.id for l in store.imported_since("rent", "guest")] == ["8"]
     assert store.imported_since("rent", "nobody") == []
@@ -313,7 +312,7 @@ def _cookie(user="aryan", role="admin"):
 async def test_search_job_lifecycle(client, monkeypatch):
     gate = asyncio.Event()
 
-    async def fake_run(q, progress, user):
+    async def fake_run(q, progress, user, route_limit=None, spent=None):
         progress("magicbricks: Baner")
         await gate.wait()
         return {"listings": [], "errors": {}}
@@ -438,23 +437,23 @@ def test_ld_json_non_string_fields_do_not_break_import_or_search():
 
 
 def test_a_bad_stored_row_is_coerced_or_skipped_never_fatal():
-    store.save([L(source="housing", id="a", locality="Baner")], "rent", imported_by="aryan")
-    store.save([L(source="housing", id="b")], "rent", imported_by="aryan")
+    store.save_import([L(source="housing", id="a", locality="Baner")], "rent", "aryan")
+    store.save_import([L(source="housing", id="b")], "rent", "aryan")
     c = db.get()
     bad = {**L(source="housing", id="a").to_dict(), "locality": {"x": 1}, "title": 5}
-    c.execute("UPDATE flat_listings SET data=? WHERE id='a'", (json.dumps(bad),))
-    c.execute("UPDATE flat_listings SET data=? WHERE id='b'", (json.dumps({"nope": 1}),))
+    c.execute("UPDATE flat_imports SET data=? WHERE id='a'", (json.dumps(bad),))
+    c.execute("UPDATE flat_imports SET data=? WHERE id='b'", (json.dumps({"nope": 1}),))
     got = store.imported_since("rent", "aryan")
     assert [(l.id, l.locality, l.title) for l in got] == [("a", None, "5")]
     assert not place(got[0], {"Baner": None}, 3.0) and matches(got[0], Q())
 
 
 def test_a_search_seeing_an_imported_listing_does_not_extend_its_14_days():
-    store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")
+    store.save_import([L(source="acres99", id="9")], "rent", "aryan")
     db.get().execute("UPDATE flat_imports SET imported_at='2000-01-01'")
     store.save([L(source="acres99", id="9")], "rent")  # a search re-saves it
     assert store.imported_since("rent", "aryan") == []
-    store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")  # importing again does
+    store.save_import([L(source="acres99", id="9")], "rent", "aryan")  # importing again does
     assert [l.id for l in store.imported_since("rent", "aryan")] == ["9"]
 
 

@@ -180,6 +180,7 @@ _ROWS = {
     "flats_open_login": (_FF, "bool", "Open to any GitHub account", "Let anyone sign in with GitHub to use the flat finder (only the flat finder: the dashboard and the editor stay closed to them). Off: only you."),
     "flats_searches_per_hour": (_FF, "number", "Searches per hour per person", "How many searches one signed-in person may start in an hour. You are not limited.", {"min": 1}),
     "flats_route_budget": (_FF, "number", "Route requests per search", "Most route requests (TomTom and Google together) one commute search may make; flats past it are left out and the result says how many.", {"min": 1, "max": 2500}),
+    "flats_others_routes_per_day": (_FF, "number", "Route requests per day for others", "Route requests (TomTom and Google together) everyone but you may spend on commute searches in one day, shared between them. 0 = only you can search by commute.", {"min": 0}),
     "discord_live_youtube_wait_seconds": (_DL, "number", "YouTube wait", "How long to wait for a YouTube broadcast before posting.", {"unit": "seconds", "min": 0}),
 }
 
@@ -281,7 +282,8 @@ _RULES = {
     **{k: _INT0 for k in (
         "roulette_vote_cost_increment", "roulette_shield_reserve_creds", "roulette_ability_reserve_creds",
         "roulette_pistol_round_max_creds", "roulette_pistol_reserved_creds", "spotify_request_cost",
-        "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds")},
+        "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds",
+        "flats_others_routes_per_day")},
     **{k: _INT1 for k in (
         "roulette_trigger_cost", "ocr_workers", "spotify_max_track_seconds", "spotify_queue_preview_count",
         "break_default_minutes", "flats_route_budget", "flats_searches_per_hour", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},

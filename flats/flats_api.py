@@ -11,10 +11,11 @@ import math
 import time
 import uuid
 from collections import deque
+from datetime import date
 
 from aiohttp import web
 
-from core import auth
+from core import auth, db
 from core.config import config
 from core.logger import get_logger
 from flats import commute, imports, search, store
@@ -25,22 +26,46 @@ jobs: dict[str, dict] = {}  # ponytail: in memory, lost on restart; persist if a
 MAX_JOBS = 20
 IMPORT_MAX_BYTES = 15 * 1024 * 1024  # a saved results page is several MB; the app's default cap is 1 MB
 started: dict[str, deque] = {}  # username -> start times of their searches in the last hour (in memory)
+imported: dict[str, deque] = {}  # username -> times of their imports in the last hour (in memory)
+IMPORTS_PER_HOUR = 20
 clock = time.monotonic
 
 
-def per_hour() -> int:
+def _int(key: str, default: int, low: int) -> int:
     try:
-        return max(1, int(config.get("flats_searches_per_hour", 6)))
+        return max(low, int(config.get(key, default)))
     except (TypeError, ValueError):
-        return 6
+        return default
+
+
+def per_hour() -> int:
+    return _int("flats_searches_per_hour", 6, 1)
+
+
+def _wait(times: deque, limit: int) -> int | None:
+    now = clock()
+    while times and now - times[0] >= 3600:
+        times.popleft()
+    return math.ceil(times[0] + 3600 - now) if len(times) >= limit else None
 
 
 def retry_after(username: str) -> int | None:
     """Seconds until this user may start another search, or None if they may now."""
-    now, times = clock(), started.setdefault(username, deque())
-    while times and now - times[0] >= 3600:
-        times.popleft()
-    return math.ceil(times[0] + 3600 - now) if len(times) >= per_hour() else None
+    return _wait(started.setdefault(username, deque()), per_hour())
+
+
+def _routes_key() -> str:
+    return f"flats_routes_{date.today().isoformat()}"  # local day; ponytail: one small meta row per day kept
+
+
+def routes_left_today() -> int:
+    """Route requests everyone but the admin may still spend on commute searches today (shared)."""
+    return _int("flats_others_routes_per_day", 0, 0) - int(db.meta_get(_routes_key(), "0"))
+
+
+def _spend_routes(n: int) -> None:
+    if n:
+        db.meta_set(_routes_key(), str(int(db.meta_get(_routes_key(), "0")) + n))
 
 
 def _refused():  # auth.py already refuses these; never act for nobody
@@ -80,21 +105,34 @@ async def start(request):
     if not admin and (wait := retry_after(name)) is not None:
         return web.json_response({"error": f"At most {per_hour()} searches an hour; try again later.",
                                   "retry_after": wait}, status=429)
-    if any(j["status"] == "running" for j in jobs.values()):  # one at a time for everyone: the sites rate-limit
+    limit = None
+    if q.commute and not admin:  # route calls spend the admin's paid keys: a shared daily allowance
+        if _int("flats_others_routes_per_day", 0, 0) == 0:
+            return web.json_response({"error": "Searching by commute time is only open to the streamer."}, status=403)
+        if (limit := routes_left_today()) <= 0:
+            return web.json_response({"error": "Today's commute searches are used up; try again tomorrow."},
+                                     status=403)
+    # two slots, one at a time each (the sites rate-limit): the admin's, and one every other person shares
+    if any(j["status"] == "running" and j["admin"] == admin for j in jobs.values()):
         return web.json_response({"error": "A search is already running"}, status=409)
     while len(jobs) >= MAX_JOBS:
         jobs.pop(next(iter(jobs)))
     jid = uuid.uuid4().hex[:12]
-    job = jobs[jid] = {"status": "running", "progress": [], "result": None, "error": None, "user": name}
+    job = jobs[jid] = {"status": "running", "progress": [], "result": None, "error": None, "user": name,
+                       "admin": admin}
     if not admin:
         started[name].append(clock())
 
     async def go():
+        spent = [0]
         try:
-            job["result"] = await search.run(q, job["progress"].append, name)
+            job["result"] = await search.run(q, job["progress"].append, name, limit, spent)
             job["status"] = "done"
         except Exception as e:
             job.update(status="failed", error=f"{type(e).__name__}: {e}")
+        finally:
+            if not admin:
+                _spend_routes(spent[0])
 
     job["task"] = asyncio.create_task(go())
     return web.json_response({"job": jid}, status=202)
@@ -104,13 +142,20 @@ async def status(request):
     job, s = jobs.get(request.match_info["id"]), auth.session_for(request)
     if not job or s is None or job["user"] != s["username"].lower():  # someone else's search is not found
         return web.json_response({"error": "No such search"}, status=404)
-    return web.json_response({k: v for k, v in job.items() if k not in ("task", "user")})
+    return web.json_response({k: v for k, v in job.items() if k not in ("task", "user", "admin")})
 
 
 async def import_page(request):
     s = auth.session_for(request)
     if s is None:
         return _refused()
+    name, admin = s["username"].lower(), s["role"] == "admin"
+    times = imported.setdefault(name, deque())
+    if not admin and (wait := _wait(times, IMPORTS_PER_HOUR)) is not None:
+        return web.json_response({"error": f"At most {IMPORTS_PER_HOUR} imports an hour; try again later.",
+                                  "retry_after": wait}, status=429)
+    if not admin:
+        times.append(clock())  # counted on arrival: a refused or broken page still costs the server the read
     if (request.content_length or 0) > IMPORT_MAX_BYTES:
         return web.json_response({"error": "Page too large"}, status=413)
     raw = bytearray()
@@ -135,7 +180,7 @@ async def import_page(request):
         log.exception("flats: import of %s failed", url[:200])
         return web.json_response({"error": "Could not read listings from this page"}, status=400)
     mode = listings[0].mode
-    store.save(listings, mode, imported_by=s["username"])
+    store.save_import(listings, mode, name)
     return web.json_response({"source": source, "count": len(listings), "mode": mode})
 
 

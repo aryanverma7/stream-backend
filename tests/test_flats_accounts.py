@@ -28,6 +28,7 @@ def _setup(tmp_path, monkeypatch):
                                           "site_out_dir": str(out), "flats_open_login": True})
     flats_api.jobs.clear()
     flats_api.started.clear()
+    flats_api.imported.clear()
 
 
 @pytest_asyncio.fixture
@@ -160,7 +161,7 @@ async def test_per_user_limit_with_admin_exempt(client, monkeypatch):
 async def test_a_job_is_seen_only_by_its_owner_and_searches_its_imports(client, monkeypatch):
     seen = []
 
-    async def fake_run(q, progress, user):
+    async def fake_run(q, progress, user, route_limit=None, spent=None):
         seen.append(user)
         return {"listings": []}
 
@@ -184,6 +185,98 @@ async def test_an_import_records_its_importer(client):
                           headers=H("stranger"))
     assert r.status == 200
     assert len(store.imported_since("rent", "stranger")) == 1 and store.imported_since("rent", "aryan") == []
+
+
+def _housing(name, price):
+    return ('<script type="application/ld+json">{"@type":"Apartment","name":"%s","url":"https://housing.com/1",'
+            '"numberOfRooms":2,"offers":{"price":%d}}</script>' % (name, price))
+
+
+@pytest.mark.asyncio
+async def test_a_strangers_import_never_touches_the_admins_copy(client):
+    url = "https://housing.com/rent/x"
+    assert (await client.post("/api/flats/import", json={"url": url, "html": _housing("Mine", 30000)},
+                              headers=H("aryan"))).status == 200
+    for mode_url in (url, "https://housing.com/buy/x"):  # same id, faked data, and the other mode
+        assert (await client.post("/api/flats/import", json={"url": mode_url, "html": _housing("Fake", 1)},
+                                  headers=H("stranger"))).status == 200
+    mine = store.imported_since("rent", "aryan")
+    assert [(l.title or "", l.price) for l in mine] == [(mine[0].title or "", 30000)] and "Fake" not in (mine[0].title or "")
+    assert store.imported_since("buy", "aryan") == []
+
+
+@pytest.mark.asyncio
+async def test_imports_limited_per_hour_admin_exempt(client, monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(flats_api, "clock", lambda: t[0])
+    body = {"url": "https://housing.com/rent/x", "html": _housing("A", 100)}
+    for _ in range(flats_api.IMPORTS_PER_HOUR):
+        assert (await client.post("/api/flats/import", json=body, headers=H("stranger"))).status == 200
+    r = await client.post("/api/flats/import", json=body, headers=H("stranger"))
+    assert r.status == 429 and (await r.json())["retry_after"] == 3600
+    for _ in range(flats_api.IMPORTS_PER_HOUR + 2):
+        assert (await client.post("/api/flats/import", json=body, headers=H("aryan"))).status == 200
+    t[0] += 3600
+    assert (await client.post("/api/flats/import", json=body, headers=H("stranger"))).status == 200
+
+
+def test_stored_imports_keep_only_the_newest_per_user(monkeypatch):
+    monkeypatch.setattr(store, "IMPORTS_PER_USER", 3)
+    for i in range(5):
+        store.save_import([Listing(source="housing", id=str(i), url="https://housing.com/1", mode="rent", price=1, bhk=2)], "rent", "stranger")
+    store.save_import([Listing(source="housing", id="x", url="https://housing.com/1", mode="rent", price=1, bhk=2)], "rent", "aryan")
+    assert sorted(l.id for l in store.imported_since("rent", "stranger")) == ["2", "3", "4"]
+    assert [l.id for l in store.imported_since("rent", "aryan")] == ["x"]
+
+
+@pytest.mark.asyncio
+async def test_strangers_never_block_the_admins_search_slot(client, monkeypatch):
+    gate = asyncio.Event()
+
+    async def slow(*a, **k):
+        await gate.wait()
+        return {"listings": []}
+
+    monkeypatch.setattr(search, "run", slow)
+    body = {"mode": "rent", "city": "Pune", "areas": ["Baner"]}
+    assert (await client.post("/api/flats/search", json=body, headers=H("stranger"))).status == 202
+    assert (await client.post("/api/flats/search", json=body, headers=H("other"))).status == 409  # shared slot
+    assert (await client.post("/api/flats/search", json=body, headers=H("aryan"))).status == 202  # own slot
+    assert (await client.post("/api/flats/search", json=body, headers=H("aryan"))).status == 409
+    gate.set()
+    for j in flats_api.jobs.values():
+        await j["task"]
+
+
+@pytest.mark.asyncio
+async def test_commute_for_others_needs_a_daily_allowance_and_spends_it(client, monkeypatch):
+    monkeypatch.setitem(config._data, "tomtom_api_key", "k")
+    calls = []
+
+    async def fake_run(q, progress, user, route_limit=None, spent=None):
+        calls.append(route_limit)
+        if spent is not None:
+            spent[0] += 7
+        return {"listings": []}
+
+    monkeypatch.setattr(search, "run", fake_run)
+    body = {"mode": "rent", "city": "Bangalore", "areas": [], "commute": {"offices": [
+        {"label": "A", "address": "Koramangala"}, {"label": "B", "address": "Whitefield"}]}}
+
+    async def go(h):
+        r = await client.post("/api/flats/search", json=body, headers=h)
+        for j in flats_api.jobs.values():
+            await j["task"]
+        return r
+
+    assert (await go(H("stranger"))).status == 403  # allowance 0: the streamer only
+    assert (await go(H("aryan"))).status == 202 and calls == [None]
+    assert flats_api.routes_left_today() == 0  # the admin's own searches never use the others' allowance
+    monkeypatch.setitem(config._data, "flats_others_routes_per_day", 10)
+    assert (await go(H("stranger"))).status == 202 and calls[-1] == 10
+    assert flats_api.routes_left_today() == 3
+    assert (await go(H("other"))).status == 202 and calls[-1] == 3
+    assert (await go(H("third"))).status == 403  # used up today, shared
 
 
 # --- photos ---------------------------------------------------------------------------------------

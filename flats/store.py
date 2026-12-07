@@ -20,8 +20,8 @@ CREATE TABLE IF NOT EXISTS flat_pages (url TEXT PRIMARY KEY, fetched_at REAL, it
 CREATE TABLE IF NOT EXISTS flat_pois (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);    -- one 0.01 deg cell
 CREATE TABLE IF NOT EXISTS flat_routes (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- travel seconds
 CREATE TABLE IF NOT EXISTS flat_places (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- localities between offices
-CREATE TABLE IF NOT EXISTS flat_imports (source TEXT, id TEXT, username TEXT, imported_at TEXT,
-    PRIMARY KEY (source, id, username));  -- who imported which listing; a search sees only its own user's
+CREATE TABLE IF NOT EXISTS flat_imports (username TEXT, source TEXT, id TEXT, mode TEXT, data TEXT,
+    imported_at TEXT, PRIMARY KEY (username, source, id));  -- each importer's own copy; nobody else's import touches it
 CREATE TABLE IF NOT EXISTS flat_image_hash (url TEXT PRIMARY KEY, hash TEXT, fetched_at REAL);  -- hash NULL = failed
 """
 CACHE_TABLES = ("flat_pois", "flat_routes", "flat_places")
@@ -31,26 +31,28 @@ PAGE_MAX_AGE = 6 * 3600
 PAGE_KEEP = 24 * 3600
 
 
+IMPORTS_PER_USER = 2000  # stored imported listings per person; the oldest go first
+
+
 def _c():
+    conn = db.get()
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(flat_imports)")}
+    if cols and "data" not in cols:  # its first shape only pointed into flat_listings; never released
+        conn.execute("DROP TABLE flat_imports")
     db.ensure(_DDL)
-    return db.get()
+    return conn
 
 
-def save(listings: list[Listing], mode: str, imported_by: str | None = None) -> dict[tuple[str, str], str]:
-    """Upsert; returns (source, id) -> first_seen date for the given listings. imported_by = the user
-    whose import this is (only they see it in their searches)."""
+def save(listings: list[Listing], mode: str) -> dict[tuple[str, str], str]:
+    """A search's upsert; returns (source, id) -> first_seen date for the given listings."""
     _c()
     today = date.today().isoformat()
     with db.transaction() as c:
         c.executemany(
-            """INSERT INTO flat_listings VALUES (?, ?, ?, ?, ?, ?, ?)
+            """INSERT INTO flat_listings VALUES (?, ?, ?, ?, ?, ?, NULL)
                ON CONFLICT(source, id) DO UPDATE SET data = excluded.data, mode = excluded.mode,
-                 last_seen = excluded.last_seen, imported_at = coalesce(excluded.imported_at, imported_at)""",
-            [(l.source, l.id, mode, json.dumps(l.to_dict()), today, today, today if imported_by else None)
-             for l in listings])
-        if imported_by:
-            c.executemany("INSERT OR REPLACE INTO flat_imports VALUES (?, ?, ?, ?)",
-                          [(l.source, l.id, imported_by.lower(), today) for l in listings])
+                 last_seen = excluded.last_seen""",
+            [(l.source, l.id, mode, json.dumps(l.to_dict()), today, today) for l in listings])
         out = {}
         for l in listings:
             row = c.execute("SELECT first_seen FROM flat_listings WHERE source=? AND id=?", (l.source, l.id)).fetchone()
@@ -58,12 +60,22 @@ def save(listings: list[Listing], mode: str, imported_by: str | None = None) -> 
     return out
 
 
+def save_import(listings: list[Listing], mode: str, username: str) -> None:
+    """Store this user's own copy of each listing (only they see it); keeps their newest IMPORTS_PER_USER."""
+    _c()
+    name, today = username.lower(), date.today().isoformat()
+    with db.transaction() as c:
+        c.executemany("INSERT OR REPLACE INTO flat_imports VALUES (?, ?, ?, ?, ?, ?)",  # REPLACE: newest rowid
+                      [(name, l.source, l.id, mode, json.dumps(l.to_dict()), today) for l in listings])
+        c.execute("""DELETE FROM flat_imports WHERE username=? AND rowid NOT IN
+                     (SELECT rowid FROM flat_imports WHERE username=? ORDER BY rowid DESC LIMIT ?)""",
+                  (name, name, IMPORTS_PER_USER))
+
+
 def imported_since(mode: str, username: str, days: int = 14) -> list[Listing]:
-    """Listings this user imported in the last `days`; a search seeing them again does not extend that."""
+    """This user's own imported copies from the last `days`; a search seeing them again does not extend that."""
     cutoff = (date.today() - timedelta(days=days)).isoformat()
-    rows = _c().execute("""SELECT l.source, l.id, l.data FROM flat_listings l JOIN flat_imports i
-                           ON i.source = l.source AND i.id = l.id
-                           WHERE i.username=? AND i.imported_at>=? AND l.mode=?""",
+    rows = _c().execute("SELECT source, id, data FROM flat_imports WHERE username=? AND imported_at>=? AND mode=?",
                         (username.lower(), cutoff, mode)).fetchall()
     out = []
     for r in rows:
