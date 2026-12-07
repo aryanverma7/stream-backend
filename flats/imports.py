@@ -108,12 +108,13 @@ def read_ld_json(page: str, url: str, mode: str) -> list[Listing]:
             except (KeyError, TypeError, ValueError):
                 lat = lon = None
             image = item.get("image")
+            image = [image] if isinstance(image, str) else image if isinstance(image, list) else []
             out.append(Listing(
                 source="housing", id=lid, mode=mode, url=link if link.startswith("https://") else url,
                 title=str(item.get("name") or ""), price=price, bhk=bhk,
                 carpet_sqft=_num(item.get("floorSize")),
                 locality=addr.get("addressLocality") or addr.get("streetAddress"),
-                lat=lat, lon=lon, image=image if isinstance(image, str) else None,
+                lat=lat, lon=lon, images=[i for i in image if isinstance(i, str)],
                 description=str(item.get("description") or "")[:2000],
             ))
     return out

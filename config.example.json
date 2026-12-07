@@ -175,5 +175,7 @@
   "gta_ocr_debounce_seconds": 8,
   "tomtom_api_key": "",
   "google_routes_api_key": "",
-  "flats_route_budget": 1200
+  "flats_route_budget": 1200,
+  "flats_open_login": false,
+  "flats_searches_per_hour": 6
 }

@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS flat_pages (url TEXT PRIMARY KEY, fetched_at REAL, it
 CREATE TABLE IF NOT EXISTS flat_pois (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);    -- one 0.01 deg cell
 CREATE TABLE IF NOT EXISTS flat_routes (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- travel seconds
 CREATE TABLE IF NOT EXISTS flat_places (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- localities between offices
+CREATE TABLE IF NOT EXISTS flat_imports (source TEXT, id TEXT, username TEXT, imported_at TEXT,
+    PRIMARY KEY (source, id, username));  -- who imported which listing; a search sees only its own user's
+CREATE TABLE IF NOT EXISTS flat_image_hash (url TEXT PRIMARY KEY, hash TEXT, fetched_at REAL);  -- hash NULL = failed
 """
 CACHE_TABLES = ("flat_pois", "flat_routes", "flat_places")
 CACHE_MAX_AGE = 30 * 86400
@@ -33,8 +36,9 @@ def _c():
     return db.get()
 
 
-def save(listings: list[Listing], mode: str, imported: bool = False) -> dict[tuple[str, str], str]:
-    """Upsert; returns (source, id) -> first_seen date for the given listings."""
+def save(listings: list[Listing], mode: str, imported_by: str | None = None) -> dict[tuple[str, str], str]:
+    """Upsert; returns (source, id) -> first_seen date for the given listings. imported_by = the user
+    whose import this is (only they see it in their searches)."""
     _c()
     today = date.today().isoformat()
     with db.transaction() as c:
@@ -42,8 +46,11 @@ def save(listings: list[Listing], mode: str, imported: bool = False) -> dict[tup
             """INSERT INTO flat_listings VALUES (?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(source, id) DO UPDATE SET data = excluded.data, mode = excluded.mode,
                  last_seen = excluded.last_seen, imported_at = coalesce(excluded.imported_at, imported_at)""",
-            [(l.source, l.id, mode, json.dumps(l.to_dict()), today, today, today if imported else None)
+            [(l.source, l.id, mode, json.dumps(l.to_dict()), today, today, today if imported_by else None)
              for l in listings])
+        if imported_by:
+            c.executemany("INSERT OR REPLACE INTO flat_imports VALUES (?, ?, ?, ?)",
+                          [(l.source, l.id, imported_by.lower(), today) for l in listings])
         out = {}
         for l in listings:
             row = c.execute("SELECT first_seen FROM flat_listings WHERE source=? AND id=?", (l.source, l.id)).fetchone()
@@ -51,11 +58,13 @@ def save(listings: list[Listing], mode: str, imported: bool = False) -> dict[tup
     return out
 
 
-def imported_since(mode: str, days: int = 14) -> list[Listing]:
-    """Listings imported in the last `days`; a search seeing them again does not extend that."""
+def imported_since(mode: str, username: str, days: int = 14) -> list[Listing]:
+    """Listings this user imported in the last `days`; a search seeing them again does not extend that."""
     cutoff = (date.today() - timedelta(days=days)).isoformat()
-    rows = _c().execute("SELECT source, id, data FROM flat_listings WHERE imported_at>=? AND mode=?",
-                        (cutoff, mode)).fetchall()
+    rows = _c().execute("""SELECT l.source, l.id, l.data FROM flat_listings l JOIN flat_imports i
+                           ON i.source = l.source AND i.id = l.id
+                           WHERE i.username=? AND i.imported_at>=? AND l.mode=?""",
+                        (username.lower(), cutoff, mode)).fetchall()
     out = []
     for r in rows:
         try:
@@ -116,3 +125,24 @@ def geocode_get(key: str):
 def geocode_put(key: str, center) -> None:
     _c().execute("INSERT OR REPLACE INTO flat_geocode VALUES (?, ?, ?)",
                  (key, *(center if center else (None, None))))
+
+
+IMAGE_FAIL_TTL = 86400  # a photo that would not download is tried again after a day
+
+
+def image_hash_get(url: str, now: float | None = None) -> tuple[bool, int | None]:
+    """(known, hash): known False = never hashed (or the failure is over a day old); hash None = failed."""
+    now = time.time() if now is None else now
+    row = _c().execute("SELECT hash, fetched_at FROM flat_image_hash WHERE url=?", (url,)).fetchone()
+    if row is None or (row["hash"] is None and now - row["fetched_at"] > IMAGE_FAIL_TTL):
+        return False, None
+    return True, None if row["hash"] is None else int(row["hash"], 16)
+
+
+def image_hash_put(hashes: dict[str, int | None], now: float | None = None) -> None:
+    """Hex text: a 64-bit hash does not fit SQLite's signed integer. Never the image itself."""
+    now = time.time() if now is None else now
+    _c()
+    with db.transaction() as c:
+        c.executemany("INSERT OR REPLACE INTO flat_image_hash VALUES (?, ?, ?)",
+                      [(u, None if h is None else f"{h:016x}", now) for u, h in hashes.items()])

@@ -13,6 +13,7 @@ BASE = "https://www.squareyards.com"
 DELAY = (3.0, 5.0)
 _CARD = re.compile(r'class="listing-card ')
 _ATTR_TAG = re.compile(r'<div class="favorite-btn[^>]*>', re.S)
+_IMG = re.compile(r'"(https://img\.squareyards\.com/[^"\s]+)"')
 _ATTR = re.compile(r'([\w-]+)\s*=\s*"([^"]*)"')
 _FURNISH = {"Furnished": "furnished", "Fully Furnished": "furnished", "Semi-Furnished": "semi",
             "Unfurnished": "unfurnished"}
@@ -65,6 +66,8 @@ def parse(page: str, mode: str) -> list[Listing]:
             amenities=sorted(amen), amenities_known=False,
             posted_by=_POSTER.get(at.get("data-user-type", "")),
             image=at.get("data-image"),
+            # each photo appears twice, bare and with a ?aio= resize; one of each picture is enough
+            images=list({u.split("?")[0]: u for u in reversed(_IMG.findall(block))}.values())[::-1],
         ))
     return out
 

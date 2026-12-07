@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 from core.config import config
 from core.logger import get_logger
-from flats import commute, nearby, society, store
+from flats import commute, nearby, photos, society, store
 from flats.models import Listing, Query, in_india, km
 from flats.sources import Blocked, Http, magicbricks, nobroker, squareyards
 
@@ -97,9 +97,19 @@ def matches(l: Listing, q: Query) -> bool:
     return society.passes(l, q.society)
 
 
+def offer(l: Listing) -> dict:
+    return {"source": l.source, "url": l.url, "price": l.price, "posted_by": l.posted_by, "posted_on": l.posted_at}
+
+
+def sort_offers(offers: list[dict]) -> list[dict]:
+    """Cheapest first, unknown price last."""
+    return sorted(offers, key=lambda o: (o["price"] is None, o["price"] or 0))
+
+
 def merge_duplicates(listings: list[Listing]) -> list[Listing]:
     """The same flat is often posted on several sites. Same society + BHK + floor, price
-    within 3%: keep the most detailed copy and list the others under also_on."""
+    within 3%: keep the most detailed copy, list the others under also_on, give it every copy's
+    photos, and every copy's price as an offer (cheapest first, unknown price last)."""
     def detail(l: Listing) -> int:
         return sum(v not in (None, "", []) for v in vars(l).values())
 
@@ -112,8 +122,14 @@ def merge_duplicates(listings: list[Listing]) -> list[Listing]:
                      and k.price and l.price and abs(k.price - l.price) <= 0.03 * k.price), None)
         if twin:
             twin.also_on.append({"source": l.source, "url": l.url, "price": l.price})
+            twin.offers.append(offer(l))
+            twin.images += l.images
         else:
             kept.append(l)
+    for k in kept:
+        k.offers = sort_offers([offer(k)] + k.offers)
+        prices = [o["price"] for o in k.offers if o["price"] is not None]
+        k.price_low, k.price_high = (min(prices), max(prices)) if prices else (None, None)
     return kept
 
 
@@ -131,9 +147,10 @@ async def locate(http: Http, listings: list[Listing], centers: dict, q: Query) -
             continue
         center = centers.get(l.area)
         center = center if center and in_india(*center) else None
-        if l.society_name and lookups < SOCIETY_LOOKUPS and not blocked:
-            where = f"{l.society_name}, {l.locality or l.area}"
-            lookups += store.geocode_get(f"{where}, {q.city}".lower()) is None
+        where = f"{l.society_name}, {l.locality or l.area}"
+        cached = bool(l.society_name) and store.geocode_get(f"{where}, {q.city}".lower()) is not None
+        if l.society_name and not blocked and (cached or lookups < SOCIETY_LOOKUPS):  # the cap counts real lookups only
+            lookups += not cached
             try:
                 hit = await geocode(http, where, q.city)
             except Blocked:  # each blocked lookup costs a long wait: the rest fall back to the area
@@ -163,7 +180,8 @@ def route_budget() -> int:
         return 1200
 
 
-async def run(q: Query, progress=lambda msg: None) -> dict:
+async def run(q: Query, progress=lambda msg: None, user: str = "") -> dict:
+    """user: whose imported pages join the search (each person sees only their own)."""
     errors: dict[str, str] = {}
     extra: dict = {}
     async with Http() as http:
@@ -228,10 +246,10 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
         batches = await asyncio.gather(*(one_source(s) for s in q.sources))
 
         if q.include_imported:
-            batches.append(store.imported_since(q.mode))
+            batches.append(store.imported_since(q.mode, user))
         raw = {(l.source, l.id): l for b in batches for l in b}  # pages overlap; same id once
         for l in raw.values():
-            l.also_on, l.unverified = [], []  # imported rows carry what a previous search set
+            l.also_on, l.offers, l.unverified = [], [], []  # imported rows carry what a previous search set
         placed = [l for l in raw.values() if place(l, centers, q.radius_km)]
         corr = society.corroboration(placed)
         for l in placed:
@@ -254,6 +272,8 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
             routers = [commute.Router(http, key, q.commute["travel_mode"], route_budget(), day, p, spent)
                        for p, key in commute.route_keys().items()]
             kept = await commute.route_all(routers, kept, offices, q.commute, errors)
+        progress("photos")
+        await photos.dedupe(kept, lambda u: photos.download(http.session, u))
     if q.commute:
         kept.sort(key=lambda l: (l.commute["worst_min"], -l.society_score, l.price or 0))
     else:

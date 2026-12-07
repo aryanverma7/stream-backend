@@ -177,6 +177,8 @@ _ROWS = {
     "discord_live_image_file": (_DL, "text", "Image file", "Local image file attached to the post; wins over the URL."),
     "tomtom_api_key": (_FF, "secret", "TomTom API key", "Key for the flat finder's two-office commute search (driving times with typical traffic). Free key, 2,500 route requests a day: sign up at https://developer.tomtom.com/ and copy the key of your app."),
     "google_routes_api_key": (_FF, "secret", "Google Routes API key", "Second commute provider, shown beside TomTom (the longer time is used for the filters). In the Google Cloud console create a project, enable the Routes API, turn on billing (needed even inside the monthly free allowance) and create an API key restricted to the Routes API."),
+    "flats_open_login": (_FF, "bool", "Open to any GitHub account", "Let anyone sign in with GitHub to use the flat finder (only the flat finder: the dashboard and the editor stay closed to them). Off: only you."),
+    "flats_searches_per_hour": (_FF, "number", "Searches per hour per person", "How many searches one signed-in person may start in an hour. You are not limited.", {"min": 1}),
     "flats_route_budget": (_FF, "number", "Route requests per search", "Most route requests (TomTom and Google together) one commute search may make; flats past it are left out and the result says how many.", {"min": 1, "max": 2500}),
     "discord_live_youtube_wait_seconds": (_DL, "number", "YouTube wait", "How long to wait for a YouTube broadcast before posting.", {"unit": "seconds", "min": 0}),
 }
@@ -282,7 +284,7 @@ _RULES = {
         "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds")},
     **{k: _INT1 for k in (
         "roulette_trigger_cost", "ocr_workers", "spotify_max_track_seconds", "spotify_queue_preview_count",
-        "break_default_minutes", "flats_route_budget", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},
+        "break_default_minutes", "flats_route_budget", "flats_searches_per_hour", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},
     **{k: {"integer": True} for k in ("bet_window_seconds", "dare_max_length", "dare_decision_seconds")},
     # Sent as HTTP headers or OAuth form values exactly as saved.
     **{k: _CREDENTIAL for k in (

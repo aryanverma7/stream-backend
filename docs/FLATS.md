@@ -1,8 +1,20 @@
 # Flat finder
 
 A personal flat search (rent or buy) on the hub. It gathers listings from Indian property sites,
-filters them, and tells a real **society** apart from a **standalone building**. Only you (the
-admin login) can use it; the editor account cannot.
+filters them, and tells a real **society** apart from a **standalone building**.
+
+## Who can use it
+
+By default only you (the admin login) can. Turn on Settings > Flat finder > **Open to any GitHub
+account** to let anyone sign in with GitHub and use the flat finder, and only that: the dashboard,
+Settings and the editor pages stay closed to them (the editor account also gets the flat finder
+while this is on). The Flats page then opens for everyone and shows "Sign in with GitHub" to a
+visitor; searching and importing still need a sign-in. Turning it off again signs those people out.
+
+- Each person may start **Searches per hour per person** searches an hour (default 6); you are not
+  limited. Only one search runs at a time across everyone.
+- A search's results are seen only by the person who started it.
+- An imported page belongs to whoever imported it: their searches include it, nobody else's do.
 
 ## Searching
 
@@ -23,7 +35,11 @@ sites do not block it. Progress shows while it runs; only one search runs at a t
   where the site gives no map position (SquareYards), if its locality names the area.
 - Missing data never hides a listing: a flat that might fit is shown with a note saying which
   filters could not be checked (for example "furnishing", or carpet area estimated from built-up).
-- The same flat posted on several sites is shown once, with the other sites listed under it.
+- The same flat posted on several sites is shown once, with its price on every site, cheapest
+  first, and who posted each (owner or agent): "₹X on NoBroker · ₹Y on MagicBricks".
+- Every photo each site gives is shown, the same flat's photos from all its sites together, and
+  each picture only once: a photo that is the same picture as one already shown (even resized or
+  recompressed) is left out.
 
 ## Nearby essentials
 
@@ -98,8 +114,27 @@ filter shows "strict" = society only, "likely" = society or likely, "any" = ever
 
 ## For developers (copy of the CLAUDE.md "Flat finder" section)
 
-`flats/` (admin only, routes `/api/flats/*` from `flats/flats_api.py`, page `/flats` redirects to login without a
-session and gets `FLATS_CSP` = `PAGE_CSP` plus `img-src https:`). Scraped by the hub with plain aiohttp (`Http` in
+`flats/` (routes `/api/flats/*` from `flats/flats_api.py`, page `/flats` gets `FLATS_CSP` = `PAGE_CSP` plus `img-src
+https:`). **Access** (`core/auth.py`): admin always. Config `flats_open_login` (bool, default false) adds a third role
+`flats`, given by `role_for_username` to any other non-empty GitHub login while it is on (re-derived per request, so
+switching it off ends those sessions; the `sessions` CHECK was widened by a one-time table copy, meta
+`sessions_flats_role`). `allowed_paths(role)`: admin None (everything), editor `EDITOR_PATHS` (+ `FLATS_PATHS` while
+open), flats `FLATS_PATHS` (`/flats`, `/api/flats`, `/auth/logout`); outside them APIs get 403 JSON and pages a 302 to
+`home_path(role)`, and the callback clamps `next` the same way. While open, `FLATS_OPEN_PATHS` (`/flats`,
+`/api/flats/options`) need no session; with it off `/flats` still redirects to login. `GET /api/flats/me` ->
+`{username, role}`. Per-user limit `flats_searches_per_hour` (default 6, admin exempt, in memory, 429 with
+`retry_after`); the 409 one-search-at-a-time stays global. Jobs carry their user (lowercased) and another user's job id
+is a 404. Imports are recorded in `flat_imports (source, id, username)`; `search.run(q, progress, user)` includes only
+that user's imports (rows imported before this table have no importer and are no longer shown).
+**Photos**: every parser fills `Listing.images` (https, max 20, `image` = `images[0]`): MagicBricks `allImgPath`,
+NoBroker `photos[].imagesMap.medium`, 99acres `PROPERTY_IMAGES`, SquareYards every `img.squareyards.com` URL in the
+card (one per picture), Housing ld+json `image` string or list. `merge_duplicates` unions twins' images (kept copy's
+first). `flats/photos.py` runs last on the result only: exact-URL dedupe, then a 64-bit `dhash` (Pillow, gray 9x8)
+of photos on the sources' CDNs (`HOSTS`), 2 MB / 10 s / 4 at a time / no redirects / 300 downloads per search; a
+photo within Hamming 6 of a kept one is dropped. Hashes in `flat_image_hash` (hex, forever; a failed download is NULL
+for a day and the photo kept); image bytes never stored. **Offers**: `Listing.offers` `[{source, url, price,
+posted_by, posted_on}]` for the kept copy and every twin, `search.sort_offers` (cheapest first, unknown last), and
+`price_low`/`price_high`; `also_on` stays for older pages. Scraped by the hub with plain aiohttp (`Http` in
 `flats/sources/__init__.py`, every page through `cached_page()`, 6 h cache in `flat_pages`): magicbricks (6-10 s
 between pages; its block page gets one `BLOCK_RETRY_SECONDS` wait, then `Blocked` stops that source for the run),
 nobroker, squareyards. **Imported, never fetched**: 99acres and Housing/Makaan block automated clients; never add a
@@ -112,7 +147,7 @@ Society scoring lives in `flats/society.py`; the sites' own society flags are ig
 **Nearby** (`flats/nearby.py`): Overpass, one POST per <=13x13 block of 0.01 deg cells (at most 6 per search, 2 s
 apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `errors["nearby"]` and `nearby: null`.
 `Listing.geo` is `listing`/`society`/`area` (`search.locate`, after `store.save`, so a stand-in position is never
-stored; society lookups capped at 40 per search and must fall within `radius_km` of the area). **Commute**
+stored; society lookups capped at 40 uncached ones per search (a cached position is always used) and must fall within `radius_km` of the area). **Commute**
 (`flats/commute.py`): `Query.commute` (two offices); localities from Overpass `place=suburb|neighbourhood|quarter`
 inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` per configured
 provider: TomTom (`GET calculateRoute`, `departAt`, 4/s) and Google Routes (`POST

@@ -71,7 +71,7 @@ def parse(items: list[dict], mode: str) -> list[Listing]:
             tenants=[_OCC[o] for o in occ if o in _OCC],
             posted_by=_POSTER.get(x.get("CLASS_LABEL")),
             posted_at=iso_from_ms(x.get("POSTING_DATE")),
-            image=x.get("MEDIUM_PHOTO_URL") or x.get("PHOTO_URL"),
+            image=x.get("MEDIUM_PHOTO_URL") or x.get("PHOTO_URL"), images=x.get("PROPERTY_IMAGES") or [],
             description=desc,
         ))
     return out

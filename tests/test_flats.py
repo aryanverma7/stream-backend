@@ -192,11 +192,20 @@ def test_page_cache_hits_within_six_hours_then_misses():
 
 
 def test_imported_listings_come_back_for_their_mode_only():
-    first = store.save([L(source="acres99", id="9")], "rent", imported=True)
+    first = store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")
     store.save([L(source="acres99", id="9")], "rent")  # a later search keeps the imported flag
     assert first[("acres99", "9")]
-    assert [l.id for l in store.imported_since("rent")] == ["9"]
-    assert store.imported_since("buy") == []
+    assert [l.id for l in store.imported_since("rent", "Aryan")] == ["9"]
+    assert store.imported_since("buy", "aryan") == []
+
+
+def test_imports_belong_to_their_importer():
+    store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")
+    store.save([L(source="acres99", id="8")], "rent", imported_by="guest")
+    store.save([L(source="acres99", id="8")], "rent", imported_by="aryan")  # both imported it: both see it
+    assert sorted(l.id for l in store.imported_since("rent", "aryan")) == ["8", "9"]
+    assert [l.id for l in store.imported_since("rent", "guest")] == ["8"]
+    assert store.imported_since("rent", "nobody") == []
 
 
 # --- Http: one wait after a block, then stop ------------------------------------------------
@@ -304,7 +313,7 @@ def _cookie(user="aryan", role="admin"):
 async def test_search_job_lifecycle(client, monkeypatch):
     gate = asyncio.Event()
 
-    async def fake_run(q, progress):
+    async def fake_run(q, progress, user):
         progress("magicbricks: Baner")
         await gate.wait()
         return {"listings": [], "errors": {}}
@@ -353,7 +362,7 @@ async def test_import_route_saves_and_caps_the_body(client, monkeypatch):
     h = _cookie()
     r = await client.post("/api/flats/import", json={"url": "https://housing.com/x", "html": LD_PAGE}, headers=h)
     assert r.status == 200 and await r.json() == {"source": "housing", "count": 2, "mode": "rent"}
-    assert len(store.imported_since("rent")) == 2
+    assert len(store.imported_since("rent", "aryan")) == 2
     r = await client.post("/api/flats/import", json={"url": "https://housing.com/x", "html": "<p></p>", "mode": "rent"},
                           headers=h)
     assert r.status == 400
@@ -429,24 +438,24 @@ def test_ld_json_non_string_fields_do_not_break_import_or_search():
 
 
 def test_a_bad_stored_row_is_coerced_or_skipped_never_fatal():
-    store.save([L(source="housing", id="a", locality="Baner")], "rent", imported=True)
-    store.save([L(source="housing", id="b")], "rent", imported=True)
+    store.save([L(source="housing", id="a", locality="Baner")], "rent", imported_by="aryan")
+    store.save([L(source="housing", id="b")], "rent", imported_by="aryan")
     c = db.get()
     bad = {**L(source="housing", id="a").to_dict(), "locality": {"x": 1}, "title": 5}
     c.execute("UPDATE flat_listings SET data=? WHERE id='a'", (json.dumps(bad),))
     c.execute("UPDATE flat_listings SET data=? WHERE id='b'", (json.dumps({"nope": 1}),))
-    got = store.imported_since("rent")
+    got = store.imported_since("rent", "aryan")
     assert [(l.id, l.locality, l.title) for l in got] == [("a", None, "5")]
     assert not place(got[0], {"Baner": None}, 3.0) and matches(got[0], Q())
 
 
 def test_a_search_seeing_an_imported_listing_does_not_extend_its_14_days():
-    store.save([L(source="acres99", id="9")], "rent", imported=True)
-    db.get().execute("UPDATE flat_listings SET imported_at='2000-01-01'")
+    store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")
+    db.get().execute("UPDATE flat_imports SET imported_at='2000-01-01'")
     store.save([L(source="acres99", id="9")], "rent")  # a search re-saves it
-    assert store.imported_since("rent") == []
-    store.save([L(source="acres99", id="9")], "rent", imported=True)  # importing again does
-    assert [l.id for l in store.imported_since("rent")] == ["9"]
+    assert store.imported_since("rent", "aryan") == []
+    store.save([L(source="acres99", id="9")], "rent", imported_by="aryan")  # importing again does
+    assert [l.id for l in store.imported_since("rent", "aryan")] == ["9"]
 
 
 @pytest.mark.asyncio

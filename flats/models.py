@@ -172,7 +172,8 @@ class Listing:
     tenants: list[str] = field(default_factory=list)    # rent: who the owner accepts
     posted_by: str | None = None      # "owner" | "agent" | "builder"
     posted_at: str | None = None      # ISO date
-    image: str | None = None
+    image: str | None = None          # the cover: always images[0]
+    images: list[str] = field(default_factory=list)  # the gallery, https only, at most MAX_IMAGES from a site
     description: str = ""
     # filled in by search.py
     area: str | None = None
@@ -181,7 +182,10 @@ class Listing:
     society_verdict: str = ""         # "society" | "likely" | "standalone"
     society_reasons: list[str] = field(default_factory=list)
     unverified: list[str] = field(default_factory=list)  # filters this listing passed only for lack of data
-    also_on: list[dict] = field(default_factory=list)    # same flat on other sites
+    also_on: list[dict] = field(default_factory=list)    # same flat on other sites (older pages read this)
+    offers: list[dict] = field(default_factory=list)     # {source, url, price, posted_by, posted_on}, cheapest first
+    price_low: int | None = None      # over the offers
+    price_high: int | None = None
     first_seen: str | None = None     # when this tool first saw it; today = new since last search
     geo: str | None = None            # where lat/lon came from: "listing" | "society" | "area"
     approx: bool = False              # True when lat/lon is only the area's centre
@@ -216,8 +220,9 @@ class Listing:
         for name in ("amenities", "tenants", "society_reasons", "unverified"):
             v = getattr(self, name)
             setattr(self, name, [x for x in v if isinstance(x, str)] if isinstance(v, list) else [])
-        if not isinstance(self.also_on, list):
-            self.also_on = []
+        for name in ("also_on", "offers"):
+            v = getattr(self, name)
+            setattr(self, name, [x for x in v if isinstance(x, dict)] if isinstance(v, list) else [])
         if self.geo not in ("listing", "society", "area"):
             self.geo = None
         self.approx = self.approx is True
@@ -227,7 +232,9 @@ class Listing:
         if isinstance(self.nearby_score, bool) or not isinstance(self.nearby_score, (int, type(None))):
             self.nearby_score = None
         self.url = https_only(self.url) or ""
-        self.image = https_only(self.image)
+        imgs = [self.image] + (self.images if isinstance(self.images, list) else [])
+        self.images = list(dict.fromkeys(u for u in imgs if https_only(u)))[:MAX_IMAGES]
+        self.image = self.images[0] if self.images else None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -235,7 +242,9 @@ class Listing:
 
 _TEXT = ("source", "id", "mode", "title", "furnishing", "society_name", "project_id", "building_type",
          "locality", "posted_by", "posted_at", "description", "area", "society_verdict", "first_seen")
-_INT = ("price", "bhk", "deposit", "carpet_sqft", "builtup_sqft", "floor", "total_floors", "society_score")
+_INT = ("price", "bhk", "deposit", "carpet_sqft", "builtup_sqft", "floor", "total_floors", "society_score",
+        "price_low", "price_high")
+MAX_IMAGES = 20
 
 
 def to_int(v) -> int | None:

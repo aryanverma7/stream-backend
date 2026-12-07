@@ -1,0 +1,296 @@
+"""Task 068: the flats role, per-site photos without repeats, and a price per site."""
+import asyncio
+import io
+import math
+
+import pytest
+import pytest_asyncio
+from aioresponses import aioresponses
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
+from PIL import Image
+
+from core import auth, db, oauth_state, server
+from core.config import config
+from flats import flats_api, photos, search, store
+from flats.models import Listing
+from flats.search import merge_duplicates
+
+
+@pytest.fixture(autouse=True)
+def _setup(tmp_path, monkeypatch):
+    db.use_path_for_tests(tmp_path / "acc.db")
+    out = tmp_path / "out"
+    (out / "_next").mkdir(parents=True)
+    for name in ("index.html", "flats.html", "admin.html", "editor.html"):
+        (out / name).write_text("<!doctype html><p>hi</p>")
+    monkeypatch.setattr(config, "_data", {"authorized_github_usernames": ["aryan"], "editor_github_username": "cutguy",
+                                          "site_out_dir": str(out), "flats_open_login": True})
+    flats_api.jobs.clear()
+    flats_api.started.clear()
+
+
+@pytest_asyncio.fixture
+async def client():
+    c = TestClient(TestServer(server.build_app()))
+    await c.start_server()
+    yield c
+    await c.close()
+
+
+def H(user):
+    return {"Cookie": f"{auth.SESSION_COOKIE_NAME}={auth.create_session(user, auth.role_for_username(user))}"}
+
+
+async def passthrough(request):
+    return web.Response(text="handler ran")
+
+
+# --- roles -------------------------------------------------------------------------------------
+
+def test_role_mapping_off_and_on(monkeypatch):
+    assert auth.role_for_username("Stranger") == "flats"
+    assert auth.role_for_username("ARYAN") == "admin" and auth.role_for_username("CutGuy") == "editor"
+    assert auth.role_for_username("") is None
+    monkeypatch.setitem(config._data, "flats_open_login", False)
+    assert auth.role_for_username("Stranger") is None
+    monkeypatch.setitem(config._data, "flats_open_login", "true")  # only a real true opens it
+    assert auth.role_for_username("Stranger") is None
+
+
+def test_turning_it_off_ends_flats_sessions(monkeypatch):
+    token = auth.create_session("stranger", "flats")
+    req = make_mocked_request("GET", "/x", headers={"Cookie": f"{auth.SESSION_COOKIE_NAME}={token}"})
+    assert auth.session_for(req)["role"] == "flats"
+    monkeypatch.setitem(config._data, "flats_open_login", False)
+    assert auth.session_for(req) is None
+
+
+def test_old_sessions_table_is_migrated_without_logging_anyone_out():
+    db.get().execute("""CREATE TABLE sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin','editor')), created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
+    db.get().execute("INSERT INTO sessions VALUES (?, 'aryan', 'admin', 0, 9e12)", ("a" * 64,))
+    auth.create_session("stranger", "flats")  # would fail the old CHECK
+    assert db.get().execute("SELECT count(*) FROM sessions").fetchone()[0] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_flats_user_reaches_only_the_flat_finder(client, monkeypatch):
+    monkeypatch.setattr(search, "run", lambda *a: asyncio.sleep(0, {"listings": []}))
+    h = H("stranger")
+    assert (await client.get("/flats", headers=h)).status == 200
+    r = await client.post("/api/flats/search", json={"mode": "rent", "city": "Pune", "areas": ["Baner"]}, headers=h)
+    assert r.status == 202
+    assert await (await client.get("/api/flats/me", headers=h)).json() == {"username": "stranger", "role": "flats"}
+    for path in ("/api/config", "/api/editor/home"):
+        r = await client.get(path, headers=h)
+        assert r.status == 403 and (await r.json())["error"] == "This account can only use the flat finder."
+    for path in ("/admin", "/editor"):
+        r = await client.get(path, headers=h, allow_redirects=False)
+        assert r.status == 302 and r.headers["Location"] == "/flats"
+
+
+@pytest.mark.asyncio
+async def test_the_editor_gains_flats_only_while_open(client, monkeypatch):
+    h = H("cutguy")
+    assert (await client.get("/api/flats/me", headers=h)).status == 200
+    monkeypatch.setitem(config._data, "flats_open_login", False)
+    assert (await client.get("/api/flats/me", headers=h)).status == 403
+
+
+@pytest.mark.asyncio
+async def test_page_and_options_open_without_a_session_only_while_open(client, monkeypatch):
+    assert (await client.get("/flats")).status == 200
+    assert "amenities" in await (await client.get("/api/flats/options")).json()
+    for path in ("/api/flats/me", "/api/flats/search/x"):
+        assert (await client.get(path)).status == 401
+    assert (await client.post("/api/flats/search", json={})).status == 401
+    assert (await client.post("/api/flats/import", json={})).status == 401
+    assert (await client.get("/admin", allow_redirects=False)).status == 302
+    monkeypatch.setitem(config._data, "flats_open_login", False)
+    r = await client.get("/flats", allow_redirects=False)
+    assert r.status == 302 and r.headers["Location"] == "/auth/login?next=/flats"
+    assert (await client.get("/api/flats/options")).status == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("next_path,location", [("/flats", "/flats"), ("/flats#x", "/flats#x"),
+                                                ("/admin", "/flats"), ("/editor", "/flats"), ("/api/config", "/flats")])
+async def test_callback_clamps_a_flats_users_next(next_path, location):
+    req = make_mocked_request("GET", "/auth/callback?code=c&state=st", headers={
+        "Cookie": f"{oauth_state.cookie_name('login')}={oauth_state.seal('login', 'st', next_path)}"})
+    with aioresponses() as m:
+        m.post(auth.GITHUB_TOKEN_URL, payload={"access_token": "t"})
+        m.get(auth.GITHUB_USER_URL, payload={"login": "Stranger"})
+        with pytest.raises(web.HTTPFound) as caught:
+            await auth.handle_callback(req)
+    assert caught.value.location == location
+
+
+# --- per-user limit, job and import ownership ---------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_per_user_limit_with_admin_exempt(client, monkeypatch):
+    monkeypatch.setattr(search, "run", lambda *a: asyncio.sleep(0, {"listings": []}))
+    monkeypatch.setitem(config._data, "flats_searches_per_hour", 2)
+    t = [1000.0]
+    monkeypatch.setattr(flats_api, "clock", lambda: t[0])
+    body = {"mode": "rent", "city": "Pune", "areas": ["Baner"]}
+
+    async def go(h):
+        r = await client.post("/api/flats/search", json=body, headers=h)
+        for j in flats_api.jobs.values():
+            await j["task"]
+        return r
+
+    h = H("stranger")
+    assert (await go(h)).status == 202
+    t[0] += 600
+    assert (await go(h)).status == 202
+    r = await go(h)
+    assert r.status == 429 and (await r.json())["retry_after"] == 3000
+    assert (await go(H("other"))).status == 202  # per user
+    for _ in range(4):
+        assert (await go(H("aryan"))).status == 202  # admin exempt
+    t[0] += 3000
+    assert (await go(h)).status == 202
+
+
+@pytest.mark.asyncio
+async def test_a_job_is_seen_only_by_its_owner_and_searches_its_imports(client, monkeypatch):
+    seen = []
+
+    async def fake_run(q, progress, user):
+        seen.append(user)
+        return {"listings": []}
+
+    monkeypatch.setattr(search, "run", fake_run)
+    r = await client.post("/api/flats/search", json={"mode": "rent", "city": "Pune", "areas": ["Baner"]},
+                          headers=H("Stranger"))
+    jid = (await r.json())["job"]
+    await flats_api.jobs[jid]["task"]
+    assert seen == ["stranger"]
+    assert (await client.get(f"/api/flats/search/{jid}", headers=H("stranger"))).status == 200
+    assert (await client.get(f"/api/flats/search/{jid}", headers=H("aryan"))).status == 404
+    body = await (await client.get(f"/api/flats/search/{jid}", headers=H("stranger"))).json()
+    assert "user" not in body
+
+
+@pytest.mark.asyncio
+async def test_an_import_records_its_importer(client):
+    page = ('<script type="application/ld+json">{"@type":"Apartment","name":"x","url":"https://housing.com/1",'
+            '"numberOfRooms":2,"offers":{"price":30000}}</script>')
+    r = await client.post("/api/flats/import", json={"url": "https://housing.com/rent/x", "html": page},
+                          headers=H("stranger"))
+    assert r.status == 200
+    assert len(store.imported_since("rent", "stranger")) == 1 and store.imported_since("rent", "aryan") == []
+
+
+# --- photos ---------------------------------------------------------------------------------------
+
+def _img(w, h, flip=False):
+    """A smooth picture (so resizing keeps it); flip draws a different one."""
+    f = (lambda u, v: math.sin(u * 7) * math.cos(v * 3)) if not flip else (lambda u, v: math.cos(u * 4 + v * 5))
+    img = Image.new("L", (w, h))
+    img.putdata([int(128 + 120 * f(x / w, y / h)) for y in range(h) for x in range(w)])
+    return img
+
+
+def _png(img):
+    b = io.BytesIO()
+    img.save(b, "PNG")
+    return b.getvalue()
+
+
+def test_dhash_near_for_a_resize_far_for_another_picture():
+    a, big, other = photos.dhash(_img(64, 48)), photos.dhash(_img(256, 192)), photos.dhash(_img(64, 48, flip=True))
+    assert (a ^ big).bit_count() <= photos.NEAR
+    assert (a ^ other).bit_count() > photos.NEAR
+    assert photos.hash_bytes(b"not an image") is None
+
+
+def L(**kw):
+    return Listing(**{"source": "x", "id": "1", "url": "https://x", "mode": "rent", "price": 30000, "bhk": 2, **kw})
+
+
+def test_images_https_only_capped_and_cover_first():
+    l = L(image="https://img.staticmb.com/c.jpg",
+          images=["http://bad", "https://img.staticmb.com/c.jpg", 5] + [f"https://img.staticmb.com/{i}.jpg" for i in range(30)])
+    assert l.images[0] == l.image == "https://img.staticmb.com/c.jpg"
+    assert len(l.images) == 20 and len(set(l.images)) == 20
+    assert L(images=["https://a.squareyards.com/1.jpg"]).image == "https://a.squareyards.com/1.jpg"
+
+
+def test_merge_unions_photos_and_lists_every_offer_cheapest_first():
+    a = L(source="nobroker", id="1", society_name="Welworth Paradise", price=35500, floor=4, posted_by="owner",
+          posted_at="2026-12-01", images=["https://assets.nobroker.in/a.jpg", "https://assets.nobroker.in/s.jpg"])
+    b = L(source="acres99", id="2", society_name="Welworth Paradise", price=35000, floor=4, posted_by="agent",
+          images=["https://imagecdn.99acres.com/b.jpg", "https://assets.nobroker.in/s.jpg"])
+    c = L(source="magicbricks", id="3", society_name="Welworth Paradise", price=None, floor=4)
+    (k,) = merge_duplicates([a, b])
+    assert k.images[:2] == ["https://assets.nobroker.in/a.jpg", "https://assets.nobroker.in/s.jpg"]
+    assert "https://imagecdn.99acres.com/b.jpg" in k.images
+    assert [(o["source"], o["price"], o["posted_by"]) for o in k.offers] == [("acres99", 35000, "agent"),
+                                                                            ("nobroker", 35500, "owner")]
+    assert (k.price_low, k.price_high) == (35000, 35500) and len(k.also_on) == 1
+    (lone,) = merge_duplicates([c])
+    assert lone.offers == [search.offer(c)] and lone.price_low is None
+    got = search.sort_offers([search.offer(c), search.offer(a), search.offer(b)])
+    assert [o["price"] for o in got] == [35000, 35500, None]
+
+
+@pytest.mark.asyncio
+async def test_dedupe_by_url_then_picture_with_cache_cap_and_failures(monkeypatch):
+    pics = {"https://img.staticmb.com/a.jpg": _png(_img(64, 48)),
+            "https://img.staticmb.com/a_big.jpg": _png(_img(256, 192)),
+            "https://img.staticmb.com/b.jpg": _png(_img(64, 48, flip=True))}
+    calls = []
+
+    async def fetch(u):
+        calls.append(u)
+        if u.endswith("broken.jpg"):
+            raise OSError("down")
+        return pics.get(u)
+
+    l = L(images=["https://img.staticmb.com/a.jpg", "https://img.staticmb.com/a_big.jpg",
+                  "https://img.staticmb.com/broken.jpg", "https://img.staticmb.com/b.jpg",
+                  "https://elsewhere.example/x.jpg"])
+    l.images.append("https://img.staticmb.com/a.jpg")  # an exact repeat
+    await photos.dedupe([l], fetch, now=1000.0)
+    assert l.images == ["https://img.staticmb.com/a.jpg", "https://img.staticmb.com/broken.jpg",
+                        "https://img.staticmb.com/b.jpg", "https://elsewhere.example/x.jpg"]
+    assert "https://elsewhere.example/x.jpg" not in calls  # not a source's host: never downloaded
+    assert len(calls) == 4
+    # cached: nothing is downloaded again, the failure is retried after a day
+    calls.clear()
+    l2 = L(images=list(pics))
+    await photos.dedupe([l2], fetch, now=2000.0)
+    assert calls == [] and len(l2.images) == 2
+    l3 = L(images=["https://img.staticmb.com/broken.jpg"])
+    await photos.dedupe([l3], fetch, now=1000.0 + 86401)
+    assert calls == ["https://img.staticmb.com/broken.jpg"] and l3.images == ["https://img.staticmb.com/broken.jpg"]
+    # cap: past it, photos are kept by URL only
+    monkeypatch.setattr(photos, "MAX_DOWNLOADS", 1)
+    calls.clear()
+    l4 = L(images=[f"https://img.staticmb.com/n{i}.jpg" for i in range(3)])
+    await photos.dedupe([l4], fetch, now=5000.0)
+    assert len(calls) == 1 and len(l4.images) == 3
+    assert db.get().execute("SELECT count(*) FROM flat_image_hash WHERE url LIKE '%/n_.jpg'").fetchone()[0] == 1
+
+
+def test_allowed_hosts():
+    assert photos.allowed("https://img.squareyards.com/x.jpg") and photos.allowed("https://assets.nobroker.in/x")
+    assert not photos.allowed("http://img.staticmb.com/x") and not photos.allowed("https://evilstaticmb.com/x")
+
+
+# --- the society geocode cap counts real lookups only -------------------------------------------
+
+@pytest.mark.asyncio
+async def test_society_cap_does_not_skip_cached_positions(monkeypatch):
+    from flats.models import Query
+    monkeypatch.setattr(search, "SOCIETY_LOOKUPS", 0)
+    store.geocode_put("tower one, baner, pune", (18.56, 73.78))
+    l = L(society_name="Tower One", locality="Baner", area="Baner")
+    q = Query(mode="rent", city="Pune", areas=["Baner"])
+    await search.locate(None, [l], {"Baner": (18.559, 73.787)}, q)
+    assert l.geo == "society"

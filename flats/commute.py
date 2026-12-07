@@ -1,7 +1,8 @@
-"""Two-office commute search: driving times from TomTom with typical Wednesday traffic.
+"""Two-office commute search: driving times from TomTom and/or Google Routes with typical
+Wednesday traffic (each provider whose key is set; the longer time is the one filtered and sorted on).
 
 TTT (time to travel) per person = average of login (to the office, departing 09:00 and 10:00) and
-logout (back, departing 16:30 and 17:30): 4 route calls per person per flat, each cached 30 days in
+logout (back, departing 16:30 and 17:30): 4 route calls per person per flat per provider, each cached 30 days in
 flat_routes under rounded coordinates, so flats in one society share them."""
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ CANDIDATES = 12
 
 
 def next_wednesday(now: datetime) -> date:
-    """The Wednesday whose every slot is still ahead (TomTom predicts a future departure from history)."""
+    """The Wednesday whose every slot is still ahead (TomTom and Google predict a future departure from history)."""
     now = now.astimezone(IST)
     days = (2 - now.weekday()) % 7
     if days == 0 and (now.hour, now.minute) >= SLOTS["wed0900"]:

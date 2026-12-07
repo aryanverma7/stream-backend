@@ -61,7 +61,7 @@ def parse(items: list[dict], mode: str) -> list[Listing]:
             amenities=sorted(amen), amenities_known=bool(amen_names),
             tenants=tenants, posted_by=_POSTER.get(x.get("userType")),
             posted_at=(x.get("postDateT") or "")[:10] or None,
-            image=x.get("image"),
+            image=x.get("image"), images=x.get("allImgPath") or [],
             description=" ".join(filter(None, [x.get("dtldesc"), x.get("seoDesc")])),
         ))
     return out

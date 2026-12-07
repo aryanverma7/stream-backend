@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from urllib.parse import urlencode
 
 from flats.models import Listing, Query
@@ -19,6 +20,16 @@ _AMEN = {"LIFT": "lift", "PB": "power_backup", "SECURITY": "security", "GYM": "g
 _TENANT = {"FAMILY": ["family"], "BACHELOR": ["bachelor_male", "bachelor_female"],
            "BACHELOR_MALE": ["bachelor_male"], "BACHELOR_FEMALE": ["bachelor_female"],
            "ANYONE": ["family", "bachelor_male", "bachelor_female"], "COMPANY": []}
+
+
+def _photos(photos) -> list[str]:
+    """Gallery file names -> URLs, as thumbnailImage spells them: /images/<id before the first _>/<file>."""
+    out = []
+    for p in photos if isinstance(photos, list) else []:
+        m = (p.get("imagesMap") or {}).get("medium") if isinstance(p, dict) else None
+        if isinstance(m, str) and re.fullmatch(r"[\w.-]+", m):
+            out.append(f"{BASE.replace('www.', 'assets.')}/images/{m.split('_')[0]}/{m}")
+    return out
 
 
 def parse(items: list[dict], mode: str) -> list[Listing]:
@@ -55,7 +66,7 @@ def parse(items: list[dict], mode: str) -> list[Listing]:
             tenants=_TENANT.get(x.get("leaseType") or "", []),
             posted_by="owner",  # NoBroker is owner-listed by design (a builder sometimes posts as owner)
             posted_at=iso_from_ms(x.get("lastUpdateDate") or x.get("activationDate")),
-            image=x.get("thumbnailImage"),
+            image=x.get("thumbnailImage"), images=_photos(x.get("photos")),
             description=" ".join(filter(None, [x.get("description"), x.get("ownerDescription")])),
         ))
     return out
