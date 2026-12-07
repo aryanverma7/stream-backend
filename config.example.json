@@ -178,5 +178,6 @@
   "flats_route_budget": 1200,
   "flats_open_login": false,
   "flats_searches_per_hour": 6,
-  "flats_others_routes_per_day": 0
+  "flats_others_routes_per_day": 0,
+  "flats_mem_max_members": 4
 }

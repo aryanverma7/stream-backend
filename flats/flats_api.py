@@ -18,7 +18,7 @@ from aiohttp import web
 from core import auth, db
 from core.config import config
 from core.logger import get_logger
-from flats import commute, imports, search, store
+from flats import commute, household, imports, search, store
 from flats.models import AMENITIES, FURNISHING, IMPORTED, NEARBY, SCRAPED, TRAVEL_MODES, Query
 
 log = get_logger("flats")
@@ -71,9 +71,10 @@ def routes_left_today() -> int:
     return _int("flats_others_routes_per_day", 0, 0) - int(db.meta_get(_routes_key(), "0"))
 
 
-def _spend_routes(n: int) -> None:
+def _spend_routes(n: int, key: str) -> None:
+    """key: the day the search started, so one running past midnight is charged to that day."""
     if n:
-        db.meta_set(_routes_key(), str(int(db.meta_get(_routes_key(), "0")) + n))
+        db.meta_set(key, str(int(db.meta_get(key, "0")) + n))
 
 
 def _refused():  # auth.py already refuses these; never act for nobody
@@ -127,9 +128,11 @@ async def start(request):
         jobs.pop(next(k for k, j in jobs.items() if j["status"] != "running"))
     jid = uuid.uuid4().hex[:12]
     job = jobs[jid] = {"status": "running", "progress": [], "result": None, "error": None, "user": name,
-                       "admin": admin}
+                       "admin": admin, "show_hidden": q.show_hidden}
     if not admin:
         started[name].append(clock())
+
+    day_key = _routes_key()
 
     async def go():
         spent = [0]
@@ -140,7 +143,7 @@ async def start(request):
             job.update(status="failed", error=f"{type(e).__name__}: {e}")
         finally:
             if not admin:
-                _spend_routes(spent[0])
+                _spend_routes(spent[0], day_key)
 
     job["task"] = asyncio.create_task(go())
     return web.json_response({"job": jid}, status=202)
@@ -150,7 +153,11 @@ async def status(request):
     job, s = jobs.get(request.match_info["id"]), auth.session_for(request)
     if not job or s is None or job["user"] != s["username"].lower():  # someone else's search is not found
         return web.json_response({"error": "No such search"}, status=404)
-    return web.json_response({k: v for k, v in job.items() if k not in ("task", "user", "admin")})
+    out = {k: v for k, v in job.items() if k not in ("task", "user", "admin", "show_hidden")}
+    if job["result"]:  # the household's view, worked out on every poll so a mark or an undo shows at once
+        out["result"] = {**job["result"], "listings": household.annotate(
+            job["result"].get("listings", []), job["user"], job.get("show_hidden", False))}
+    return web.json_response(out)
 
 
 async def import_page(request):

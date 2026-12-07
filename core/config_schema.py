@@ -181,6 +181,7 @@ _ROWS = {
     "flats_searches_per_hour": (_FF, "number", "Searches per hour per person", "How many searches one signed-in person may start in an hour. You are not limited.", {"min": 1}),
     "flats_route_budget": (_FF, "number", "Route requests per search", "Most route requests (TomTom and Google together) one commute search may make; flats past it are left out and the result says how many.", {"min": 1, "max": 2500}),
     "flats_others_routes_per_day": (_FF, "number", "Route requests per day for others", "Route requests (TomTom and Google together) everyone but you may spend on commute searches in one day, shared between them. 0 = only you can search by commute.", {"min": 0}),
+    "flats_mem_max_members": (_FF, "number", "People per household", "Most people (owner included) in one flat-hunt household. Every member uses the owner's site sign-ins. At most 6.", {"min": 1, "max": 6}),
     "discord_live_youtube_wait_seconds": (_DL, "number", "YouTube wait", "How long to wait for a YouTube broadcast before posting.", {"unit": "seconds", "min": 0}),
 }
 
@@ -286,7 +287,7 @@ _RULES = {
         "flats_others_routes_per_day")},
     **{k: _INT1 for k in (
         "roulette_trigger_cost", "ocr_workers", "spotify_max_track_seconds", "spotify_queue_preview_count",
-        "break_default_minutes", "flats_route_budget", "flats_searches_per_hour", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},
+        "break_default_minutes", "flats_route_budget", "flats_searches_per_hour", "flats_mem_max_members", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},
     **{k: {"integer": True} for k in ("bet_window_seconds", "dare_max_length", "dare_decision_seconds")},
     # Sent as HTTP headers or OAuth form values exactly as saved.
     **{k: _CREDENTIAL for k in (

@@ -1,0 +1,552 @@
+"""Task 069: households (mems), site sign-ins through connectors, contact reveal, crowd votes, shared lists, undo.
+No network: aioresponses replies shaped after .duo/tasks/069/endpoints.md, or a fake connector."""
+import asyncio
+import json
+import logging
+import re
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+from aioresponses import aioresponses
+from aiohttp.test_utils import TestClient, TestServer
+
+from core import auth, db, server
+from core.config import config
+from flats import blocks, connectors, flats_api, household as hh, mem, mem_api, store
+from flats.connectors import LoginError, Refused, RevealError, acres99, magicbricks as mbc, nobroker as nbc
+from flats.models import Listing
+
+NB = "https://www.nobroker.in"
+SECRET = "sekrit-session-value"
+
+
+@pytest.fixture(autouse=True)
+def _setup(tmp_path, monkeypatch):
+    db.use_path_for_tests(tmp_path / "mem.db")
+    monkeypatch.setattr(config, "_data", {"authorized_github_usernames": ["aryan"], "flats_open_login": True})
+
+    async def no_sleep(_):
+        return None
+    monkeypatch.setattr(connectors, "sleep", no_sleep)
+    connectors._last.clear()
+    for d in (flats_api.jobs, mem_api._reveals, mem_api._logins, hh._undo):
+        d.clear()
+    mem_api._revealing.clear()
+
+
+@pytest_asyncio.fixture
+async def client():
+    c = TestClient(TestServer(server.build_app()))
+    await c.start_server()
+    yield c
+    await c.close()
+
+
+def H(user):
+    return {"Cookie": f"{auth.SESSION_COOKIE_NAME}={auth.create_session(user, auth.role_for_username(user))}"}
+
+
+def L(source="nobroker", id="p1", **kw):
+    return Listing(source=source, id=id, url=f"https://x/{id}", mode="rent", price=30000, bhk=2, **kw)
+
+
+# --- connectors ----------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_nobroker_login_otp_then_signed_in_and_wrong_codes():
+    with aioresponses() as m:
+        m.post(re.compile(r".*/api/v3/account/otp/send.*"), payload={"status": 200, "message": "OTP sent"})
+        st = await nbc.start_login("9876543210")
+        assert st["ask"] == "otp" and st["captcha_image"] is None and st["state"]["jar"]["phone"] == "9876543210"
+        m.post(f"{NB}/api/v3/account/otp/validate", payload={"data": {"statusCode": 10001}})
+        m.post(f"{NB}/api/v3/account/otp/validate", payload={"data": {"statusCode": 10001}})
+        st2 = await nbc.continue_login(st["state"], "0000")
+        assert st2["ask"] == "otp" and st2["state"]["tries"] == 1
+        st3 = await nbc.continue_login(st2["state"], "1111")
+        assert st3["state"]["tries"] == 2
+        m.post(f"{NB}/api/v3/account/otp/validate", payload={"data": {"statusCode": 10001}})
+        with pytest.raises(LoginError):
+            await nbc.continue_login(st3["state"], "2222")
+        m.post(f"{NB}/api/v3/account/otp/validate", payload={"data": {"statusCode": 10003}})
+        done = await nbc.continue_login(st["state"], "1234")
+        assert done["ask"] is None and "cookies" in done["state"]["jar"]
+
+
+@pytest.mark.asyncio
+async def test_nobroker_refusals_are_refused_never_solved():
+    with aioresponses() as m:
+        m.post(re.compile(r".*/otp/send.*"), status=403, body="nope")
+        with pytest.raises(Refused, match="403"):
+            await nbc.start_login("9876543210")
+        m.post(re.compile(r".*/otp/send.*"), payload={"error": "captcha required", "captchaRequired": True})
+        with pytest.raises(Refused, match="captcha"):
+            await nbc.start_login("9876543210")
+        m.post(re.compile(r".*/otp/send.*"), status=200, body="<html>Just a moment...</html>")
+        with pytest.raises(Refused, match="challenge"):
+            await nbc.start_login("9876543210")
+
+
+@pytest.mark.asyncio
+async def test_magicbricks_captcha_is_shown_as_a_data_url_then_otp_then_signed_in():
+    page = '<form><img id="cap" src="/userauth/captcha?x=1" alt=""></form>'
+    with aioresponses() as m:
+        m.get("https://accounts.magicbricks.com/userauth/login", body=page)
+        m.get("https://accounts.magicbricks.com/userauth/captcha?x=1", body=b"\x89PNG", content_type="image/png")
+        st = await mbc.start_login("9876543210")
+        assert st["ask"] == "captcha" and st["captcha_image"] == "data:image/png;base64,iVBORw=="
+        m.post("https://accounts.magicbricks.com/userauth/api/validate-mobile",
+               payload={"maskedMobile": "98xxxx10", "key": "K1", "token": "T1", "otpTimerValue": 30})
+        st2 = await mbc.continue_login(st["state"], "ab12")
+        assert st2["ask"] == "otp" and st2["state"]["key"] == "K1"
+        m.post("https://accounts.magicbricks.com/userauth/api/verify-login-otp", payload={"token": "T2"})
+        m.post("https://accounts.magicbricks.com/userauth/loginuser", body="ok")
+        # aioresponses does not fill the jar from Set-Cookie: the session cookie stands in as already set
+        state = {**st2["state"], "jar": {**st2["state"]["jar"],
+                                         "cookies": [["userUniqToken", SECRET, "magicbricks.com", "/"]]}}
+        done = await mbc.continue_login(state, "1234")
+        assert done["ask"] is None and ["userUniqToken", SECRET, "magicbricks.com", "/"] in done["state"]["jar"]["cookies"]
+
+
+@pytest.mark.asyncio
+async def test_magicbricks_wrong_captcha_shows_a_new_one():
+    with aioresponses() as m:
+        m.post("https://accounts.magicbricks.com/userauth/api/validate-mobile", payload={"status": "CAPTCHA_ERROR"})
+        m.get("https://accounts.magicbricks.com/userauth/login", body='<img src="captcha.jpg">')
+        m.get("https://accounts.magicbricks.com/userauth/captcha.jpg", body=b"j", content_type="image/jpeg")
+        st = await mbc.continue_login({"jar": {"phone": "9876543210"}, "stage": "captcha", "tries": 0}, "zz")
+        assert st["ask"] == "captcha" and st["captcha_image"].startswith("data:image/jpeg;base64,")
+
+
+@pytest.mark.asyncio
+async def test_nobroker_reveal_sent_paywall_needs_otp_and_blocked():
+    l = L(site_ref={"propertyId": "p1", "ownerName": "Ravi"})
+    jar = {"phone": "9876543210", "cookies": []}
+    contact_url = re.compile(r".*/api/v3/activity/contact/p1\?.*")
+    with aioresponses() as m:
+        m.get(contact_url, payload={"data": {"sent": "Y", "message": "SENT"}})
+        m.get(f"{NB}/api/v3/user/contacted/p1", payload={"data": {"owner_phone": "9123456789"}})
+        assert await nbc.reveal(jar, l) == {"name": "Ravi", "phone": "9123456789", "said_role": "owner",
+                                            "virtual": False}
+        for msg, kind in (("NO_PLAN", "paywall"), ("PHONE_NOTVERIFIED", "needs_otp"), ("requested", "pending")):
+            m.get(contact_url, payload={"data": {"sent": "N", "message": msg}})
+            with pytest.raises(RevealError) as e:
+                await nbc.reveal(jar, l)
+            assert e.value.kind == kind
+        m.get(contact_url, status=429)
+        with pytest.raises(Refused):
+            await nbc.reveal(jar, l)
+
+
+@pytest.mark.asyncio
+async def test_magicbricks_reveal_real_and_virtual_numbers_and_no_fingerprint():
+    l = L("magicbricks", "m1", site_ref={"encId": "E", "oid": "O", "userType": "I", "oname": "Seema"})
+    jar = {"phone": "9876543210", "cookies": [["userUniqToken", SECRET, "magicbricks.com", "/"]]}
+    with aioresponses() as m:
+        m.post("https://www.magicbricks.com/mbcontact/initiateContact", payload={"status": "SUCCESS"})
+        m.post("https://www.magicbricks.com/mbcontact/getTotalContactBT", payload={"data": {"virtualNumber": "08012345678"}})
+        ct = await mbc.reveal(jar, l)
+        assert ct == {"name": "Seema", "phone": "08012345678", "said_role": "owner", "virtual": True}
+        sent = [c for k, calls in m.requests.items() for c in calls if "initiateContact" in str(k[1])][0]
+        assert not any("finger" in k.lower() or "visitor" in k.lower() for k in sent.kwargs["json"])
+        m.post("https://www.magicbricks.com/mbcontact/initiateContact", payload={"status": "SUCCESS"})
+        m.post("https://www.magicbricks.com/mbcontact/getTotalContactBT", payload={"mobileNumber": "+91 9988776655"})
+        assert (await mbc.reveal(jar, l))["virtual"] is False
+        m.post("https://www.magicbricks.com/mbcontact/initiateContact", payload={"status": "SUCCESS"})
+        m.post("https://www.magicbricks.com/mbcontact/getTotalContactBT",
+               payload={"contactLimit": {"hasFreeContactsRemaining": False, "isPrimeSubscribedUser": False}})
+        with pytest.raises(RevealError) as e:
+            await mbc.reveal(jar, l)
+        assert e.value.kind == "paywall"
+    with pytest.raises(RevealError) as e:  # no session cookie: signed out, the site is never asked
+        await mbc.reveal({"phone": "1", "cookies": []}, l)
+    assert e.value.kind == "signed_out"
+
+
+@pytest.mark.asyncio
+async def test_99acres_refuses_the_hub():
+    with aioresponses() as m:
+        m.get("https://www.99acres.com/login", status=403)
+        with pytest.raises(Refused, match="refuses the hub"):
+            await acres99.start_login("9876543210")
+
+
+# --- the mem -----------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_mem_create_members_roles_and_limits(client, monkeypatch):
+    r = await client.post("/api/flats/mem", json={"name": "Flat hunt"}, headers=H("aryan"))
+    body = await r.json()
+    assert r.status == 201 and body["mem"]["owner"] == "aryan" and "owner's site sign-ins" in body["mem"]["notice"]
+    assert (await client.post("/api/flats/mem", json={"name": "Two"}, headers=H("aryan"))).status == 409
+    assert (await client.post("/api/flats/mem/members", json={"username": "Roomie"}, headers=H("aryan"))).status == 200
+    assert (await client.post("/api/flats/mem", json={"name": "Mine"}, headers=H("roomie"))).status == 409  # one mem
+    # a contributor cannot manage
+    assert (await client.post("/api/flats/mem/members", json={"username": "x"}, headers=H("roomie"))).status == 403
+    assert (await client.delete("/api/flats/mem", headers=H("roomie"))).status == 403
+    assert (await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
+                              headers=H("roomie"))).status == 403
+    assert (await client.post("/api/flats/mem/members", json={"username": "bad name!"},
+                              headers=H("aryan"))).status == 400
+    monkeypatch.setitem(config._data, "flats_mem_max_members", 99)  # clamped to the hard ceiling of 6
+    assert mem.max_members() == 6
+    monkeypatch.setitem(config._data, "flats_mem_max_members", 2)
+    assert (await client.post("/api/flats/mem/members", json={"username": "third"}, headers=H("aryan"))).status == 409
+    r = await client.delete("/api/flats/mem/members/roomie", headers=H("aryan"))
+    assert [m["username"] for m in (await r.json())["mem"]["members"]] == ["aryan"]
+    assert (await (await client.get("/api/flats/mem", headers=H("roomie"))).json())["mem"] is None
+
+
+@pytest.mark.asyncio
+async def test_delete_mem_removes_jars(client):
+    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
+    mid = mem.real_mem("aryan")["id"]
+    mem.set_site(mid, "nobroker", jar={"cookies": [["s", SECRET, "nobroker.in", "/"]]}, status="connected")
+    assert (await client.delete("/api/flats/mem", headers=H("aryan"))).status == 200
+    assert db.get().execute("SELECT count(*) FROM flat_mem_sites").fetchone()[0] == 0
+    assert mem.membership("aryan") is None
+
+
+@pytest.mark.asyncio
+async def test_personal_lists_join_the_household_on_add(client):
+    hh.mark("roomie", "nobroker", "p1", "like")  # makes roomie a personal mem
+    assert (await (await client.get("/api/flats/mem", headers=H("roomie"))).json())["mem"] is None
+    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
+    assert (await client.post("/api/flats/mem/members", json={"username": "roomie"}, headers=H("aryan"))).status == 200
+    assert hh.household(mem.real_mem("aryan")["id"], "aryan", [("nobroker", "p1")])["likes"] == 1
+
+
+# --- sign-in through the routes ----------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_login_flow_over_the_api_never_shows_the_jar(client, caplog):
+    caplog.set_level(logging.DEBUG)
+    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
+    seen = []
+    with aioresponses(passthrough=["http://127.0.0.1"]) as m:
+        m.post(re.compile(r".*/otp/send.*"), payload={"status": 200})
+        r = await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "+91 98765 43210"},
+                              headers=H("aryan"))
+        step = await r.json()
+        seen.append(json.dumps(step))
+        assert r.status == 200 and step["ask"] == "otp" and "state" not in step
+        mid = mem.real_mem("aryan")["id"]
+        # the session cookie the site would have set (aioresponses does not fill jars)
+        st = mem.login_get(step["login_id"], mid, "nobroker")
+        st["jar"]["cookies"] = [["nbsession", SECRET, "nobroker.in", "/"]]
+        mem.login_put(step["login_id"], mid, "nobroker", st)
+        m.post(f"{NB}/api/v3/account/otp/validate", payload={"data": {"statusCode": 10003}})
+        m.get(f"{NB}/api/v3/user/info", payload={"data": {"isLoggedIn": True, "isActivePlan": True}})
+        r = await client.post(f"/api/flats/mem/sites/nobroker/login/{step['login_id']}", json={"answer": "1234"},
+                              headers=H("aryan"))
+        seen.append(await r.text())
+        assert r.status == 200 and (await r.json())["ask"] is None
+    r = await client.get("/api/flats/mem/sites", headers=H("aryan"))
+    seen.append(await r.text())
+    nb = next(s for s in (await r.json())["sites"] if s["site"] == "nobroker")
+    assert nb == {"site": "nobroker", "status": "connected", "detail": None, "phone_last4": "3210",
+                  "plan": "active plan", "retry_after": None}
+    seen.append(await (await client.get("/api/flats/mem", headers=H("aryan"))).text())
+    assert SECRET in mem.site_row(mid, "nobroker")["jar"]
+    assert not any(SECRET in s for s in seen) and SECRET not in caplog.text
+    assert (await client.post(f"/api/flats/mem/sites/nobroker/login/{step['login_id']}", json={"answer": "1"},
+                              headers=H("aryan"))).status == 404  # a finished login is gone
+
+
+@pytest.mark.asyncio
+async def test_login_refusal_pauses_the_site_and_owner_retry_clears_it(client):
+    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
+    with aioresponses(passthrough=["http://127.0.0.1"]) as m:
+        m.post(re.compile(r".*/otp/send.*"), status=403)
+        r = await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"}, headers=H("aryan"))
+        assert r.status == 409 and 1700 < (await r.json())["retry_after"] <= 1801
+        # paused: refused without asking the site (nothing is mocked, so a request would fail the test)
+        r = await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"}, headers=H("aryan"))
+        assert r.status == 429
+    sites = (await (await client.get("/api/flats/mem/sites", headers=H("aryan"))).json())["sites"]
+    assert next(s for s in sites if s["site"] == "nobroker")["status"] == "blocked"
+    assert (await client.post("/api/flats/mem/sites/nobroker/retry", headers=H("aryan"))).status == 200
+    with aioresponses(passthrough=["http://127.0.0.1"]) as m:
+        m.post(re.compile(r".*/otp/send.*"), payload={"status": 200})
+        r = await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"}, headers=H("aryan"))
+        assert r.status == 200
+
+
+@pytest.mark.asyncio
+async def test_five_login_starts_per_mem_per_hour(client, monkeypatch):
+    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
+
+    async def start_login(phone):
+        return connectors.step("otp", "code", {"jar": {"phone": phone}})
+    monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(start_login=start_login))
+    codes = [(await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
+                                headers=H("aryan"))).status for _ in range(6)]
+    assert codes == [200] * 5 + [429]
+
+
+def test_retry_after_doubles_caps_and_clears_on_success():
+    assert blocks.refused("k", "x", now=0) == 1800
+    assert blocks.refused("k", "x", now=0) == 3600
+    for _ in range(10):
+        last = blocks.refused("k", "x", now=0)
+    assert last == 86400
+    assert blocks.wait("k", now=100) is not None and blocks.wait("k", now=90000) is None
+    blocks.clear_wait("k")
+    assert blocks.wait("k", now=0) is None and blocks.refused("k", now=0) == 86400  # the count stays
+    blocks.ok("k")
+    assert blocks.refused("k", now=0) == 1800
+
+
+# --- reveal ------------------------------------------------------------------------------------
+
+class FakeSite:
+    def __init__(self, result):
+        self.calls, self.result = 0, result
+
+    async def reveal(self, jar, listing):
+        self.calls += 1
+        jar["cookies"] = [["s", "fresh", "nobroker.in", "/"]]
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def connected(owner="aryan", site="nobroker", *members):
+    mid = mem.real_mem(owner)["id"] if mem.real_mem(owner) else mem.create(owner, "Hunt")
+    for u in members:
+        mem.add_member(owner, u)
+    mem.set_site(mid, site, jar={"cookies": [["s", SECRET, "nobroker.in", "/"]], "phone": "9876543210"},
+                 status="connected")
+    return mid
+
+
+def job_with(user, *listings):
+    flats_api.jobs[user] = {"status": "done", "progress": [], "error": None, "user": user, "admin": False,
+                            "show_hidden": False, "result": {"listings": [l.to_dict() for l in listings]}}
+
+
+@pytest.mark.asyncio
+async def test_reveal_needs_a_mem(client):
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("loner"))
+    assert r.status == 403 and (await r.json())["error"] == "Join or create a membership first"
+    assert (await client.get("/api/flats/contacts", headers=H("loner"))).status == 403
+
+
+@pytest.mark.asyncio
+async def test_reveal_once_per_mem_and_one_at_a_time(client, monkeypatch):
+    mid = connected("aryan", "nobroker", "roomie")
+    job_with("aryan", L(society_name="Green Acres", site_ref={"propertyId": "p1"}))
+    fake = FakeSite({"name": "Ravi", "phone": "9123456789", "said_role": "owner", "virtual": False})
+    monkeypatch.setattr(connectors, "get", lambda site: fake)
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
+    ct = (await r.json())["contact"]
+    assert r.status == 200 and ct["phone"] == "+919123456789" and ct["votes"] == {"owner": 0, "broker": 0, "unsure": 0}
+    # the contributor sees it, and it costs no second unlock
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("roomie"))
+    assert r.status == 200 and fake.calls == 1
+    assert json.loads(mem.site_row(mid, "nobroker")["jar"])["cookies"][0][1] == "fresh"  # refreshed cookies kept
+    book = await (await client.get("/api/flats/contacts", headers=H("roomie"))).json()
+    assert [c["listing_id"] for c in book["contacts"]] == ["p1"]
+    assert book["pending_votes"] == []  # roomie did not reveal it
+    assert len((await (await client.get("/api/flats/contacts", headers=H("aryan"))).json())["pending_votes"]) == 1
+    mem_api._revealing.add(mid)
+    job_with("aryan", L(id="p2", site_ref={"propertyId": "p2"}))
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p2"}, headers=H("aryan"))
+    assert r.status == 409 and fake.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_reveal_errors_and_refusal(client, monkeypatch):
+    mid = connected()
+    job_with("aryan", L(site_ref={"propertyId": "p1"}))
+    monkeypatch.setattr(connectors, "get", lambda site: FakeSite(RevealError("paywall", "Buy a plan")))
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
+    assert r.status == 409 and (await r.json())["kind"] == "paywall"
+    monkeypatch.setattr(connectors, "get", lambda site: FakeSite(Refused("403 from /api/v3/activity/contact/p1")))
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
+    assert r.status == 409 and (await r.json())["retry_after"] > 0
+    assert mem.site_row(mid, "nobroker")["status"] == "blocked"
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
+    assert r.status == 429  # paused until retry_after
+    blocks.clear_wait(f"mem:{mid}:nobroker")
+    monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789",
+                                                                  "said_role": "owner"}))
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
+    assert r.status == 200 and mem.site_row(mid, "nobroker")["status"] == "connected"
+    assert blocks.until(f"mem:{mid}:nobroker") is None  # success resets the doubling
+
+
+@pytest.mark.asyncio
+async def test_ten_reveals_an_hour_admin_exempt(client, monkeypatch):
+    connected("boss")
+    mem.add_member("boss", "roomie")
+    job_with("roomie", *[L(id=f"p{i}", site_ref={"propertyId": f"p{i}"}) for i in range(11)])
+    monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789"}))
+    codes = [(await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": f"p{i}"},
+                                headers=H("roomie"))).status for i in range(11)]
+    assert codes == [200] * 10 + [429]
+
+
+# --- votes -------------------------------------------------------------------------------------
+
+def reveal_row(mid, lid, phone, place, by="aryan", said="owner"):
+    hh.contact_put(mid, "nobroker", lid, {"name": "X", "phone": phone, "said_role": said}, place, by)
+
+
+@pytest.mark.asyncio
+async def test_votes_replace_tally_pending_broker_and_mismatch(client):
+    a = connected("aryan", "nobroker", "roomie")
+    b = connected("other")
+    reveal_row(a, "p1", "9123456789", "Green Acres")
+    v = lambda who, verdict, phone="+91 91234 56789": client.post(  # noqa: E731
+        "/api/flats/votes", json={"phone": phone, "verdict": verdict, "source": "nobroker", "listing_id": "p1"},
+        headers=H(who))
+    assert (await (await v("aryan", "owner")).json())["votes"] == {"owner": 1, "broker": 0, "unsure": 0}
+    assert (await (await v("aryan", "broker")).json())["votes"] == {"owner": 0, "broker": 1, "unsure": 0}  # replaced
+    await v("roomie", "broker")
+    assert (await v("other", "owner")).status == 404  # not a number their household has
+    assert (await v("aryan", "maybe")).status == 400
+    book = await (await client.get("/api/flats/contacts", headers=H("aryan"))).json()
+    c = book["contacts"][0]
+    assert c["votes"]["broker"] == 2 and c["mismatch"] is True and c["likely_broker"] is False
+    assert book["pending_votes"] == []
+    # seen by other households on three different societies
+    reveal_row(b, "q1", "9123456789", "Palm Court", by="other")
+    reveal_row(b, "q2", "9123456789", "Lake View", by="other")
+    assert hh.likely_broker(hh.phone_hash("9123456789"))
+    other_book = await (await client.get("/api/flats/contacts", headers=H("other"))).json()
+    assert {c["listing_id"] for c in other_book["contacts"]} == {"q1", "q2"}  # never p1
+    assert len(other_book["pending_votes"]) == 2
+    raw = db.get().execute("SELECT * FROM flat_votes").fetchall()
+    assert all("9123456789" not in json.dumps(dict(r)) for r in raw)  # votes are keyed by a hash
+
+
+@pytest.mark.asyncio
+async def test_search_results_carry_the_households_contact_only(client):
+    a = connected("aryan")
+    reveal_row(a, "p1", "9123456789", "x")
+    job_with("aryan", L(site_ref={"propertyId": "p1"}))
+    job_with("stranger", L(site_ref={"propertyId": "p1"}))
+    r = await (await client.get("/api/flats/search/aryan?x", headers=H("aryan"))).json()
+    assert r["result"]["listings"] == []  # revealed: hidden from new searches
+    flats_api.jobs["aryan"]["show_hidden"] = True
+    r = await (await client.get("/api/flats/search/aryan", headers=H("aryan"))).json()
+    l = r["result"]["listings"][0]
+    assert l["contact"]["phone"] == "+919123456789" and l["hidden"] is True and "site_ref" not in l
+    r = await (await client.get("/api/flats/search/stranger", headers=H("stranger"))).json()
+    assert r["result"]["listings"][0]["contact"] is None and "9123456789" not in json.dumps(r)
+
+
+# --- household lists, hiding and undo ---------------------------------------------------------
+
+def twin():
+    """One flat on two sites, as merge_duplicates leaves it."""
+    l = L(site_ref={"propertyId": "p1"})
+    l.offers = [{"source": "nobroker", "id": "p1", "price": 30000, "site_ref": {"propertyId": "p1"}},
+                {"source": "magicbricks", "id": "m1", "price": 31000, "site_ref": {"encId": "E"}}]
+    return l
+
+
+async def results(client, user="aryan", show_hidden=False):
+    flats_api.jobs[user]["show_hidden"] = show_hidden
+    return (await (await client.get(f"/api/flats/search/{user}", headers=H(user))).json())["result"]["listings"]
+
+
+@pytest.mark.asyncio
+async def test_hide_rules_counts_and_show_hidden(client):
+    connected("aryan", "nobroker", "roomie")
+    job_with("aryan", twin(), L(id="p2"), L(id="p3"))
+    post = lambda path, who, **b: client.post(f"/api/flats/{path}", json=b, headers=H(who))  # noqa: E731
+    await post("marks", "aryan", source="nobroker", id="p1", kind="like")
+    await post("marks", "roomie", source="magicbricks", id="m1", kind="dislike")  # same flat, other site
+    await post("viewed", "roomie", source="nobroker", id="p1")
+    got = {l["id"]: l for l in await results(client)}
+    assert got["p1"]["household"] == {"likes": 1, "dislikes": 1, "my_mark": "like", "viewed_by": ["roomie"],
+                                      "called": False}
+    assert all("site_ref" not in o for o in got["p1"]["offers"])
+    await post("marks", "aryan", source="nobroker", id="p1", kind="clear")
+    assert "p1" not in {l["id"] for l in await results(client)}  # dislikes > likes
+    await post("called", "roomie", source="nobroker", id="p2")
+    assert {l["id"] for l in await results(client)} == {"p3"}
+    shown = {l["id"]: l["hidden"] for l in await results(client, show_hidden=True)}
+    assert shown == {"p1": True, "p2": True, "p3": False}
+
+
+@pytest.mark.asyncio
+async def test_lists_per_kind_and_personal_lists(client):
+    job_with("solo", L(id="p1", title="Nice flat"), L(id="p2"))
+    post = lambda path, **b: client.post(f"/api/flats/{path}", json=b, headers=H("solo"))  # noqa: E731
+    await post("marks", source="nobroker", id="p1", kind="like")
+    await post("marks", source="nobroker", id="p2", kind="dislike")
+    await post("viewed", source="nobroker", id="p2")
+    await post("called", source="nobroker", id="p1")
+    get = lambda kind: client.get(f"/api/flats/lists?kind={kind}", headers=H("solo"))  # noqa: E731
+    liked = (await (await get("liked")).json())["listings"]
+    assert [l["id"] for l in liked] == ["p1"] and liked[0]["title"] == "Nice flat" and "site_ref" not in liked[0]
+    assert [l["id"] for l in (await (await get("disliked")).json())["listings"]] == ["p2"]
+    assert [l["id"] for l in (await (await get("viewed")).json())["listings"]] == ["p2"]
+    assert [l["id"] for l in (await (await get("called")).json())["listings"]] == ["p1"]
+    assert (await get("nope")).status == 400
+    assert (await (await client.get("/api/flats/mem", headers=H("solo"))).json())["mem"] is None  # personal: no mem
+
+
+@pytest.mark.asyncio
+async def test_undo_restores_a_replaced_mark_once_and_expires(client, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(hh, "clock", lambda: now[0])
+    post = lambda path, who="solo", **b: client.post(f"/api/flats/{path}", json=b, headers=H(who))  # noqa: E731
+    await post("marks", source="nobroker", id="p1", kind="like")
+    tok = (await (await post("marks", source="nobroker", id="p1", kind="dislike")).json())["undo_token"]
+    assert (await post("undo", "intruder", undo_token=tok)).status == 410  # per user
+    assert (await post("undo", undo_token=tok)).status == 200
+    mid = mem.membership("solo")["id"]
+    assert hh.household(mid, "solo", [("nobroker", "p1")])["my_mark"] == "like"
+    assert (await post("undo", undo_token=tok)).status == 410  # single use
+    tok = (await (await post("called", source="nobroker", id="p1")).json())["undo_token"]
+    now[0] += 11
+    assert (await post("undo", undo_token=tok)).status == 410
+    assert hh.household(mid, "solo", [("nobroker", "p1")])["called"] is True
+    tok = (await (await post("viewed", source="nobroker", id="p1")).json())["undo_token"]
+    assert (await post("undo", undo_token=tok)).status == 200
+    assert hh.household(mid, "solo", [("nobroker", "p1")])["viewed_by"] == []
+
+
+@pytest.mark.asyncio
+async def test_hide_contact_and_undo(client):
+    a = connected()
+    reveal_row(a, "p1", "9123456789", "x")
+    tok = (await (await client.post("/api/flats/contacts/hide", json={"source": "nobroker", "id": "p1"},
+                                    headers=H("aryan"))).json())["undo_token"]
+    assert (await (await client.get("/api/flats/contacts", headers=H("aryan"))).json())["contacts"] == []
+    await client.post("/api/flats/undo", json={"undo_token": tok}, headers=H("aryan"))
+    assert len((await (await client.get("/api/flats/contacts", headers=H("aryan"))).json())["contacts"]) == 1
+
+
+# --- 072 advisories ----------------------------------------------------------------------------
+
+def test_save_import_drops_rows_older_than_14_days():
+    store.save_import([L("acres99", "old")], "rent", "guest")
+    old = (date.today() - timedelta(days=15)).isoformat()
+    db.get().execute("UPDATE flat_imports SET imported_at=?", (old,))
+    store.save_import([L("acres99", "new")], "rent", "guest")
+    assert [r["id"] for r in db.get().execute("SELECT id FROM flat_imports")] == ["new"]
+
+
+@pytest.mark.asyncio
+async def test_routes_are_charged_to_the_day_the_search_started(monkeypatch):
+    monkeypatch.setitem(config._data, "flats_others_routes_per_day", 100)
+    monkeypatch.setattr(flats_api.commute, "route_keys", lambda: {"tomtom": "k"})
+    days = iter(["flats_routes_2026-12-07", "flats_routes_2026-12-08"])
+    monkeypatch.setattr(flats_api, "_routes_key", lambda: next(days))
+
+    async def run(q, progress, name, limit, spent, shared):
+        spent[0] = 7
+        return {"listings": []}
+    monkeypatch.setattr(flats_api.search, "run", run)
+    req = SimpleNamespace(json=lambda: asyncio.sleep(0, {"mode": "rent", "city": "Pune", "areas": ["Baner"],
+                                                         "commute": None}))
+    monkeypatch.setattr(flats_api.auth, "session_for", lambda r: {"username": "guest", "role": "flats"})
+    await flats_api.start(req)
+    await asyncio.gather(*(j["task"] for j in flats_api.jobs.values()))
+    assert db.meta_get("flats_routes_2026-12-07") == "7" and db.meta_get("flats_routes_2026-12-08") is None

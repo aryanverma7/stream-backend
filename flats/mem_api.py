@@ -1,0 +1,415 @@
+"""Household routes: the mem itself, site sign-ins (the person types every OTP and captcha), contact reveal,
+votes, the shared lists and undo. Every route needs a session (auth.py); none ever answers with a cookie jar.
+
+A site that refuses is paused, never blocked for good: blocks.py gives it a retry_after (30 min doubling to 24 h,
+reset on success); once that passes the next real use tries once more, and the owner's retry clears it at once."""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from collections import deque
+
+import aiohttp
+from aiohttp import web
+
+from core import auth
+from core.logger import get_logger
+from flats import blocks, connectors, household as hh, mem, store
+from flats.connectors import LoginError, Refused, RevealError
+from flats.models import Listing
+
+log = get_logger("flats")
+REVEALS_PER_HOUR = 10
+LOGINS_PER_HOUR = 5
+_reveals: dict[str, deque] = {}  # username -> reveal times (in memory)
+_logins: dict[int, deque] = {}   # mem id -> login start times
+_revealing: set[int] = set()     # mems with a reveal in flight: one at a time each
+clock = time.monotonic
+
+
+def _err(msg: str, status: int, **extra):
+    return web.json_response({"error": msg, **extra}, status=status)
+
+
+def _user(request) -> str | None:
+    s = auth.session_for(request)
+    return s["username"].lower() if s else None
+
+
+def _admin(request) -> bool:
+    s = auth.session_for(request)
+    return bool(s) and s["role"] == "admin"
+
+
+async def _body(request) -> dict:
+    try:
+        b = await request.json()
+    except (ValueError, RecursionError):
+        return {}
+    return b if isinstance(b, dict) else {}
+
+
+def _over(times: deque, limit: int) -> int | None:
+    now = clock()
+    while times and now - times[0] >= 3600:
+        times.popleft()
+    return int(times[0] + 3600 - now) + 1 if len(times) >= limit else None
+
+
+def _key(mid: int, site: str) -> str:
+    return f"mem:{mid}:{site}"
+
+
+def _paused(mid: int, site: str, reason: str) -> int:
+    """Record a refusal: the site row goes blocked with the reason; returns seconds until it may be tried."""
+    until = blocks.refused(_key(mid, site), reason)
+    mem.set_site(mid, site, status="blocked", detail=reason[:200])
+    log.warning("flats: %s refused household %s: %s", site, mid, reason)  # reason is a status and a path only
+    return int(until - time.time()) + 1
+
+
+def handles(fn):
+    async def wrapped(request):
+        user = _user(request)
+        if user is None:
+            return _err("Not signed in", 401)
+        try:
+            return await fn(request, user)
+        except mem.MemError as e:
+            return _err(str(e), e.status)
+    return wrapped
+
+
+# --- the mem -----------------------------------------------------------------------------------
+
+@handles
+async def get_mem(request, user):
+    return web.json_response({"mem": mem.view(user), "notice": mem.NOTICE})
+
+
+@handles
+async def create_mem(request, user):
+    mem.create(user, (await _body(request)).get("name"))
+    return web.json_response({"mem": mem.view(user)}, status=201)
+
+
+@handles
+async def delete_mem(request, user):
+    mid = mem.delete(user)
+    blocks.forget_prefix(f"mem:{mid}:")
+    return web.json_response({"ok": True})
+
+
+@handles
+async def add_member(request, user):
+    mem.add_member(user, (await _body(request)).get("username"))
+    return web.json_response({"mem": mem.view(user)})
+
+
+@handles
+async def remove_member(request, user):
+    mem.remove_member(user, request.match_info["username"])
+    return web.json_response({"mem": mem.view(user)})
+
+
+# --- site sign-ins -----------------------------------------------------------------------------
+
+def _site(request) -> str:
+    site = request.match_info["site"]
+    if site not in connectors.SITES:
+        raise mem.MemError("No such site", 404)
+    return site
+
+
+def _owned(user: str) -> int:
+    m = mem.real_mem(user)
+    if m is None:
+        raise mem.MemError("Join or create a household first", 403)
+    if m["role"] != "owner":
+        raise mem.MemError("Only the household's owner can do this", 403)
+    return m["id"]
+
+
+@handles
+async def sites(request, user):
+    m = mem.real_mem(user)
+    if m is None:
+        raise mem.MemError("Join or create a household first", 403)
+    out = []
+    for site in connectors.SITES:
+        row = mem.site_row(m["id"], site) or {}
+        out.append({"site": site, "status": row.get("status") or "signed_out", "detail": row.get("detail"),
+                    "phone_last4": row.get("phone_last4"), "plan": row.get("plan"),
+                    "retry_after": blocks.wait(_key(m["id"], site))})
+    return web.json_response({"sites": out})
+
+
+def _step_out(lid: str | None, step: dict) -> dict:
+    """A Step as the page sees it: never its state (that holds the jar)."""
+    return {"login_id": lid, "ask": step["ask"], "captcha_image": step["captcha_image"], "message": step["message"]}
+
+
+async def _signed_in(mid: int, site: str, step: dict) -> dict:
+    jar = step["state"]["jar"]
+    plan = None
+    try:
+        plan = (await connectors.get(site).check(jar)).get("plan")
+    except Exception as e:  # the plan is a nicety; the sign-in already worked
+        log.info("flats: %s plan check failed: %s", site, type(e).__name__)
+    blocks.ok(_key(mid, site))
+    mem.set_site(mid, site, jar=jar, status="connected", detail=None, plan=plan)
+    return _step_out(None, step)
+
+
+async def _run_step(mid: int, site: str, coro, lid: str):
+    try:
+        step = await coro
+    except Refused as e:
+        return _err(str(e), 409, retry_after=_paused(mid, site, str(e)))
+    except LoginError as e:
+        mem.login_done(lid)
+        mem.set_site(mid, site, status="signed_out", detail=str(e))
+        return _err(str(e), 400)
+    except (aiohttp.ClientError, TimeoutError):
+        return _err("Could not reach the site; try again", 502)
+    if step["ask"] is None:
+        mem.login_done(lid)
+        return web.json_response(await _signed_in(mid, site, step))
+    mem.login_put(lid, mid, site, step["state"])
+    return web.json_response(_step_out(lid, step))
+
+
+@handles
+async def login_start(request, user):
+    site, mid = _site(request), _owned(user)
+    phone = connectors.ten_digits((await _body(request)).get("phone"))
+    if not phone:
+        return _err("Give a 10-digit mobile number", 400)
+    if (wait := blocks.wait(_key(mid, site))) is not None:
+        return _err(f"{site} refused the hub lately; try again later", 429, retry_after=wait)
+    if (wait := _over(_logins.setdefault(mid, deque()), LOGINS_PER_HOUR)) is not None:
+        return _err(f"At most {LOGINS_PER_HOUR} sign-ins an hour; try again later", 429, retry_after=wait)
+    _logins[mid].append(clock())
+    mem.set_site(mid, site, status="pending", detail=None, phone_last4=phone[-4:])
+    lid = uuid.uuid4().hex
+    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid)
+
+
+@handles
+async def login_continue(request, user):
+    site, mid = _site(request), _owned(user)
+    lid = request.match_info["id"]
+    state = mem.login_get(lid, mid, site)
+    if state is None:
+        return _err("This sign-in has expired; start again", 404)
+    answer = (await _body(request)).get("answer")
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > 20:
+        return _err("Type the code or the picture's text", 400)
+    return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid)
+
+
+@handles
+async def disconnect(request, user):
+    site, mid = _site(request), _owned(user)
+    mem.drop_site(mid, site)
+    return web.json_response({"ok": True})
+
+
+@handles
+async def retry(request, user):
+    site, mid = _site(request), _owned(user)
+    blocks.clear_wait(_key(mid, site))
+    return web.json_response({"ok": True})
+
+
+# --- reveal ------------------------------------------------------------------------------------
+
+def find_listing(user: str, source: str, lid: str) -> dict | None:
+    """The listing (with its site_ref) from the user's searches, imports, the shared table or a kept copy."""
+    from flats import flats_api
+    for job in list(flats_api.jobs.values()):
+        if job["user"] != user or not job.get("result"):
+            continue
+        for l in job["result"].get("listings", []):
+            if (l.get("source"), l.get("id")) == (source, lid):
+                return l
+            for o in l.get("offers") or []:
+                if (o.get("source"), o.get("id")) == (source, lid):  # a twin on another site
+                    return {**{k: l.get(k) for k in ("mode", "bhk", "society_name", "area", "locality")},
+                            **{k: o.get(k) for k in ("source", "id", "url", "price", "posted_by", "site_ref")}}
+    c = store._c()
+    row = c.execute("SELECT data FROM flat_imports WHERE username=? AND source=? AND id=?",
+                    (user, source, lid)).fetchone() or \
+        c.execute("SELECT data FROM flat_listings WHERE source=? AND id=?", (source, lid)).fetchone()
+    try:
+        return json.loads(row["data"]) if row else hh.kept(source, lid)
+    except ValueError:
+        return None
+
+
+def _as_listing(d: dict) -> Listing | None:
+    try:
+        return Listing(**{k: d.get(k) for k in ("source", "id", "url", "mode", "price", "bhk")},
+                       site_ref=d.get("site_ref") or {})
+    except (TypeError, ValueError):
+        return None
+
+
+def _ids(b: dict) -> tuple[str, str]:
+    source, lid = b.get("source"), b.get("id", b.get("listing_id"))
+    if not isinstance(source, str) or not isinstance(lid, (str, int)) or not source or len(str(lid)) > 100:
+        raise mem.MemError("Send source and id")
+    return source, str(lid)
+
+
+@handles
+async def reveal(request, user):
+    source, lid = _ids(await _body(request))
+    m = mem.real_mem(user)
+    if m is None:
+        return _err("Join or create a membership first", 403)
+    mid = m["id"]
+    if row := hh.contact_get(mid, source, lid):  # never spend an unlock twice
+        return web.json_response({"contact": hh.shown(row, user)})
+    if source not in connectors.SITES or (mem.site_row(mid, source) or {}).get("status") not in ("connected",
+                                                                                                "blocked"):
+        return _err(f"Connect {source} first", 409)
+    if (wait := blocks.wait(_key(mid, source))) is not None:
+        return _err(f"{source} refused the hub lately; try again later", 429, retry_after=wait)
+    if mid in _revealing:
+        return _err("Another contact is being revealed; try again in a moment", 409)
+    if not _admin(request) and (wait := _over(_reveals.setdefault(user, deque()), REVEALS_PER_HOUR)) is not None:
+        return _err(f"At most {REVEALS_PER_HOUR} contacts an hour; try again later", 429, retry_after=wait)
+    found = find_listing(user, source, lid)
+    listing = _as_listing(found) if found else None
+    if listing is None:
+        return _err("Search for this flat again first", 404)
+    jar = mem.jar(mid, source)
+    if not jar:
+        return _err(f"Connect {source} first", 409)
+    _revealing.add(mid)
+    try:
+        if not _admin(request):
+            _reveals[user].append(clock())
+        try:
+            ct = await connectors.get(source).reveal(jar, listing)
+        except Refused as e:
+            return _err(str(e), 409, retry_after=_paused(mid, source, str(e)))
+        except RevealError as e:
+            mem.set_site(mid, source, jar=jar)  # cookies the site refreshed still count
+            if e.kind == "signed_out":
+                mem.set_site(mid, source, status="signed_out", detail=str(e))
+            elif e.kind == "blocked":
+                return _err(str(e), 409, kind=e.kind, retry_after=_paused(mid, source, str(e)))
+            return _err(str(e), 409, kind=e.kind)
+        except (aiohttp.ClientError, TimeoutError):
+            return _err("Could not reach the site; try again", 502)
+        blocks.ok(_key(mid, source))
+        mem.set_site(mid, source, jar=jar, status="connected", detail=None)
+        hh.contact_put(mid, source, lid, ct, found.get("society_name") or found.get("area") or found.get("locality"),
+                       user)
+        hh.called(user, source, lid, "revealed", mid)
+        hh.keep(found)
+        return web.json_response({"contact": hh.shown(hh.contact_get(mid, source, lid), user)})
+    finally:
+        _revealing.discard(mid)
+
+
+def _need_mem(user: str) -> int:
+    m = mem.real_mem(user)
+    if m is None:
+        raise mem.MemError("Join or create a membership first", 403)
+    return m["id"]
+
+
+@handles
+async def contacts(request, user):
+    return web.json_response(hh.book(user, _need_mem(user), request.query.get("show_hidden") == "1"))
+
+
+@handles
+async def hide_contact(request, user):
+    b = await _body(request)
+    source, lid = _ids(b)
+    mid = _need_mem(user)
+    if not hh.contact_get(mid, source, lid):
+        return _err("No such contact", 404)
+    return web.json_response({"undo_token": hh.hide_contact(user, mid, source, lid, b.get("hidden", True) is True)})
+
+
+@handles
+async def votes(request, user):
+    b = await _body(request)
+    if b.get("verdict") not in ("owner", "broker", "unsure") or not hh.norm_phone(b.get("phone")):
+        return _err("Send phone and verdict (owner, broker or unsure)", 400)
+    return web.json_response(hh.vote(user, _need_mem(user), b["phone"], b["verdict"]))
+
+
+# --- lists -------------------------------------------------------------------------------------
+
+def _keep_if_found(user: str, source: str, lid: str) -> None:
+    if found := find_listing(user, source, lid):
+        hh.keep(found)
+
+
+@handles
+async def marks(request, user):
+    b = await _body(request)
+    source, lid = _ids(b)
+    if b.get("kind") not in ("like", "dislike", "clear"):
+        return _err("kind is like, dislike or clear", 400)
+    _keep_if_found(user, source, lid)
+    return web.json_response({"undo_token": hh.mark(user, source, lid, b["kind"])})
+
+
+@handles
+async def viewed(request, user):
+    source, lid = _ids(await _body(request))
+    _keep_if_found(user, source, lid)
+    return web.json_response({"undo_token": hh.viewed(user, source, lid)})
+
+
+@handles
+async def called(request, user):
+    source, lid = _ids(await _body(request))
+    _keep_if_found(user, source, lid)
+    return web.json_response({"undo_token": hh.called(user, source, lid)})
+
+
+@handles
+async def lists(request, user):
+    kind = request.query.get("kind")
+    if kind not in hh.LISTS:
+        return _err(f"kind is one of {', '.join(hh.LISTS)}", 400)
+    return web.json_response({"listings": hh.lists(user, kind)})
+
+
+@handles
+async def undo(request, user):
+    if not hh.undo(user, (await _body(request)).get("undo_token")):
+        return _err("Too late to undo", 410)
+    return web.json_response({"ok": True})
+
+
+def register_routes(app: web.Application) -> None:
+    r = app.router
+    r.add_get("/api/flats/mem", get_mem)
+    r.add_post("/api/flats/mem", create_mem)
+    r.add_delete("/api/flats/mem", delete_mem)
+    r.add_post("/api/flats/mem/members", add_member)
+    r.add_delete("/api/flats/mem/members/{username}", remove_member)
+    r.add_get("/api/flats/mem/sites", sites)
+    r.add_post("/api/flats/mem/sites/{site}/login", login_start)
+    r.add_post("/api/flats/mem/sites/{site}/login/{id}", login_continue)
+    r.add_post("/api/flats/mem/sites/{site}/retry", retry)
+    r.add_delete("/api/flats/mem/sites/{site}", disconnect)
+    r.add_post("/api/flats/contacts/reveal", reveal)
+    r.add_post("/api/flats/contacts/hide", hide_contact)
+    r.add_get("/api/flats/contacts", contacts)
+    r.add_post("/api/flats/votes", votes)
+    r.add_post("/api/flats/marks", marks)
+    r.add_post("/api/flats/viewed", viewed)
+    r.add_post("/api/flats/called", called)
+    r.add_get("/api/flats/lists", lists)
+    r.add_post("/api/flats/undo", undo)

@@ -103,6 +103,44 @@ A saved MagicBricks or SquareYards page can be imported the same way. Housing.co
 best effort: the hub reads the standard listing data in the page, and if a Housing page shows
 "No listings found", that page does not carry it.
 
+## Households, site sign-ins and owner contacts
+
+A **household** is one flat hunt shared by a few people (you and a roommate, say): up to
+**People per household** (default 4, at most 6, owner included). Anyone signed in can create
+one and becomes its owner; the owner adds people by GitHub username, and removes them (anyone
+may also leave). **Every member uses the owner's site sign-ins and paid plans** to see owner
+contacts. A person is in at most one household.
+
+**Connecting a site** (owner only, Flats page > Household > Sites): type the phone number of
+your NoBroker or MagicBricks account. The site sends you a code by SMS; type it into the page.
+MagicBricks first shows a picture with characters (a captcha): the hub shows you the picture and
+you type what it says. The hub never reads, solves or skips a captcha or a code for you, and
+never fakes the browser checks these sites run. 99acres and Housing.com refuse the hub outright,
+so they stay import-only.
+
+**The risk.** This is you using the sites from a server instead of your browser. They may notice
+and suspend or ban the account. If a site refuses the hub, it is paused (30 minutes, then an
+hour, doubling up to a day; a success resets it) and nothing retries on its own. After the wait
+the next reveal or sign-in tries once more; **Try again now** ends the wait at once.
+
+**Revealing a contact**: a listing's "Show owner's number" spends one unlock on your plan. The
+household's contact book keeps it, so nobody in the household ever spends a second unlock on the
+same flat. One reveal runs at a time per household; each person may reveal 10 an hour (you are
+not limited). Someone in no household is told to join or create one first.
+
+**Who answered?** After a call, the page asks whether the owner or a broker picked up. Votes
+from every household add up per number (no names kept; a number is stored as a hash in votes).
+A number seen on listings in three or more different societies or areas is marked **likely a
+broker**; a site that said "owner" while the votes say broker is flagged too. Only the
+household that revealed a number sees the number itself.
+
+**Lists.** Like, dislike, "we called this owner" and "viewed" are shared within the household,
+and every listing shows the household's likes, dislikes and who viewed it. New searches leave
+out flats the household dislikes more than likes, and flats already called or revealed (the
+same flat on another site counts too); tick **Show hidden** to bring them back, marked. The
+Liked / Disliked / Viewed / Called lists show those flats. Without a household your marks are
+just yours. Every mark can be undone for 10 seconds.
+
 ## What the society verdict means
 
 The sites' own "society" tick boxes are filled in by whoever posted the listing and are ignored.
@@ -175,3 +213,22 @@ travel mode; straight-line prefilter, at most 4 concurrent per provider, one sha
 minutes from the longer provider. Config: `tomtom_api_key`, `google_routes_api_key` (never logged: TomTom's is in
 the URL, Google's in a header, so failures log only the error type and the URL without its query), section
 "Flat finder".
+**Households and connectors (task 069)**: `flats/connectors/` (one module per site: `NAME`, `start_login(phone)`,
+`continue_login(state, answer)` -> Step `{ask otp|captcha|None, captcha_image, message, state}`, `check(jar)`,
+`reveal(jar, listing)` -> Contact or `RevealError(kind)`; `Refused` = the site refused). `Site` paces 3 s per site,
+keeps the whole cookie jar (`{"cookies": [[name, value, domain, path]], "phone"}`) and raises `Refused` on
+403/406/429, a challenge page or an unreadable reply; errors carry a status and a path only. Parsers keep reveal ids in
+`Listing.site_ref` (stripped by `household.public` before any page sees a listing). `flats/blocks.py`: refusal backoff
+per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h, `ok()` resets,
+`clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (`personal=1` = an invisible mem of one made on
+a first mark; it becomes real on create, or merges into the household that adds the person), `flat_mem_members`
+(username PRIMARY KEY), `flat_mem_sites` (jar JSON, status, `plan`), `flat_mem_logins` (10 min), `flat_contacts`
+(phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`), `flat_votes`
+(phone sha256, username), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_kept` (a listing snapshot
+taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`). `flats/household.py`
+holds counts, hide rules, lists, contacts, votes and the in-memory 10 s undo (a snapshot of the rows a change touches,
+put back exactly). `flats/mem_api.py` routes: `mem`, `mem/members`, `mem/sites[/{site}/login[/{id}]|/retry]`,
+`contacts`, `contacts/reveal`, `contacts/hide`, `votes`, `marks`, `viewed`, `called`, `lists`, `undo`. Reveal finds the
+listing in the user's jobs (offers included), their imports, `flat_listings` or `flat_kept`. `GET search/{id}`
+annotates on every poll (`household`, `contact`, `hidden`) and drops hidden flats unless `Query.show_hidden`. Limits
+(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour.

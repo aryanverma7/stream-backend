@@ -81,6 +81,7 @@ class Query:
     include_imported: bool = True     # also show pages you imported from 99acres/Housing (last 14 days)
     nearby_required: list[str] = field(default_factory=list)  # subset of NEARBY, each within 500 m
     commute: dict | None = None       # two-office commute search, see check_commute
+    show_hidden: bool = False         # also show flats the household disliked, called or revealed (marked hidden)
 
     def __post_init__(self):
         # The body is untrusted JSON: a wrong type must be a 400 now, not a scrape failing minutes later.
@@ -116,6 +117,8 @@ class Query:
         num("max_pages")
         if not isinstance(self.include_imported, bool):
             raise ValueError("include_imported must be true or false")
+        if not isinstance(self.show_hidden, bool):
+            raise ValueError("show_hidden must be true or false")
         if self.tenant not in (None, "family", "bachelor_male", "bachelor_female"):
             raise ValueError("tenant must be family, bachelor_male or bachelor_female")
         if self.posted_by not in (None, "owner", "agent"):

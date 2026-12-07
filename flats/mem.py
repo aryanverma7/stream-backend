@@ -1,0 +1,221 @@
+"""Households ("mems"): a flat hunt shared by up to a few people who use the owner's site sign-ins together.
+
+A mem holds the site cookie jars, the contacts it revealed, and its members' likes, dislikes, views and calls.
+A user in no mem who marks a listing gets a personal mem (personal=1): invisible as a mem, it only keeps their
+lists. Creating a real mem turns it into one; being added to someone else's moves its marks there.
+Jars never leave this module except to a connector: no route, log or error message carries one."""
+from __future__ import annotations
+
+import json
+import re
+import time
+
+from core import db
+from core.config import config
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS flat_mems (id INTEGER PRIMARY KEY, name TEXT, owner TEXT, created_at REAL,
+    personal INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS flat_mem_members (mem_id INTEGER, username TEXT PRIMARY KEY, role TEXT, added_at REAL);
+CREATE TABLE IF NOT EXISTS flat_mem_sites (mem_id INTEGER, site TEXT, jar TEXT, status TEXT, detail TEXT,
+    phone_last4 TEXT, plan TEXT, updated_at REAL, PRIMARY KEY (mem_id, site));
+CREATE TABLE IF NOT EXISTS flat_mem_logins (id TEXT PRIMARY KEY, mem_id INTEGER, site TEXT, state TEXT,
+    expires_at REAL);
+CREATE TABLE IF NOT EXISTS flat_contacts (mem_id INTEGER, source TEXT, listing_id TEXT, name TEXT, phone TEXT,
+    phone_hash TEXT, said_role TEXT, virtual INTEGER, place TEXT, revealed_by TEXT, revealed_at REAL,
+    hidden INTEGER DEFAULT 0, PRIMARY KEY (mem_id, source, listing_id));
+CREATE TABLE IF NOT EXISTS flat_votes (phone_hash TEXT, username TEXT, verdict TEXT, at REAL,
+    PRIMARY KEY (phone_hash, username));
+CREATE TABLE IF NOT EXISTS flat_mem_marks (mem_id INTEGER, source TEXT, listing_id TEXT, username TEXT, kind TEXT,
+    at REAL);
+CREATE INDEX IF NOT EXISTS flat_mem_marks_l ON flat_mem_marks (mem_id, source, listing_id);
+CREATE TABLE IF NOT EXISTS flat_mem_called (mem_id INTEGER, source TEXT, listing_id TEXT, how TEXT, by TEXT, at REAL,
+    PRIMARY KEY (mem_id, source, listing_id, how));
+CREATE TABLE IF NOT EXISTS flat_kept (source TEXT, id TEXT, data TEXT, PRIMARY KEY (source, id));
+"""
+# flat_kept: the listing as it was when someone marked, called or revealed it, so the lists can show it later
+# (searches by anyone but the admin write nothing to flat_listings).
+LOGIN_SECONDS = 600
+HARD_MAX = 6
+NOTICE = "Every member uses the owner's site sign-ins (and their paid plans) to see owner contacts."
+_USER = re.compile(r"^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$")  # GitHub's username rule
+
+
+class MemError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def c():
+    db.ensure(_DDL)
+    return db.get()
+
+
+def max_members() -> int:
+    try:
+        return min(HARD_MAX, max(1, int(config.get("flats_mem_max_members", 4))))
+    except (TypeError, ValueError):
+        return 4
+
+
+def membership(username: str) -> dict | None:
+    """{id, name, owner, personal, role} of the user's mem (personal ones included), or None."""
+    row = c().execute("""SELECT m.id, m.name, m.owner, m.personal, x.role FROM flat_mem_members x
+                         JOIN flat_mems m ON m.id = x.mem_id WHERE x.username=?""", (username.lower(),)).fetchone()
+    return dict(row) if row else None
+
+
+def real_mem(username: str) -> dict | None:
+    m = membership(username)
+    return m if m and not m["personal"] else None
+
+
+def mem_id_for_marks(username: str) -> int:
+    """The user's mem, made (personal) on first use."""
+    if m := membership(username):
+        return m["id"]
+    return _new(username, "", personal=True)
+
+
+def _new(owner: str, name: str, personal: bool) -> int:
+    c()
+    with db.transaction() as t:
+        mid = t.execute("INSERT INTO flat_mems (name, owner, created_at, personal) VALUES (?, ?, ?, ?)",
+                        (name, owner, time.time(), int(personal))).lastrowid
+        t.execute("INSERT INTO flat_mem_members VALUES (?, ?, 'owner', ?)", (mid, owner, time.time()))
+    return mid
+
+
+def create(owner: str, name: str) -> int:
+    owner = owner.lower()
+    name = name.strip() if isinstance(name, str) else ""
+    if not name or len(name) > 60:
+        raise MemError("Give the household a name (up to 60 characters)")
+    m = membership(owner)
+    if m and not m["personal"]:
+        raise MemError("You are already in a household", 409)
+    if m:  # their personal lists become the household's
+        c().execute("UPDATE flat_mems SET name=?, personal=0 WHERE id=?", (name, m["id"]))
+        return m["id"]
+    return _new(owner, name, personal=False)
+
+
+def _owned(username: str) -> dict:
+    m = real_mem(username)
+    if m is None:
+        raise MemError("Join or create a household first", 403)
+    if m["role"] != "owner":
+        raise MemError("Only the household's owner can do this", 403)
+    return m
+
+
+def delete(username: str) -> int:
+    mid = _owned(username)["id"]
+    _drop(mid)
+    return mid
+
+
+def _drop(mid: int) -> None:
+    c()
+    with db.transaction() as t:
+        for table in ("flat_mem_members", "flat_mem_sites", "flat_mem_logins", "flat_contacts", "flat_mem_marks",
+                      "flat_mem_called"):
+            t.execute(f"DELETE FROM {table} WHERE mem_id=?", (mid,))
+        t.execute("DELETE FROM flat_mems WHERE id=?", (mid,))
+
+
+def add_member(username: str, who: str) -> None:
+    mid = _owned(username)["id"]
+    who = who.strip().lower() if isinstance(who, str) else ""
+    if not _USER.match(who):
+        raise MemError("That is not a GitHub username")
+    other = membership(who)
+    if other and not other["personal"]:
+        raise MemError("They are already in a household", 409)
+    n = c().execute("SELECT count(*) FROM flat_mem_members WHERE mem_id=?", (mid,)).fetchone()[0]
+    if n >= max_members():
+        raise MemError(f"A household has at most {max_members()} people", 409)
+    with db.transaction() as t:
+        if other:  # their personal likes and views come along
+            t.execute("UPDATE flat_mem_marks SET mem_id=? WHERE mem_id=?", (mid, other["id"]))
+            t.execute("UPDATE OR IGNORE flat_mem_called SET mem_id=? WHERE mem_id=?", (mid, other["id"]))
+            for table in ("flat_mem_members", "flat_mem_called"):
+                t.execute(f"DELETE FROM {table} WHERE mem_id=?", (other["id"],))
+            t.execute("DELETE FROM flat_mems WHERE id=?", (other["id"],))
+        t.execute("INSERT INTO flat_mem_members VALUES (?, ?, 'contributor', ?)", (mid, who, time.time()))
+
+
+def remove_member(username: str, who: str) -> None:
+    """The owner removes a contributor; a contributor may also leave on their own."""
+    who = who.lower()
+    m = real_mem(username)
+    if m is None:
+        raise MemError("Join or create a household first", 403)
+    if who != username.lower() and m["role"] != "owner":
+        raise MemError("Only the household's owner can do this", 403)
+    if who == m["owner"]:
+        raise MemError("The owner cannot leave; delete the household instead", 409)
+    if not c().execute("DELETE FROM flat_mem_members WHERE mem_id=? AND username=?", (m["id"], who)).rowcount:
+        raise MemError("Not in this household", 404)
+
+
+def view(username: str) -> dict | None:
+    m = real_mem(username)
+    if m is None:
+        return None
+    rows = c().execute("SELECT username, role FROM flat_mem_members WHERE mem_id=? ORDER BY added_at",
+                       (m["id"],)).fetchall()
+    return {"id": m["id"], "name": m["name"], "owner": m["owner"], "my_role": m["role"],
+            "members": [dict(r) for r in rows], "max_members": max_members(), "notice": NOTICE}
+
+
+# --- site sign-ins -----------------------------------------------------------------------------
+
+def site_row(mid: int, site: str) -> dict | None:
+    row = c().execute("SELECT * FROM flat_mem_sites WHERE mem_id=? AND site=?", (mid, site)).fetchone()
+    return dict(row) if row else None
+
+
+def set_site(mid: int, site: str, **fields) -> None:
+    """Upsert the given columns; jar (a dict) is stored as JSON."""
+    if "jar" in fields and fields["jar"] is not None:
+        fields["jar"] = json.dumps(fields["jar"])
+    fields["updated_at"] = time.time()
+    c().execute("INSERT OR IGNORE INTO flat_mem_sites (mem_id, site, status) VALUES (?, ?, 'signed_out')",
+                (mid, site))
+    cols = ", ".join(f"{k}=?" for k in fields)
+    c().execute(f"UPDATE flat_mem_sites SET {cols} WHERE mem_id=? AND site=?", (*fields.values(), mid, site))
+
+
+def jar(mid: int, site: str) -> dict | None:
+    row = site_row(mid, site)
+    try:
+        return json.loads(row["jar"]) if row and row["jar"] else None
+    except ValueError:
+        return None
+
+
+def drop_site(mid: int, site: str) -> None:
+    c()
+    with db.transaction() as t:
+        t.execute("DELETE FROM flat_mem_sites WHERE mem_id=? AND site=?", (mid, site))
+        t.execute("DELETE FROM flat_mem_logins WHERE mem_id=? AND site=?", (mid, site))
+
+
+def login_put(lid: str, mid: int, site: str, state: dict, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    c().execute("DELETE FROM flat_mem_logins WHERE expires_at < ?", (now,))
+    c().execute("INSERT OR REPLACE INTO flat_mem_logins VALUES (?, ?, ?, ?, ?)",
+                (lid, mid, site, json.dumps(state), now + LOGIN_SECONDS))
+
+
+def login_get(lid: str, mid: int, site: str, now: float | None = None) -> dict | None:
+    now = time.time() if now is None else now
+    row = c().execute("SELECT state FROM flat_mem_logins WHERE id=? AND mem_id=? AND site=? AND expires_at>=?",
+                      (lid, mid, site, now)).fetchone()
+    return json.loads(row["state"]) if row else None
+
+
+def login_done(lid: str) -> None:
+    c().execute("DELETE FROM flat_mem_logins WHERE id=?", (lid,))

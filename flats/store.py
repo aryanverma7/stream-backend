@@ -32,6 +32,7 @@ PAGE_KEEP = 24 * 3600
 
 
 IMPORTS_PER_USER = 2000  # stored imported listings per person; the oldest go first
+IMPORT_DAYS = 14  # an import joins its owner's searches this long, then it is deleted
 
 
 IMAGE_HASH_DAYS = 90  # a forgotten hash only costs one download again
@@ -77,12 +78,14 @@ def save_import(listings: list[Listing], mode: str, username: str) -> None:
     with db.transaction() as c:
         c.executemany("INSERT OR REPLACE INTO flat_imports VALUES (?, ?, ?, ?, ?, ?)",  # REPLACE: newest rowid
                       [(name, l.source, l.id, mode, json.dumps(l.to_dict()), today) for l in listings])
+        c.execute("DELETE FROM flat_imports WHERE username=? AND imported_at<?",  # searches ignore them by then
+                  (name, (date.today() - timedelta(days=IMPORT_DAYS)).isoformat()))
         c.execute("""DELETE FROM flat_imports WHERE username=? AND rowid NOT IN
                      (SELECT rowid FROM flat_imports WHERE username=? ORDER BY rowid DESC LIMIT ?)""",
                   (name, name, IMPORTS_PER_USER))
 
 
-def imported_since(mode: str, username: str, days: int = 14) -> list[Listing]:
+def imported_since(mode: str, username: str, days: int = IMPORT_DAYS) -> list[Listing]:
     """This user's own imported copies from the last `days`; a search seeing them again does not extend that."""
     cutoff = (date.today() - timedelta(days=days)).isoformat()
     rows = _c().execute("SELECT source, id, data FROM flat_imports WHERE username=? AND imported_at>=? AND mode=?",
