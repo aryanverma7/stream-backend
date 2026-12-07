@@ -49,8 +49,16 @@ def _wait(times: deque, limit: int) -> int | None:
     return math.ceil(times[0] + 3600 - now) if len(times) >= limit else None
 
 
+def _prune(d: dict[str, deque]) -> None:
+    """Forget users with nothing in the last hour, or open login grows these dicts forever."""
+    now = clock()
+    for k in [k for k, v in d.items() if not v or now - v[-1] >= 3600]:
+        del d[k]
+
+
 def retry_after(username: str) -> int | None:
     """Seconds until this user may start another search, or None if they may now."""
+    _prune(started)
     return _wait(started.setdefault(username, deque()), per_hour())
 
 
@@ -150,6 +158,7 @@ async def import_page(request):
     if s is None:
         return _refused()
     name, admin = s["username"].lower(), s["role"] == "admin"
+    _prune(imported)
     times = imported.setdefault(name, deque())
     if not admin and (wait := _wait(times, IMPORTS_PER_HOUR)) is not None:
         return web.json_response({"error": f"At most {IMPORTS_PER_HOUR} imports an hour; try again later.",
@@ -163,22 +172,27 @@ async def import_page(request):
         raw += chunk
         if len(raw) > IMPORT_MAX_BYTES:
             return web.json_response({"error": "Page too large"}, status=413)
-    try:
+    def parse():  # up to 15 MB from anyone signed in: off the event loop, so the stream hub never stalls
         body = json.loads(raw)
         url, html, mode = body["url"], body["html"], body.get("mode")
         if not isinstance(url, str) or not isinstance(html, str) or mode not in (None, "rent", "buy"):
             raise ValueError("send url, html and optionally mode (rent or buy)")
+        try:
+            return imports.import_page(html, url, mode)
+        except imports.BadPage:
+            raise
+        except Exception as e:  # an odd page must never be a 500
+            log.exception("flats: import of %s failed", url[:200])
+            raise imports.BadPage("Could not read listings from this page") from e
+
+    try:
+        source, listings = await asyncio.to_thread(parse)
     except RecursionError:  # absurdly nested JSON
         return web.json_response({"error": "Body is nested too deeply"}, status=400)
-    except (KeyError, TypeError, ValueError) as e:
-        return web.json_response({"error": str(e) if not isinstance(e, KeyError) else f"missing {e}"}, status=400)
-    try:
-        source, listings = imports.import_page(html, url, mode)
     except imports.BadPage as e:  # the importer's own plain messages ("say rent or buy", "No listings found...")
         return web.json_response({"error": str(e)}, status=400)
-    except Exception:  # an odd page must never be a 500
-        log.exception("flats: import of %s failed", url[:200])
-        return web.json_response({"error": "Could not read listings from this page"}, status=400)
+    except (KeyError, TypeError, ValueError) as e:
+        return web.json_response({"error": str(e) if not isinstance(e, KeyError) else f"missing {e}"}, status=400)
     mode = listings[0].mode
     store.save_import(listings, mode, name)
     return web.json_response({"source": source, "count": len(listings), "mode": mode})

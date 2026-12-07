@@ -12,7 +12,7 @@ from PIL import Image
 
 from core.logger import get_logger
 from flats import store
-from flats.models import Listing
+from flats.models import MAX_IMAGES, Listing
 
 log = get_logger("flats")
 HOSTS = ("staticmb.com", "nobroker.in", "99acres.com", "squareyards.com", "housingcdn.com")  # the sources' own CDNs
@@ -103,4 +103,5 @@ async def dedupe(listings: list[Listing], fetch, now: float | None = None) -> No
             kept.append(u)
             if h is not None:
                 seen.append(h)
+        kept = kept[:MAX_IMAGES]  # merged twins can bring several sites' galleries
         l.images, l.image = kept, kept[0] if kept else None

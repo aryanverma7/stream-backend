@@ -387,3 +387,42 @@ async def test_society_cap_does_not_skip_cached_positions(monkeypatch):
     q = Query(mode="rent", city="Pune", areas=["Baner"])
     await search.locate(None, [l], {"Baner": (18.559, 73.787)}, q)
     assert l.geo == "society"
+
+
+@pytest.mark.asyncio
+async def test_merged_galleries_are_capped(monkeypatch):
+    from flats.models import MAX_IMAGES
+    l = Listing(source="nobroker", id="1", url="https://www.nobroker.in/1", mode="rent", price=1, bhk=2)
+    l.images = [f"https://example.com/{i}.jpg" for i in range(3 * MAX_IMAGES)]
+    await photos.dedupe([l], fetch=lambda u: asyncio.sleep(0, None))
+    assert len(l.images) == MAX_IMAGES and l.image == l.images[0]
+
+
+def test_limit_dicts_forget_quiet_users(monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(flats_api, "clock", lambda: t[0])
+    for i in range(50):
+        flats_api.retry_after(f"u{i}")
+        flats_api.started[f"u{i}"].append(t[0])
+    t[0] += 3600
+    flats_api.retry_after("late")
+    assert list(flats_api.started) == ["late"]
+
+
+@pytest.mark.asyncio
+async def test_import_parses_off_the_event_loop(client, monkeypatch):
+    import threading
+    where = []
+    real = flats_api.imports.import_page
+
+    def spy(*a):
+        where.append(threading.current_thread() is threading.main_thread())
+        return real(*a)
+
+    monkeypatch.setattr(flats_api.imports, "import_page", spy)
+    r = await client.post("/api/flats/import", json={"url": "https://housing.com/rent/x", "html": _housing("A", 1)},
+                          headers=H("stranger"))
+    assert r.status == 200 and where == [False]
+    r = await client.post("/api/flats/import", json={"url": "https://housing.com/rent/x", "html": "<p>nothing</p>"},
+                          headers=H("stranger"))
+    assert r.status == 400
