@@ -47,15 +47,25 @@ of you have a short commute of about the same length. Defaults: at most 60 minut
 most 10 minutes apart, by car (or motorcycle).
 
 Each person's time is the average of the drive in (leaving 09:00 and 10:00) and the drive back
-(leaving 16:30 and 17:30) on the coming Wednesday, with TomTom's typical traffic for those hours.
+(leaving 16:30 and 17:30) on the coming Wednesday, with typical traffic for those hours from
+TomTom, Google, or both. With both keys set, each person shows both providers' times side by
+side, and the longer one is the one used for the limits and the sort (the cautious side). If one
+provider has no answer, the other's time is used.
 Flats are sorted by the longer of the two commutes. A commute search takes a few minutes.
 
-**Setup:** sign up free at https://developer.tomtom.com/, create an app, and paste its key into
-Settings > Flat finder > TomTom API key. Without it a commute search says "Add a TomTom key in
-Settings". The free key allows 2,500 route requests a day; one flat costs 8, flats in one
-society share them, and every answer is remembered for 30 days. One search makes at most 1,200
-(Settings > Flat finder > Route requests per search); past that, or if TomTom says the day's
-limit is used up, the remaining flats are left out and the result says how many.
+**Setup** (at least one key; without any, a commute search says "Add a TomTom or Google Routes
+key in Settings"):
+- TomTom: sign up free at https://developer.tomtom.com/, create an app, and paste its key into
+  Settings > Flat finder > TomTom API key. The free key allows 2,500 route requests a day.
+- Google: in the Google Cloud console (https://console.cloud.google.com/), create a project,
+  enable the Routes API, turn on billing (needed even inside the monthly free allowance), create
+  an API key restricted to the Routes API, and paste it into Settings > Flat finder > Google
+  Routes API key.
+
+One flat costs 8 requests per provider; flats in one society share them, and every answer is
+remembered for 30 days. One search makes at most 1,200, both providers together (Settings >
+Flat finder > Route requests per search); past that, or if a provider says the day's limit is
+used up, the remaining flats are left out and the result says how many.
 
 ## Importing 99acres and Housing.com
 
@@ -104,8 +114,14 @@ apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `error
 `Listing.geo` is `listing`/`society`/`area` (`search.locate`, after `store.save`, so a stand-in position is never
 stored; society lookups capped at 40 per search and must fall within `radius_km` of the area). **Commute**
 (`flats/commute.py`): `Query.commute` (two offices); localities from Overpass `place=suburb|neighbourhood|quarter`
-inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days); TomTom routing with `departAt`
-on the next Wednesday (IST), 4 calls per person per flat, cached in `flat_routes` by origin/destination rounded to
-0.002 deg + slot + travel mode; straight-line prefilter, at most 4 concurrent, per-search cap `flats_route_budget`,
-a 429 or 401/403 stops routing. Config: `tomtom_api_key` (never logged; the URL carries it, so errors log only
-their type), section "Flat finder".
+inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` per configured
+provider: TomTom (`GET calculateRoute`, `departAt`, 4/s) and Google Routes (`POST
+routes.googleapis.com/directions/v2:computeRoutes`, `X-Goog-Api-Key` + `X-Goog-FieldMask: routes.duration`,
+`TRAFFIC_AWARE_OPTIMAL`, RFC3339 `departureTime`, `DRIVE`/`TWO_WHEELER`, 10/s), next Wednesday (IST), 4 calls per
+person per flat per provider, cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
+travel mode; straight-line prefilter, at most 4 concurrent per provider, one shared per-search cap
+`flats_route_budget`; a 429 gets one retry after 2 s, a second 429 or a 401/403 stops that provider. Each person in
+`commute.people` has `by_provider {tomtom, google}` (null when that provider had no answer or no key) and top-level
+minutes from the longer provider. Config: `tomtom_api_key`, `google_routes_api_key` (never logged: TomTom's is in
+the URL, Google's in a header, so failures log only the error type and the URL without its query), section
+"Flat finder".

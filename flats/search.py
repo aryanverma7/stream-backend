@@ -250,10 +250,10 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
             kept = [l for l in kept if near_enough(l, q.nearby_required)]
         if q.commute and kept:
             progress("commute times")
-            router = commute.Router(http, str(config.get("tomtom_api_key") or "").strip(),
-                                    q.commute["travel_mode"], route_budget(),
-                                    commute.next_wednesday(datetime.now(commute.IST)))
-            kept = await commute.route_all(router, kept, offices, q.commute, errors)
+            day, spent = commute.next_wednesday(datetime.now(commute.IST)), [0]  # one budget for both
+            routers = [commute.Router(http, key, q.commute["travel_mode"], route_budget(), day, p, spent)
+                       for p, key in commute.route_keys().items()]
+            kept = await commute.route_all(routers, kept, offices, q.commute, errors)
     if q.commute:
         kept.sort(key=lambda l: (l.commute["worst_min"], -l.society_score, l.price or 0))
     else:

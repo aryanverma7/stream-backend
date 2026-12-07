@@ -331,12 +331,21 @@ async def test_search_job_lifecycle(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_commute_search_without_a_tomtom_key_is_refused_at_submit(client, monkeypatch):
+async def test_commute_search_without_a_route_key_is_refused_at_submit(client, monkeypatch):
     body = {"mode": "rent", "city": "Bengaluru", "areas": [],
             "commute": {"offices": [{"label": "A", "address": "x"}, {"label": "B", "address": "y"}]}}
     r = await client.post("/api/flats/search", json=body, headers=_cookie())
-    assert r.status == 400 and (await r.json())["error"] == "Add a TomTom key in Settings"
+    assert r.status == 400 and (await r.json())["error"] == "Add a TomTom or Google Routes key in Settings"
     assert flats_api.jobs == {}
+
+
+def test_either_route_key_is_enough(monkeypatch):
+    from core.config import config
+    from flats import commute
+    monkeypatch.setattr(config, "_data", {"tomtom_api_key": " ", "google_routes_api_key": " g "})
+    assert commute.route_keys() == {"google": "g"}
+    monkeypatch.setattr(config, "_data", {"tomtom_api_key": "t", "google_routes_api_key": "g"})
+    assert commute.route_keys() == {"tomtom": "t", "google": "g"}
 
 
 @pytest.mark.asyncio

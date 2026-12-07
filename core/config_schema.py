@@ -176,7 +176,8 @@ _ROWS = {
     "discord_live_image_url": (_DL, "text", "Image URL", "Image attached to the post instead of the stream thumbnail."),
     "discord_live_image_file": (_DL, "text", "Image file", "Local image file attached to the post; wins over the URL."),
     "tomtom_api_key": (_FF, "secret", "TomTom API key", "Key for the flat finder's two-office commute search (driving times with typical traffic). Free key, 2,500 route requests a day: sign up at https://developer.tomtom.com/ and copy the key of your app."),
-    "flats_route_budget": (_FF, "number", "Route requests per search", "Most TomTom route requests one commute search may make; flats past it are left out and the result says how many.", {"min": 1, "max": 2500}),
+    "google_routes_api_key": (_FF, "secret", "Google Routes API key", "Second commute provider, shown beside TomTom (the longer time is used for the filters). In the Google Cloud console create a project, enable the Routes API, turn on billing (needed even inside the monthly free allowance) and create an API key restricted to the Routes API."),
+    "flats_route_budget": (_FF, "number", "Route requests per search", "Most route requests (TomTom and Google together) one commute search may make; flats past it are left out and the result says how many.", {"min": 1, "max": 2500}),
     "discord_live_youtube_wait_seconds": (_DL, "number", "YouTube wait", "How long to wait for a YouTube broadcast before posting.", {"unit": "seconds", "min": 0}),
 }
 
@@ -290,7 +291,7 @@ _RULES = {
         "gdrive_refresh_token", "gdrive_public_api_key", "discord_bot_token", "spotify_client_id",
         "spotify_client_secret", "spotify_refresh_token", "henrik_api_key", "twitch_client_id",
         "twitch_client_secret", "twitch_user_access_token", "twitch_refresh_token", "kick_client_id",
-        "kick_client_secret", "youtube_api_key", "tomtom_api_key")},
+        "kick_client_secret", "youtube_api_key", "tomtom_api_key", "google_routes_api_key")},
 }
 FIELDS = {
     k: {"label": r[2], "description": r[3], "section": r[0], "type": r[1], **(r[4] if len(r) > 4 else {}),
