@@ -351,6 +351,34 @@ def test_dhash_near_for_a_resize_far_for_another_picture():
     assert photos.hash_bytes(b"not an image") is None
 
 
+def test_hash_bytes_refuses_an_image_over_max_pixels(monkeypatch):
+    data = _png(_img(64, 48))
+    assert photos.hash_bytes(data) is not None
+    monkeypatch.setattr(photos, "MAX_PIXELS", 64 * 48 - 1)
+    assert photos.hash_bytes(data) is None
+
+
+@pytest.mark.asyncio
+async def test_download_guards(monkeypatch):
+    import aiohttp
+    monkeypatch.setattr(photos, "MAX_BYTES", 100)
+    u = "https://images.nobroker.in/x.jpg"
+    with aioresponses() as m:
+        async with aiohttp.ClientSession() as s:
+            m.get(u, status=200, body=b"a" * 100)
+            assert await photos.download(s, u) == b"a" * 100  # at the limit: kept
+            m.get(u, status=302, headers={"Location": "https://evil.example/x.jpg"})
+            m.get("https://evil.example/x.jpg", status=200, body=b"a")
+            assert await photos.download(s, u) is None  # redirect refused, never followed
+            assert not any(k[1].host == "evil.example" for k in m.requests)
+            m.get(u, status=404, body=b"a")
+            assert await photos.download(s, u) is None
+            m.get(u, status=200, body=b"a", headers={"Content-Length": "101"})
+            assert await photos.download(s, u) is None  # declared too big: body never read
+            m.get(u, status=200, body=b"a" * 101, headers={"Content-Length": "1"})
+            assert await photos.download(s, u) is None  # streamed past the limit despite the header
+
+
 def L(**kw):
     return Listing(**{"source": "x", "id": "1", "url": "https://x", "mode": "rent", "price": 30000, "bhk": 2, **kw})
 

@@ -156,7 +156,8 @@ everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_
 daily `flats_others_routes_per_day` (0 = refused), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
 (2000) stored; their searches run with `search.run(shared=False)`, which never writes `flat_listings` and only reads
 `first_seen` (`store.first_seen`), and their imports join only their own searches, a scraped copy winning. Tables `flat_listings`,
-`flat_imports`, `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`). Geocoding is Nominatim, 1 request/s, cached forever.
+`flat_imports`, `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`); `flat_listings.imported_at` is unused
+(left from before `flat_imports`; never released, so no migration). Geocoding is Nominatim, 1 request/s, cached forever.
 Society scoring lives in `flats/society.py`; the sites' own society flags are ignored.
 **Nearby** (`flats/nearby.py`): Overpass, one POST per <=13x13 block of 0.01 deg cells (at most 6 per search, 2 s
 apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `errors["nearby"]` and `nearby: null`.

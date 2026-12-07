@@ -14,7 +14,7 @@ from flats.models import Listing
 _DDL = """
 CREATE TABLE IF NOT EXISTS flat_listings (
     source TEXT, id TEXT, mode TEXT, data TEXT, first_seen TEXT, last_seen TEXT,
-    imported_at TEXT, PRIMARY KEY (source, id));  -- set only by an import, never by a search
+    imported_at TEXT, PRIMARY KEY (source, id));  -- imported_at unused (imports live in flat_imports); never released, so left in place
 CREATE TABLE IF NOT EXISTS flat_geocode (key TEXT PRIMARY KEY, lat REAL, lon REAL);
 CREATE TABLE IF NOT EXISTS flat_pages (url TEXT PRIMARY KEY, fetched_at REAL, items TEXT);
 CREATE TABLE IF NOT EXISTS flat_pois (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);    -- one 0.01 deg cell
