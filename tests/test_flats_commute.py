@@ -140,6 +140,23 @@ async def test_locate_marks_listing_society_and_area_positions():
     assert (bare.geo, bare.approx) == ("area", True)
 
 
+@pytest.mark.asyncio
+async def test_a_blocked_nominatim_stops_society_lookups_for_the_search(monkeypatch):
+    from flats.sources import Blocked
+    asked = []
+
+    async def geocode(http, where, city):
+        asked.append(where)
+        raise Blocked("429 from nominatim")
+
+    monkeypatch.setattr(search, "geocode", geocode)
+    centers = {"Koramangala": (12.935, 77.624)}
+    ls = [L(id=str(i), lat=None, lon=None, area="Koramangala", society_name=f"Tower {i}") for i in range(5)]
+    q = Query(mode="rent", city="Bengaluru", areas=["Koramangala"])
+    await search.locate(None, ls, centers, q)
+    assert len(asked) == 1 and all((l.geo, l.lat, l.approx) == ("area", 12.935, True) for l in ls)
+
+
 # --- commute ----------------------------------------------------------------------------------------
 
 def test_next_wednesday():
@@ -274,8 +291,28 @@ async def test_a_429_stops_routing_for_the_search():
             r = commute.Router(http, "k", "car", 1200, datetime(2026, 12, 9).date())
             errors = {}
             assert await commute.route_all(r, ls, offices, C, errors) == []
-    assert calls(m) <= commute.CONCURRENCY and "TomTom refused" in errors["commute"]
+    assert calls(m) <= 2 * commute.CONCURRENCY and "TomTom refused" in errors["commute"]  # one retry each
     assert "3 flats left out" in errors["commute"]
+
+
+@pytest.mark.asyncio
+async def test_router_paces_to_four_a_second_and_retries_a_429_once():
+    slept = []
+
+    async def sleep(s):
+        slept.append(s)
+
+    with aioresponses() as m:
+        m.get(TOMTOM, status=429)
+        m.get(TOMTOM, payload=ROUTE, repeat=True)
+        async with Http(sleep=sleep) as http:
+            r = commute.Router(http, "k", "car", 1200, datetime(2026, 12, 9).date())
+            got = [await r.seconds((12.95, 77.60 + i * 0.01), (12.93, 77.68), "wed0900") for i in range(4)]
+    assert got == [1800] * 4 and r.stopped is None and calls(m) == 5
+    assert commute.RETRY_429_SECONDS in slept
+    paced = [s for s in slept if s != commute.RETRY_429_SECONDS]
+    # the fake sleep takes no time, so each request is booked a quarter second after the one before
+    assert [round(s, 1) for s in paced] == [0.2, 0.5, 0.7, 1.0]
 
 
 @pytest.mark.asyncio
@@ -335,6 +372,7 @@ async def test_run_in_commute_mode_searches_localities_and_sorts_by_worst_commut
 
     from core.config import config
     monkeypatch.setattr(config, "_data", {"tomtom_api_key": "k", "flats_route_budget": 1200})
+    monkeypatch.setattr(commute, "MIN_INTERVAL", 0)  # pacing has its own test; real sleeps here
     store.geocode_put("embassy, bengaluru", (12.95, 77.60))
     store.geocode_put("manyata, bengaluru", (12.95, 77.70))
     asked = []
@@ -366,6 +404,32 @@ async def test_run_in_commute_mode_searches_localities_and_sorts_by_worst_commut
     assert [l["commute"]["worst_min"] for l in out["listings"]] == [30, 30, 40]
     assert all(l["geo"] == "listing" and l["nearby"] is not None for l in out["listings"])
     assert out["errors"] == {}
+
+
+@pytest.mark.asyncio
+async def test_candidate_matching_a_user_area_in_another_case_is_not_scraped_twice(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {"tomtom_api_key": "k"})
+    store.geocode_put("embassy, bengaluru", (12.95, 77.60))
+    store.geocode_put("manyata, bengaluru", (12.95, 77.70))
+    store.geocode_put("koramangala, bengaluru", (12.95, 77.65))
+    asked = []
+
+    async def fetch(q, area, center, http):
+        asked.append(area)
+        return []
+
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    q = Query(mode="rent", city="Bengaluru", areas=["koramangala"], sources=["nobroker"], society="any",
+              commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
+    with aioresponses() as m:
+        m.post(nearby.OVERPASS, payload={"elements": [
+            {"type": "node", "lat": 12.951, "lon": 77.651, "tags": {"place": "suburb", "name": "Koramangala"}},
+            {"type": "node", "lat": 12.95, "lon": 77.66, "tags": {"place": "suburb", "name": "Halfway"}}]})
+        await search.run(q)
+    assert asked == ["koramangala", "Halfway"]
 
 
 def test_position_outside_india_is_dropped_and_a_pole_gives_no_cells():

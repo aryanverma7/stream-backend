@@ -124,18 +124,21 @@ async def locate(http: Http, listings: list[Listing], centers: dict, q: Query) -
     """Fill lat/lon where the site gave none: the society's own spot on the map if Nominatim knows
     it (and it lies in the area), else the area's centre, flagged approx. Runs after store.save,
     so a stand-in position is never stored as if the site had given it."""
-    lookups = 0
+    lookups, blocked = 0, False
     for l in listings:
         if l.lat and l.lon:
             l.geo = "listing"
             continue
         center = centers.get(l.area)
         center = center if center and in_india(*center) else None
-        if l.society_name and lookups < SOCIETY_LOOKUPS:
+        if l.society_name and lookups < SOCIETY_LOOKUPS and not blocked:
             where = f"{l.society_name}, {l.locality or l.area}"
             lookups += store.geocode_get(f"{where}, {q.city}".lower()) is None
             try:
                 hit = await geocode(http, where, q.city)
+            except Blocked:  # each blocked lookup costs a long wait: the rest fall back to the area
+                log.warning("flats: Nominatim blocked us; society lookups stopped for this search")
+                blocked, hit = True, None
             except Exception as e:
                 log.warning("flats: society geocode failed: %s", type(e).__name__)
                 hit = None
@@ -196,8 +199,11 @@ async def run(q: Query, progress=lambda msg: None) -> dict:
                 log.warning("flats: locality search failed: %s %s", type(e).__name__, e)
                 errors["commute_areas"] = "OpenStreetMap (Overpass) did not answer; searched your areas only"
                 cands = []
+            mine = {a.casefold() for a in centers}
             for name, lat, lon in cands:
-                centers.setdefault(name, (lat, lon))
+                if name.casefold() not in mine:  # OSM's "Koramangala" is the user's "koramangala"
+                    mine.add(name.casefold())
+                    centers[name] = (lat, lon)
             extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
         areas = list(centers)
 

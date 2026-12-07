@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
@@ -21,6 +22,8 @@ SLOTS = {"wed0900": (9, 0), "wed1000": (10, 0), "wed1630": (16, 30), "wed1730": 
 LOGIN, LOGOUT = ("wed0900", "wed1000"), ("wed1630", "wed1730")
 ROUND_DEG = 0.002
 CONCURRENCY = 4
+MIN_INTERVAL = 0.25  # at most 4 requests a second: free TomTom keys refuse bursts over ~5 QPS
+RETRY_429_SECONDS = 2
 ELLIPSE_SLACK_KM = 8
 CANDIDATES = 12
 
@@ -44,13 +47,14 @@ def point(p) -> str:
 
 class Router:
     """Route calls for one search: cache first, at most `budget` real calls, 4 at a time;
-    a 429 or a refused key stops it for the rest of the search."""
+    paced to 4 a second; a second 429 in a row or a refused key stops it for the rest of the search."""
 
     def __init__(self, http, key: str, mode: str, budget: int, day: date):
         self.http, self.key, self.mode, self.budget, self.day = http, key, mode, budget, day
         self.sem = asyncio.Semaphore(CONCURRENCY)
         self.memo: dict[str, asyncio.Task] = {}
         self.calls = 0
+        self.next_at = 0.0  # monotonic time the next request may start
         self.stopped: str | None = None  # "budget" | "429" | "key"
 
     async def seconds(self, a, b, slot: str) -> float | None:
@@ -59,6 +63,12 @@ class Router:
         if k not in self.memo:
             self.memo[k] = asyncio.create_task(self._fetch(k, a, b, slot))
         return await self.memo[k]
+
+    async def _pace(self) -> None:
+        now = time.monotonic()
+        wait, self.next_at = self.next_at - now, max(now, self.next_at) + MIN_INTERVAL
+        if wait > 0:
+            await self.http.sleep(wait)
 
     async def _fetch(self, k: str, a: str, b: str, slot: str) -> float | None:
         if (hit := store.cache_get("flat_routes", k)) is not None:
@@ -74,17 +84,24 @@ class Router:
                 {"key": self.key, "departAt": depart_at(self.day, slot), "traffic": "true",
                  "travelMode": self.mode, "routeType": "fastest"})
             try:
-                async with self.http.session.get(url) as r:
-                    if r.status == 429:
-                        self.stopped = "429"
-                        return None
-                    if r.status in (401, 403):
-                        self.stopped = "key"
-                        return None
-                    if r.status != 200:
-                        log.warning("flats: TomTom answered %s", r.status)
-                        return None
-                    secs = (await r.json(content_type=None))["routes"][0]["summary"]["travelTimeInSeconds"]
+                for attempt in (0, 1):
+                    await self._pace()
+                    async with self.http.session.get(url) as r:
+                        status = r.status
+                        data = await r.json(content_type=None) if status == 200 else None
+                    if status != 429 or attempt or self.stopped:
+                        break
+                    await self.http.sleep(RETRY_429_SECONDS)  # one short backoff: a burst, not a quota
+                if status == 429:
+                    self.stopped = "429"
+                    return None
+                if status in (401, 403):
+                    self.stopped = "key"
+                    return None
+                if status != 200:
+                    log.warning("flats: TomTom answered %s", status)
+                    return None
+                secs = data["routes"][0]["summary"]["travelTimeInSeconds"]
             except Exception as e:  # never log str(e): it can carry the URL, and the URL carries the key
                 log.warning("flats: TomTom route failed: %s", type(e).__name__)
                 return None
