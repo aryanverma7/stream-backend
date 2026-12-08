@@ -18,7 +18,7 @@ from aiohttp import web
 from core import auth, db
 from core.config import config
 from core.logger import get_logger
-from flats import alerts, blocks, commute, household, imports, search, store
+from flats import alerts, blocks, commute, household, imports, search, store, suggest
 from flats.models import AMENITIES, FURNISHING, IMPORTED, NEARBY, SCRAPED, TRAVEL_MODES, Query
 
 log = get_logger("flats")
@@ -95,6 +95,29 @@ async def me(request):
     if s is None:
         return _refused()
     return web.json_response({"username": s["username"], "role": s["role"]})
+
+
+SUGGESTS_PER_MINUTE = 40
+suggested: dict[str, deque] = {}  # username -> times of their type-ahead calls in the last minute (in memory)
+
+
+async def suggest_places(request):
+    s = auth.session_for(request)
+    if s is None:
+        return _refused()
+    times = suggested.setdefault(s["username"].lower(), deque())
+    now = clock()
+    while times and now - times[0] >= 60:
+        times.popleft()
+    if len(times) >= SUGGESTS_PER_MINUTE:
+        return web.json_response({"items": []})  # a hint box has no use for a 429 page
+    times.append(now)
+    if len(suggested) > 200:
+        for k in [k for k, v in suggested.items() if not v or now - v[-1] >= 60]:
+            del suggested[k]
+    kind = request.query.get("kind", "area")
+    items = await suggest.lookup(request.query.get("q", ""), request.query.get("city", ""), kind)
+    return web.json_response({"items": items})
 
 
 async def start(request):
@@ -269,6 +292,7 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post("/api/flats/admin/sources/{name}/clear-wait", admin_clear_wait)
     app.router.add_get("/api/flats/options", options)
     app.router.add_get("/api/flats/me", me)
+    app.router.add_get("/api/flats/suggest", suggest_places)
     app.router.add_post("/api/flats/search", start)
     app.router.add_get("/api/flats/search/{id}", status)
     app.router.add_post("/api/flats/import", import_page)
