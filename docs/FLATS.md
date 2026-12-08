@@ -1,0 +1,241 @@
+# Flat finder
+
+A personal flat search (rent or buy) on the hub. It gathers listings from Indian property sites,
+filters them, and tells a real **society** apart from a **standalone building**.
+
+## Who can use it
+
+By default only you (the admin login) can. Turn on Settings > Flat finder > **Open to any GitHub
+account** to let anyone sign in with GitHub and use the flat finder, and only that: the dashboard,
+Settings and the editor pages stay closed to them (the editor account also gets the flat finder
+while this is on). The Flats page then opens for everyone and shows "Sign in with GitHub" to a
+visitor; searching and importing still need a sign-in. Turning it off again signs those people out.
+
+- Each person may start **Searches per hour per person** searches an hour (default 6); you are not
+  limited.
+- Two searches can run at once: one of yours, and one shared by everyone else (so they never
+  hold up yours). While the shared one runs, another person's search is refused until it ends.
+- Searching by commute time spends your paid route keys, so others get **Route requests per day
+  for others** a day between them (default 0: only you can search by commute).
+- A search's results are seen only by the person who started it.
+- An imported page belongs to whoever imported it: their searches include it, nobody else's do.
+  Each person may import 20 pages an hour (you are not limited) and keeps their newest 2000
+  imported listings.
+- The "new" mark (first seen) follows your searches only. Someone else's search shows the dates
+  your searches recorded but never changes them, and their imported listings never get one.
+
+## Searching
+
+Open the Flats page on the site, pick rent or buy, the city and up to 10 areas, then the filters
+(BHK, price, carpet area, furnishing, must-have amenities, tenant type, owner or agent) and
+**Search**. A search takes a minute or more: the hub waits several seconds between pages so the
+sites do not block it. Progress shows while it runs; see "Who can use it" for how many run at once.
+
+- **Searched by the hub:** MagicBricks, NoBroker, SquareYards.
+- **Imported by you:** 99acres and Housing.com (Makaan too). These sites block automated
+  visitors, and the hub does not try to get around that. See "Importing" below.
+- A page fetched in the last 6 hours is reused, so changing a filter and searching again is
+  fast and costs the sites nothing.
+- If MagicBricks shows its "We'll be back soon!" page, the hub waits once (75 s) and tries
+  again; if it is still blocked, MagicBricks is skipped for that search and the result says
+  so. Try again later; the other sites still give results.
+- A listing is kept only if it sits within the chosen distance of an area (default 3 km), or,
+  where the site gives no map position (SquareYards), if its locality names the area.
+- Missing data never hides a listing: a flat that might fit is shown with a note saying which
+  filters could not be checked (for example "furnishing", or carpet area estimated from built-up).
+- The same flat posted on several sites is shown once, with its price on every site, cheapest
+  first, and who posted each (owner or agent): "₹X on NoBroker · ₹Y on MagicBricks".
+- Every photo each site gives is shown, the same flat's photos from all its sites together, and
+  each picture only once: a photo that is the same picture as one already shown (even resized or
+  recompressed) is left out.
+
+## Nearby essentials
+
+Every flat lists what is within 500 m of it (straight line): gym, ATM or bank, salon, grocery,
+school, hospital or clinic, pharmacy, park, metro, bus stop, restaurant or cafe, petrol pump,
+with how many and the nearest one. The number beside it is how many of those 12 kinds are close.
+"Must be nearby" drops flats missing any kind you tick. The places come from OpenStreetMap, so a
+small shop nobody mapped is missing; a newly asked part of the city takes a few extra seconds,
+after which it is remembered for 30 days. If OpenStreetMap does not answer, the result says so
+and the flats are shown without this.
+
+A flat's map position comes from the site, or else from looking up its society's name, or else
+it is the area's centre; the last is marked **approximate**, and its nearby list and commute are
+only a guide.
+
+## Two-office commute
+
+Instead of areas, give the two offices (a name and an address each). The hub finds the
+localities between them, searches those (and any areas you gave), and keeps flats where both
+of you have a short commute of about the same length. Defaults: at most 60 minutes each, at
+most 10 minutes apart, by car (or motorcycle).
+
+Each person's time is the average of the drive in (leaving 09:00 and 10:00) and the drive back
+(leaving 16:30 and 17:30) on the coming Wednesday, with typical traffic for those hours from
+Google.
+Flats are sorted by the longer of the two commutes. A commute search takes a few minutes.
+
+**Setup** (without the key, a commute search says "Add a Google Routes key in Settings"):
+- Google: in the Google Cloud console (https://console.cloud.google.com/), create a project,
+  enable the Routes API, turn on billing (needed even inside the monthly free allowance), create
+  an API key restricted to the Routes API, and paste it into Settings > Flat finder > Google
+  Routes API key.
+
+One flat costs 8 requests; flats in one society share them, and every answer is
+remembered for 30 days. One search makes at most 1,200 (Settings >
+Flat finder > Route requests per search); past that, or if Google says the day's limit is
+used up, the remaining flats are left out and the result says how many.
+
+## Importing 99acres and Housing.com
+
+1. Open the search on 99acres or Housing.com in your own browser, with the filters you want.
+2. Send the page to the hub from the Flats page's import box (the page's address and its HTML).
+   Say rent or buy if the address does not make it obvious.
+3. The hub reads the listings out of the page and keeps them for 14 days. Every one of your own
+   searches in the same mode (rent or buy) includes them, unless you switch imported listings off.
+
+A saved MagicBricks or SquareYards page can be imported the same way. Housing.com reading is
+best effort: the hub reads the standard listing data in the page, and if a Housing page shows
+"No listings found", that page does not carry it.
+
+## Households, site sign-ins and owner contacts
+
+A **household** is one flat hunt shared by a few people (you and a roommate, say): up to
+**People per household** (default 4, at most 6, owner included). Anyone signed in can create
+one and becomes its owner; the owner invites people by GitHub username (an invite holds a place
+until it is accepted, declined or cancelled), and removes them (anyone may also leave). The
+invited person sees the invite on the Flats page and joins only by accepting it; their own likes
+and views join the household then, not before. **Every member uses the owner's site sign-ins and
+paid plans** to see owner contacts. A person is in at most one household.
+
+**Connecting a site** (owner only, Flats page > Household > Sites): type the phone number of
+your NoBroker or MagicBricks account. The site sends you a code by SMS; type it into the page.
+MagicBricks first shows a picture with characters (a captcha): the hub shows you the picture and
+you type what it says. The hub never reads, solves or skips a captcha or a code for you, and
+never fakes the browser checks these sites run. 99acres and Housing.com refuse the hub outright,
+so they stay import-only.
+
+**The risk.** This is you using the sites from a server instead of your browser. They may notice
+and suspend or ban the account. If a site refuses the hub, it is paused (30 minutes, then an
+hour, doubling up to a day; a success resets it) and nothing retries on its own. After the wait
+the next reveal or sign-in tries once more; **Try again now** ends the wait at once.
+
+**Revealing a contact**: a listing's "Show owner's number" spends one unlock on your plan. The
+household's contact book keeps it, so nobody in the household ever spends a second unlock on the
+same flat. One reveal runs at a time per household; each person may reveal 10 an hour (you are
+not limited). Someone in no household is told to join or create one first.
+
+**Who answered?** After a call, the page asks whether the owner or a broker picked up. Votes
+from every household add up per number (no names kept; a number is stored as a hash in votes).
+A number seen on listings in three or more different societies or areas is marked **likely a
+broker**; a site that said "owner" while the votes say broker is flagged too. Only the
+household that revealed a number sees the number itself.
+
+**Lists.** Like, dislike, "we called this owner" and "viewed" are shared within the household,
+and every listing shows the household's likes, dislikes and who viewed it. New searches leave
+out flats the household dislikes more than likes, and flats already called or revealed (the
+same flat on another site counts too); tick **Show hidden** to bring them back, marked. The
+Liked (more likes than dislikes) / Disliked (more dislikes than likes) / Viewed / Called lists show
+those flats; a tie is in neither, but your own like or dislike always shows in your list. Without a household your marks are
+just yours. Every mark can be undone for 10 seconds.
+
+## What the society verdict means
+
+The sites' own "society" tick boxes are filled in by whoever posted the listing and are ignored.
+Each listing gets a score from evidence instead, and every point is listed under the flat:
+
+- linked to the site's project page: +3
+- building height: 10+ floors +2, 5-9 floors +1, 3 floors or fewer -2
+- building type is an independent house, villa or builder floor: -4
+- society amenities (pool, gym, clubhouse, play area, security, lift): 4 or more +2, some +1,
+  none listed -1
+- the description says "standalone", "builder floor", "independent building"...: -4;
+  "gated community", "township", "towers"...: +1
+- no society name: -1; the same society name on several listings or sites: +1
+
+**Society** is a score of 4 or more, **likely** 2 or 3, **standalone** below that. The Society
+filter shows "strict" = society only, "likely" = society or likely, "any" = everything.
+
+## For developers (copy of the CLAUDE.md "Flat finder" section)
+
+`flats/` (routes `/api/flats/*` from `flats/flats_api.py`, page `/flats` gets `FLATS_CSP` = `PAGE_CSP` plus `img-src
+https:`). **Access** (`core/auth.py`): admin always. Config `flats_open_login` (bool, default false) adds a third role
+`flats`, given by `role_for_username` to any other non-empty GitHub login while it is on (re-derived per request, so
+switching it off ends those sessions; the `sessions` CHECK was widened by a one-time table copy, meta
+`sessions_flats_role`). `allowed_paths(role)`: admin None (everything), editor `EDITOR_PATHS` (+ `FLATS_PATHS` while
+open), flats `FLATS_PATHS` (`/flats`, `/api/flats`, `/auth/logout`); outside them APIs get 403 JSON and pages a 302 to
+`home_path(role)`, and the callback clamps `next` the same way. While open, `FLATS_OPEN_PATHS` (`/flats`,
+`/api/flats/options`) need no session; with it off `/flats` still redirects to login. `GET /api/flats/me` ->
+`{username, role}`. Per-user limit `flats_searches_per_hour` (default 6, admin exempt, in memory, 429 with
+`retry_after`); the 409 is per slot (the admin's slot and one slot shared by everyone else). Jobs carry their user
+(lowercased) and another user's job id is a 404. Each import is that user's own copy in `flat_imports (username,
+source, id, mode, data, imported_at)`; `search.run(q, progress, user)` includes only that user's imports of that mode
+from the last 14 days.
+**Photos**: every parser fills `Listing.images` (https, max 20, `image` = `images[0]`): MagicBricks `allImgPath`,
+NoBroker `photos[].imagesMap.medium`, 99acres `PROPERTY_IMAGES`, SquareYards every `img.squareyards.com` URL in the
+card (one per picture), Housing ld+json `image` string or list. `merge_duplicates` unions twins' images (kept copy's
+first). `flats/photos.py` runs last on the result only: exact-URL dedupe, then a 64-bit `dhash` (Pillow, gray 9x8)
+of photos on the sources' CDNs (`HOSTS`), 2 MB / 10 s / 4 at a time / no redirects / 300 downloads per search; a
+photo within Hamming 6 of a kept one is dropped. Hashes in `flat_image_hash` (hex, kept 90 days; a failed download is NULL
+for a day and the photo kept); image bytes never stored. **Offers**: `Listing.offers` `[{source, url, price,
+posted_by, posted_on}]` for the kept copy and every twin, `search.sort_offers` (cheapest first, unknown last), and
+`price_low`/`price_high`; `also_on` stays for older pages. Scraped by the hub with plain aiohttp (`Http` in
+`flats/sources/__init__.py`, every page through `cached_page()`, 6 h cache in `flat_pages`): magicbricks (6-10 s
+between pages; its block page gets one `BLOCK_RETRY_SECONDS` wait, then `Blocked` stops that source for the run),
+nobroker, squareyards. **Imported, never fetched**: 99acres and Housing/Makaan block automated clients; never add a
+headless browser, TLS impersonation or any other way around a block. The owner posts the page to
+`/api/flats/import` (`flats/imports.py` detects the site by host, then page markers; Housing via generic ld+json,
+untested against a real page); rows go to `flat_imports (username, source, id)` and join that user's searches of that
+mode for 14 days. Searches are
+in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`) in two slots: the admin's and one shared by
+everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_hour`, commute only within the shared
+daily `flats_others_routes_per_day` (0 = refused), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
+(2000) stored; their searches run with `search.run(shared=False)`, which never writes `flat_listings` and only reads
+`first_seen` (`store.first_seen`), and their imports join only their own searches, a scraped copy winning. Tables `flat_listings`,
+`flat_imports`, `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`); `flat_listings.imported_at` is unused
+(left from before `flat_imports`; never released, so no migration). Geocoding is Nominatim, 1 request/s, cached forever.
+Society scoring lives in `flats/society.py`; the sites' own society flags are ignored.
+**Nearby** (`flats/nearby.py`): Overpass, one POST per <=13x13 block of 0.01 deg cells (at most 6 per search, 2 s
+apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `errors["nearby"]` and `nearby: null`.
+`Listing.geo` is `listing`/`society`/`area` (`search.locate`, after `store.save`, so a stand-in position is never
+stored; society lookups capped at 40 uncached ones per search (a cached position is always used) and must fall within `radius_km` of the area). **Commute**
+(`flats/commute.py`): `Query.commute` (two offices); localities from Overpass `place=suburb|neighbourhood|quarter`
+inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` (provider
+Google Routes, `POST
+routes.googleapis.com/directions/v2:computeRoutes`, `X-Goog-Api-Key` + `X-Goog-FieldMask: routes.duration`,
+`TRAFFIC_AWARE_OPTIMAL`, RFC3339 `departureTime`, `DRIVE`/`TWO_WHEELER`, 10/s), next Wednesday (IST), 4 calls per
+person per flat, cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
+travel mode; straight-line prefilter, at most 4 concurrent, one shared per-search cap
+`flats_route_budget`; a 429 gets one retry after 2 s, a second 429 or a 401/403 stops it. Each person in
+`commute.people` has `by_provider {google}` (an object, so the page can show more providers later) and top-level
+minutes from Google. Config: `google_routes_api_key` (sent in a header, never logged: failures log only the error
+type and the URL), section "Flat finder". TomTom was dropped 2026-12-08 (its key could only travel in the URL).
+**Households and connectors (task 069)**: `flats/connectors/` (one module per site: `NAME`, `start_login(phone)`,
+`continue_login(state, answer)` -> Step `{ask otp|captcha|None, captcha_image, message, state}`, `check(jar)`,
+`reveal(jar, listing)` -> Contact or `RevealError(kind)`; `Refused` = the site refused). `Site` paces 3 s per site,
+keeps the whole cookie jar (`{"cookies": [[name, value, domain, path]], "phone"}`) and raises `Refused` on
+403/406/429, a challenge page or an unreadable reply; errors carry a status and a path only. Parsers keep reveal ids in
+`Listing.site_ref` (stripped by `household.public` before any page sees a listing; imports never keep one, so only
+the hub's own scrape steers a reveal). `flats/blocks.py`: refusal backoff
+per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h, `ok()` resets,
+`clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (id AUTOINCREMENT, never reused; `personal=1` = an invisible mem of one made on
+a first mark; it becomes real on create, or merges into a household when the person accepts its invite),
+`flat_mem_members` (username PRIMARY KEY), `flat_mem_invites` (pending; counted against the size limit),
+`flat_mem_sites` (jar JSON, status, `plan`; made only by a finished sign-in whose login row still exists, then only UPDATEd, so a reveal or sign-in
+finishing after Disconnect or a household delete writes nothing), `flat_mem_logins`
+(10 min; the only record of a sign-in in progress), `flat_contacts`
+(phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`), `flat_votes`
+(phone sha256, username), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_mem_kept` (per household: a
+listing snapshot taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`; a twin's
+mark keeps the whole flat with its offers under every twin's id, and the lists show a flat once). `flats/household.py`
+holds counts, hide rules, lists, contacts, votes and the in-memory 10 s undo (a snapshot of the rows a change touches,
+put back exactly; void once the user's household changed, and dropped when they accept an invite). `flats/mem_api.py` routes: `mem` (GET also lists the user's `invites`), `mem/invites` (POST invite, DELETE `/{id}` cancel,
+`/{id}/accept`, `/{id}/decline`), `DELETE mem/members/{username}`, `mem/sites[/{site}/login[/{id}]|/retry]`,
+`contacts`, `contacts/reveal`, `contacts/hide`, `votes`, `marks`, `viewed`, `called`, `lists`, `undo`. Reveal finds the
+listing in the user's jobs (offers included), `flat_listings`, their imports (no `site_ref`) or their household's `flat_mem_kept`. `GET search/{id}`
+annotates on every poll (`household`, `contact`, `hidden`), drops hidden flats unless `Query.show_hidden`, and reports
+`result.hidden_count` (how many the household rules hid). A search source's backoff resets only when at least one of
+its area fetches succeeded. Limits
+(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour, 300 mark/viewed/called
+writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each household keeps its newest 5000 rows in
+each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).

@@ -52,7 +52,7 @@ _SESSIONS_DDL = """
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     username TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin','editor')),
+    role TEXT NOT NULL CHECK (role IN ('admin','editor','flats')),
     created_at REAL NOT NULL,
     expires_at REAL NOT NULL
 );
@@ -66,6 +66,16 @@ def _hash(token: str) -> str:
 def _sessions() -> None:
     """Create the table and, once, hash rows written before tokens were hashed (nobody is logged out)."""
     db.ensure(_SESSIONS_DDL)
+    if db.meta_get("sessions_flats_role") != "1":
+        # A table made before the flats role has the old CHECK; SQLite cannot alter one, so copy the rows over.
+        sql = db.get().execute("SELECT sql FROM sqlite_master WHERE name='sessions'").fetchone()[0]
+        with db.transaction() as conn:
+            if "'flats'" not in sql:
+                conn.execute("ALTER TABLE sessions RENAME TO sessions_old")
+                conn.execute(_SESSIONS_DDL.replace("IF NOT EXISTS ", ""))
+                conn.execute("INSERT INTO sessions SELECT token, username, role, created_at, expires_at FROM sessions_old")
+                conn.execute("DROP TABLE sessions_old")
+            db.meta_set("sessions_flats_role", "1")
     if db.meta_get("sessions_hashed") == "1":
         return
     with db.transaction() as conn:
@@ -212,15 +222,17 @@ async def _finish_login(code: str, next_path: str) -> web.Response:
 
     role = role_for_username(github_username)
     if role is None:
-        if not config.get("authorized_github_usernames", []) and not config.get("editor_github_username", ""):
+        if not config.get("authorized_github_usernames", []) and not config.get("editor_github_username", "") \
+                and not flats_open():
             log.warning("No authorized accounts in config.json - rejecting all logins")
             return web.Response(status=403, text="Dashboard not yet configured with any authorized accounts")
         log.warning(f"Rejected login attempt from unauthorized GitHub account: {github_username}")
         return web.Response(status=403, text="This GitHub account is not authorized for this dashboard")
     # Query and fragment both go: the editor app keeps its place in the hash
     # ("/editor#/p/12/t/5"), and that deep link has to survive the login.
-    if role == "editor" and not any(path_matches(re.split(r"[?#]", next_path)[0], p) for p in EDITOR_PATHS):
-        next_path = "/editor"
+    allowed = allowed_paths(role)
+    if allowed is not None and not any(path_matches(re.split(r"[?#]", next_path)[0], p) for p in allowed):
+        next_path = home_path(role)
 
     session_token = create_session(github_username, role)
     log.info(f"Dashboard login successful: {github_username}")
@@ -257,7 +269,25 @@ def role_for_username(username: str) -> str | None:
     editor = config.get("editor_github_username", "")
     if editor and name == editor.lower():
         return "editor"
+    if name and flats_open():
+        return "flats"  # any other GitHub account, only while the flat finder is opened up
     return None
+
+
+def flats_open() -> bool:
+    return config.get("flats_open_login", False) is True
+
+
+def allowed_paths(role: str) -> tuple | None:
+    """Path prefixes a role may reach; None = everything (admin)."""
+    if role == "admin":
+        return None
+    own = EDITOR_PATHS if role == "editor" else ()
+    return own + FLATS_PATHS if flats_open() else own
+
+
+def home_path(role: str) -> str:
+    return "/editor" if role == "editor" else "/flats"
 
 
 def path_matches(path: str, prefix: str) -> bool:
@@ -296,6 +326,10 @@ OPEN_PATHS = (
 )
 
 EDITOR_PATHS = ("/editor", "/api/editor", "/auth/logout")
+FLATS_PATHS = ("/flats", "/api/flats", "/auth/logout")
+# While flats_open_login is on, the page shell and its option lists open without a session (the page
+# then offers "Sign in with GitHub"); every other /api/flats route still needs one.
+FLATS_OPEN_PATHS = ("/flats", "/api/flats/options")
 
 
 @web.middleware
@@ -320,6 +354,8 @@ async def auth_middleware(request: web.Request, handler):
 
     if request.path == "/" or any(path_matches(request.path, p) for p in OPEN_PATHS if p != "/"):
         return await handler(request)
+    if flats_open() and any(path_matches(request.path, p) for p in FLATS_OPEN_PATHS):
+        return await handler(request)
 
     session = session_for(request)
     if session is None:
@@ -327,7 +363,7 @@ async def auth_middleware(request: web.Request, handler):
         # session should smoothly redirect into the login flow rather than
         # show a bare 401 - someone who just did the hidden gesture is
         # expecting to land somewhere, not read an error.
-        if path_matches(request.path, "/admin") or path_matches(request.path, "/editor"):
+        if any(path_matches(request.path, p) for p in ("/admin", "/editor", "/flats")):
             raise web.HTTPFound(f"/auth/login?{urlencode({'next': request.path_qs})}")
 
         # An /api/ caller gets JSON, because it is code that will call
@@ -347,11 +383,13 @@ async def auth_middleware(request: web.Request, handler):
             )
         return web.Response(status=401, text="Not authenticated - visit /auth/login first")
 
-    if session["role"] == "admin" or any(path_matches(request.path, p) for p in EDITOR_PATHS):
+    allowed = allowed_paths(session["role"])
+    if allowed is None or any(path_matches(request.path, p) for p in allowed):
         return await handler(request)
 
-    # An editor anywhere else: JSON for code, a bounce to their own pages
+    # An editor or flats user anywhere else: JSON for code, a bounce to their own pages
     # for a browser.
     if request.path.startswith("/api/"):
-        return web.json_response({"error": "This account can only use the editor pages."}, status=403)
-    raise web.HTTPFound("/editor")
+        what = "the editor pages" if session["role"] == "editor" else "the flat finder"
+        return web.json_response({"error": f"This account can only use {what}."}, status=403)
+    raise web.HTTPFound(home_path(session["role"]))

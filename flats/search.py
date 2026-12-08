@@ -1,0 +1,305 @@
+"""Scrape -> place in an area -> classify society -> filter -> merge duplicates across sites."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import datetime
+from urllib.parse import urlencode
+
+from core.config import config
+from core.logger import get_logger
+from flats import blocks, commute, nearby, photos, society, store
+from flats.models import Listing, Query, in_india, km
+from flats.sources import Blocked, Http, magicbricks, nobroker, squareyards
+
+log = get_logger("flats")
+SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards}
+_last_geocode = 0.0  # Nominatim's rule is at most 1 request per second
+
+
+async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | None:
+    global _last_geocode
+    key = f"{area}, {city}".lower()
+    if (hit := store.geocode_get(key)) is not None:
+        return tuple(hit) if hit else None
+    # OpenStreetMap Nominatim: free, 1 request/s, wants a descriptive User-Agent.
+    url = "https://nominatim.openstreetmap.org/search?" + urlencode(
+        {"q": f"{area}, {city}, India", "format": "json", "limit": 1, "countrycodes": "in"})
+    wait = 1.0 - (time.monotonic() - _last_geocode)
+    _last_geocode = time.monotonic() + max(wait, 0)
+    body = await http.get(url, delay=(max(wait, 0), max(wait, 0)),
+                          headers={"User-Agent": "flat-finder (personal)"})
+    res = json.loads(body)
+    center = (float(res[0]["lat"]), float(res[0]["lon"])) if res else None
+    store.geocode_put(key, center)
+    return center
+
+
+def place(l: Listing, centers: dict[str, tuple | None], radius: float) -> bool:
+    """Assign the listing to the nearest wanted area within the radius, else by locality name.
+    Sites pad thin results with listings from across the city; this drops them."""
+    if l.lat and l.lon:
+        best = min(((km((l.lat, l.lon), c), a) for a, c in centers.items() if c), default=None)
+        if best and best[0] <= radius:
+            l.area, l.distance_km = best[1], round(best[0], 2)
+            return True
+    loc = (l.locality or "").lower()
+    for a in centers:
+        if a.lower() in loc:
+            l.area = a
+            return True
+    return False
+
+
+def matches(l: Listing, q: Query) -> bool:
+    """Hard filters. Missing data never fails a filter; it lands in l.unverified instead,
+    so a listing that might fit is shown with a warning rather than silently lost."""
+    unv = []
+
+    def rng(v, lo, hi, label) -> bool:
+        if v is None:
+            if lo or hi:
+                unv.append(label)
+            return True
+        return (lo is None or v >= lo) and (hi is None or v <= hi)
+
+    if q.bhk and l.bhk is not None and l.bhk not in q.bhk and not (l.bhk >= 5 and max(q.bhk) >= 5):
+        return False
+    if not rng(l.price, q.price_min, q.price_max, "price"):
+        return False
+    carpet = l.carpet_sqft
+    if carpet is None and l.builtup_sqft and (q.carpet_min or q.carpet_max):
+        carpet = round(l.builtup_sqft * 0.8)  # rough carpet from built-up; flagged below
+        unv.append("carpet area (estimated from built-up)")
+    if not rng(carpet, q.carpet_min, q.carpet_max, "carpet area"):
+        return False
+    if q.furnishing:
+        if l.furnishing is None:
+            unv.append("furnishing")
+        elif l.furnishing not in q.furnishing:
+            return False
+    for need in q.must_have:
+        if need in l.amenities:
+            continue
+        if l.amenities_known and need not in ("pets", "parking", "car_parking"):
+            return False  # the site lists its amenities and this one isn't there
+        unv.append(need)
+    if q.tenant and q.mode == "rent":
+        if not l.tenants:
+            unv.append("tenant preference")
+        elif q.tenant not in l.tenants:
+            return False
+    if q.posted_by and l.posted_by and l.posted_by != q.posted_by and not (
+            q.posted_by == "owner" and l.posted_by == "builder"):
+        return False
+    l.unverified = unv
+    return society.passes(l, q.society)
+
+
+def offer(l: Listing) -> dict:
+    # id and site_ref let a twin's contact be revealed; flats_api strips site_ref before a page sees it
+    return {"source": l.source, "id": l.id, "url": l.url, "price": l.price, "posted_by": l.posted_by,
+            "posted_on": l.posted_at, "site_ref": l.site_ref}
+
+
+def sort_offers(offers: list[dict]) -> list[dict]:
+    """Cheapest first, unknown price last."""
+    return sorted(offers, key=lambda o: (o["price"] is None, o["price"] or 0))
+
+
+def merge_duplicates(listings: list[Listing]) -> list[Listing]:
+    """The same flat is often posted on several sites. Same society + BHK + floor, price
+    within 3%: keep the most detailed copy, list the others under also_on, give it every copy's
+    photos, and every copy's price as an offer (cheapest first, unknown price last)."""
+    def detail(l: Listing) -> int:
+        return sum(v not in (None, "", []) for v in vars(l).values())
+
+    kept: list[Listing] = []
+    for l in sorted(listings, key=detail, reverse=True):
+        name = society.norm_name(l.society_name)
+        twin = next((k for k in kept if name and k.source != l.source
+                     and society.same_society(society.norm_name(k.society_name), name) and k.bhk == l.bhk
+                     and (k.floor is None or l.floor is None or k.floor == l.floor)
+                     and k.price and l.price and abs(k.price - l.price) <= 0.03 * k.price), None)
+        if twin:
+            twin.also_on.append({"source": l.source, "url": l.url, "price": l.price})
+            twin.offers.append(offer(l))
+            twin.images += l.images
+        else:
+            kept.append(l)
+    for k in kept:
+        k.offers = sort_offers([offer(k)] + k.offers)
+        prices = [o["price"] for o in k.offers if o["price"] is not None]
+        k.price_low, k.price_high = (min(prices), max(prices)) if prices else (None, None)
+    return kept
+
+
+SOCIETY_LOOKUPS = 40  # per search, Nominatim at 1/s
+
+
+async def locate(http: Http, listings: list[Listing], centers: dict, q: Query) -> None:
+    """Fill lat/lon where the site gave none: the society's own spot on the map if Nominatim knows
+    it (and it lies in the area), else the area's centre, flagged approx. Runs after store.save,
+    so a stand-in position is never stored as if the site had given it."""
+    lookups, blocked = 0, False
+    for l in listings:
+        if l.lat and l.lon:
+            l.geo = "listing"
+            continue
+        center = centers.get(l.area)
+        center = center if center and in_india(*center) else None
+        where = f"{l.society_name}, {l.locality or l.area}"
+        cached = bool(l.society_name) and store.geocode_get(f"{where}, {q.city}".lower()) is not None
+        if l.society_name and not blocked and (cached or lookups < SOCIETY_LOOKUPS):  # the cap counts real lookups only
+            lookups += not cached
+            try:
+                hit = await geocode(http, where, q.city)
+            except Blocked:  # each blocked lookup costs a long wait: the rest fall back to the area
+                log.warning("flats: Nominatim blocked us; society lookups stopped for this search")
+                blocked, hit = True, None
+            except Exception as e:
+                log.warning("flats: society geocode failed: %s", type(e).__name__)
+                hit = None
+            if hit and in_india(*hit) and (center is None or km(hit, center) <= q.radius_km):
+                l.lat, l.lon, l.geo = *hit, "society"
+                continue
+        if center:
+            l.lat, l.lon, l.geo, l.approx = *center, "area", True
+
+
+def near_enough(l: Listing, need: list[str]) -> bool:
+    if l.nearby is None:  # unknown never hides a flat
+        l.unverified.append("nearby places")
+        return True
+    return all(l.nearby[c]["count"] for c in need)
+
+
+def route_budget() -> int:
+    try:
+        return max(1, int(config.get("flats_route_budget", 1200)))
+    except (TypeError, ValueError):
+        return 1200
+
+
+async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: int | None = None,
+              spent: list[int] | None = None, shared: bool = True) -> dict:
+    """user: whose imported pages join the search (each person sees only their own). shared: False for
+    anyone but the admin: the search then writes nothing to flat_listings and only reads first_seen. route_limit lowers
+    the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance)."""
+    spent = [0] if spent is None else spent
+    errors: dict[str, str] = {}
+    extra: dict = {}
+    async with Http() as http:
+        centers = {}
+        for a in q.areas:
+            try:
+                centers[a] = await geocode(http, a, q.city)
+            except Exception as e:  # the map being down still leaves matching by locality name
+                log.warning("flats: geocode %s failed: %s", a, e)
+                centers[a] = None
+            if centers[a] is None:
+                errors[f"geocode:{a}"] = "area not found on the map; matched by name only"
+
+        offices = []
+        if q.commute:
+            for o in q.commute["offices"]:
+                try:
+                    hit = await geocode(http, o["address"], q.city)
+                except Exception as e:
+                    log.warning("flats: office geocode failed: %s", type(e).__name__)
+                    hit = None
+                if hit is None or not in_india(*hit):
+                    errors["commute"] = f"office {o['label']} not found on the map"
+                    # no office, no commute: scraping every area would only return nothing
+                    return {"query": vars(q), "errors": errors, "listings": [],
+                            "counts": {"found": 0, "in_areas": 0, "shown": 0, "by_source": {}}}
+                offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
+            o1, o2 = [(o["lat"], o["lon"]) for o in offices]
+            progress("localities between the offices")
+            try:
+                cands = await commute.candidate_areas(http, o1, o2)
+            except Exception as e:
+                log.warning("flats: locality search failed: %s %s", type(e).__name__, e)
+                errors["commute_areas"] = "OpenStreetMap (Overpass) did not answer; searched your areas only"
+                cands = []
+            mine = {a.casefold() for a in centers}
+            for name, lat, lon in cands:
+                if name.casefold() not in mine:  # OSM's "Koramangala" is the user's "koramangala"
+                    mine.add(name.casefold())
+                    centers[name] = (lat, lon)
+            if not centers:  # no typed areas and nothing from OSM: there is nowhere to search
+                why = "OpenStreetMap (Overpass) did not answer" if errors.pop("commute_areas", None) \
+                    else "no localities were found between the offices"
+                errors["commute"] = f"{why}; add areas by hand"
+            extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
+        areas = list(centers)
+
+        async def one_source(name: str) -> list[Listing]:
+            got, fetched = [], False
+            if (wait := blocks.wait(f"source:{name}")) is not None:  # refused lately: skipped until retry_after
+                errors[name] = f"blocked earlier, skipped; tried again in {wait // 60 + 1} min"
+                return got
+            for a in areas:
+                try:
+                    progress(f"{name}: {a}")
+                    got += await SOURCES[name].fetch(q, a, centers[a], http)
+                    fetched = True
+                except Blocked as e:
+                    errors[name] = f"blocked, stopped for this search: {e}"
+                    blocks.refused(f"source:{name}")
+                    return got
+                except Exception as e:  # one site breaking must not sink the others
+                    log.exception("flats: %s failed on %s", name, a)
+                    errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
+            if fetched:  # only a page that came back proves the site lets the hub in again
+                blocks.ok(f"source:{name}")
+            return got
+
+        batches = await asyncio.gather(*(one_source(s) for s in q.sources))
+
+        own = store.imported_since(q.mode, user) if q.include_imported else []
+        raw = {(l.source, l.id): l for b in batches for l in b}  # pages overlap; same id once
+        for l in own:  # a scraped copy wins: an import has no site_ref, and a faked one must not stand in for it
+            raw.setdefault((l.source, l.id), l)
+        for l in raw.values():
+            l.also_on, l.offers, l.unverified = [], [], []  # imported rows carry what a previous search set
+        placed = [l for l in raw.values() if place(l, centers, q.radius_km)]
+        corr = society.corroboration(placed)
+        for l in placed:
+            society.classify(l, corr)
+        # only the admin's searches move the shared first_seen; anyone else's would eat their "new" marks
+        first_seen = (store.save(placed, q.mode) if shared
+                      else store.first_seen([(l.source, l.id) for l in placed]))
+        for l in placed:
+            l.first_seen = first_seen.get((l.source, l.id))
+        kept = merge_duplicates([l for l in placed if matches(l, q)])
+        await locate(http, kept, centers, q)
+        if q.commute:  # cheap straight-line cut first: fewer cells to ask Overpass about, fewer routes
+            kept = commute.prefilter(kept, *[(o["lat"], o["lon"]) for o in offices],
+                                     q.commute["max_ttt_min"], q.commute["max_gap_min"])
+        progress("nearby places")
+        await nearby.annotate(http, kept, errors)
+        if q.nearby_required:
+            kept = [l for l in kept if near_enough(l, q.nearby_required)]
+        if q.commute and kept:
+            progress("commute times")
+            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget per search
+            budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
+            routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, spent)
+                       for p, key in commute.route_keys().items()]
+            kept = await commute.route_all(routers, kept, offices, q.commute, errors)
+        progress("photos")
+        await photos.dedupe(kept, lambda u: photos.download(http.session, u))
+    if q.commute:
+        kept.sort(key=lambda l: (l.commute["worst_min"], -l.society_score, l.price or 0))
+    else:
+        kept.sort(key=lambda l: (-l.society_score, l.price or 0))
+    return {
+        **extra,
+        "query": vars(q),
+        "counts": {"found": len(raw), "in_areas": len(placed), "shown": len(kept),
+                   "by_source": {s: sum(l.source == s for l in raw.values()) for s in {l.source for l in raw.values()}}},
+        "errors": errors,
+        "listings": [l.to_dict() for l in kept],
+    }

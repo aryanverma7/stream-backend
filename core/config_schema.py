@@ -16,7 +16,7 @@ FIELD_TYPES = ("number", "text", "bool", "list", "table", "json", "secret")
 SECTIONS = [
     "Streamer.bot", "Points (Cloudbot)", "Roulette", "Credit OCR", "Spotify",
     "Rank (!rank)", "Greeter", "Discord go-live", "Twitch, YouTube & Kick",
-    "Break screen", "Login & site", "Editor app", "Follower goal", "Desk panel", "Bets & dares", "Other",
+    "Break screen", "Login & site", "Editor app", "Follower goal", "Desk panel", "Bets & dares", "Flat finder", "Other",
 ]
 
 _SECRET_RE = re.compile(r"secret|token|password|api_key|webhook", re.I)
@@ -39,7 +39,7 @@ def clean_discord_id(value) -> "str | None":
 # key: (section, type, label, description, extras)
 # extras "needed": True means the settings page flags the key while it is empty;
 # a key name instead flags it only while that bool setting is on.
-_SB, _PT, _RL, _OC, _SP, _RK, _GR, _DL, _TY, _BR, _LS, _ED, _FG, _DP, _MG = SECTIONS[:15]
+_SB, _PT, _RL, _OC, _SP, _RK, _GR, _DL, _TY, _BR, _LS, _ED, _FG, _DP, _MG, _FF = SECTIONS[:16]
 _ROWS = {
     "http_host": (_LS, "text", "Listen address", "Network address the backend binds to; 0.0.0.0 means every interface."),
     "http_port": (_LS, "number", "Listen port", "TCP port the backend serves on. Restart to apply."),
@@ -175,6 +175,12 @@ _ROWS = {
     "streamerbot_golive_events": (_DL, "list", "Go-live events", "Streamer.bot event names that count as going live."),
     "discord_live_image_url": (_DL, "text", "Image URL", "Image attached to the post instead of the stream thumbnail."),
     "discord_live_image_file": (_DL, "text", "Image file", "Local image file attached to the post; wins over the URL."),
+    "google_routes_api_key": (_FF, "secret", "Google Routes API key", "Key for the flat finder's two-office commute search (driving times with typical traffic). In the Google Cloud console create a project, enable the Routes API, turn on billing (needed even inside the monthly free allowance) and create an API key restricted to the Routes API."),
+    "flats_open_login": (_FF, "bool", "Open to any GitHub account", "Let anyone sign in with GitHub to use the flat finder (only the flat finder: the dashboard and the editor stay closed to them). Off: only you."),
+    "flats_searches_per_hour": (_FF, "number", "Searches per hour per person", "How many searches one signed-in person may start in an hour. You are not limited.", {"min": 1}),
+    "flats_route_budget": (_FF, "number", "Route requests per search", "Most route requests one commute search may make; flats past it are left out and the result says how many.", {"min": 1, "max": 2500}),
+    "flats_others_routes_per_day": (_FF, "number", "Route requests per day for others", "Route requests everyone but you may spend on commute searches in one day, shared between them. 0 = only you can search by commute.", {"min": 0}),
+    "flats_mem_max_members": (_FF, "number", "People per household", "Most people (owner included) in one flat-hunt household. Every member uses the owner's site sign-ins. At most 6.", {"min": 1, "max": 6}),
     "discord_live_youtube_wait_seconds": (_DL, "number", "YouTube wait", "How long to wait for a YouTube broadcast before posting.", {"unit": "seconds", "min": 0}),
 }
 
@@ -276,10 +282,11 @@ _RULES = {
     **{k: _INT0 for k in (
         "roulette_vote_cost_increment", "roulette_shield_reserve_creds", "roulette_ability_reserve_creds",
         "roulette_pistol_round_max_creds", "roulette_pistol_reserved_creds", "spotify_request_cost",
-        "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds")},
+        "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds",
+        "flats_others_routes_per_day")},
     **{k: _INT1 for k in (
         "roulette_trigger_cost", "ocr_workers", "spotify_max_track_seconds", "spotify_queue_preview_count",
-        "break_default_minutes", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},
+        "break_default_minutes", "flats_route_budget", "flats_searches_per_hour", "flats_mem_max_members", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},
     **{k: {"integer": True} for k in ("bet_window_seconds", "dare_max_length", "dare_decision_seconds")},
     # Sent as HTTP headers or OAuth form values exactly as saved.
     **{k: _CREDENTIAL for k in (
@@ -288,7 +295,7 @@ _RULES = {
         "gdrive_refresh_token", "gdrive_public_api_key", "discord_bot_token", "spotify_client_id",
         "spotify_client_secret", "spotify_refresh_token", "henrik_api_key", "twitch_client_id",
         "twitch_client_secret", "twitch_user_access_token", "twitch_refresh_token", "kick_client_id",
-        "kick_client_secret", "youtube_api_key")},
+        "kick_client_secret", "youtube_api_key", "google_routes_api_key")},
 }
 FIELDS = {
     k: {"label": r[2], "description": r[3], "section": r[0], "type": r[1], **(r[4] if len(r) > 4 else {}),

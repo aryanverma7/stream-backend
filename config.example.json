@@ -172,5 +172,11 @@
   "current_game": "valorant",
   "gta_ocr_mode": "act",
   "deadlock_ocr_mode": "act",
-  "gta_ocr_debounce_seconds": 8
+  "gta_ocr_debounce_seconds": 8,
+  "google_routes_api_key": "",
+  "flats_route_budget": 1200,
+  "flats_open_login": false,
+  "flats_searches_per_hour": 6,
+  "flats_others_routes_per_day": 0,
+  "flats_mem_max_members": 4
 }

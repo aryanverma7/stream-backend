@@ -39,6 +39,7 @@ from stream import streamlabs_oauth
 from editor import share_api
 from editor import transcriber_api
 from editor import uploader_api
+from flats import flats_api, mem_api
 from core.logger import get_logger
 from stream.widget_hub import widget_hub
 
@@ -66,6 +67,9 @@ PAGE_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accou
             "img-src 'self' data: blob:; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.com https://*.googleusercontent.com; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
+# The flat finder shows listing photos straight from the property sites' CDNs.
+FLATS_CSP = PAGE_CSP.replace("img-src 'self' data: blob:;", "img-src 'self' data: blob: https:;")
+
 
 async def _security_headers(request: web.Request, response: web.StreamResponse) -> None:
     """
@@ -78,7 +82,7 @@ async def _security_headers(request: web.Request, response: web.StreamResponse) 
     path = request.path
     # Every page but the homepage, so /admin.html or any other spelling cannot dodge it.
     if response.content_type == "text/html" and path not in ("/", "/index.html"):
-        h.setdefault("Content-Security-Policy", PAGE_CSP)
+        h.setdefault("Content-Security-Policy", FLATS_CSP if auth.path_matches(path, "/flats") else PAGE_CSP)
     h.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     h.setdefault("X-Content-Type-Options", "nosniff")
     # The browser default, stated: the share page's API key is restricted to this site by its Referer.
@@ -156,6 +160,9 @@ def build_app() -> web.Application:
     transcriber_api.register_routes(app)
     # Share-link guests: no session, the token in the body is checked in the handlers.
     share_api.register_routes(app)
+    # The flat finder: admin only, like the rest of /api/.
+    flats_api.register_routes(app)
+    mem_api.register_routes(app)
 
     # Registered LAST, deliberately - confirmed by testing that aiohttp
     # resolves the more specific routes above before falling through to
