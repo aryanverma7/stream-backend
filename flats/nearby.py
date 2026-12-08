@@ -4,9 +4,8 @@ One query per ~14 km block of results, never per listing; the answer is cached p
 cell for 30 days (flat_pois), so a cell asked once is not asked again. Distances are computed here."""
 from __future__ import annotations
 
-import math
-
 import asyncio
+import math
 
 import aiohttp
 
@@ -59,18 +58,18 @@ async def overpass(http, ql: str) -> dict:
     last: Exception = OverpassError("no endpoint")
     for url in (OVERPASS, *MIRRORS):
         try:
-            return await _overpass_once(http, url, ql)
+            return await _overpass_once(http, url, ql, 150 if url == OVERPASS else 45)
         except QueryFailed:
             raise
-        except (OverpassError, aiohttp.ClientError, asyncio.TimeoutError) as e:
+        except (OverpassError, aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:  # ValueError: an HTML error page
             last = e
             log.info("flats: Overpass %s failed: %s", url.split("/")[2], type(e).__name__)
     raise last
 
 
-async def _overpass_once(http, url: str, ql: str) -> dict:
+async def _overpass_once(http, url: str, ql: str, timeout: int) -> dict:
     async with http.session.post(url, data={"data": ql}, headers=UA,
-                                 timeout=aiohttp.ClientTimeout(total=150)) as r:
+                                 timeout=aiohttp.ClientTimeout(total=timeout)) as r:
         if r.status != 200:
             raise OverpassError(f"answered {r.status}")
         data = await r.json(content_type=None)
