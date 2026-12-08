@@ -4,11 +4,14 @@ installs, never in requirements.txt. The browser starts on the first real get(),
 cached_page() launches nothing. Blocks raise Blocked exactly like Http; the hub never solves a captcha.
 
 Proxies (`flats_proxies`: a list or comma/space separated text, or one rotating endpoint) are
-scheme://user:pass@host:port. `flats_proxy_mode` sticky = one proxy for the whole fetcher (one search),
-retry = move to the next one (relaunch) once after a Blocked. Only host:port is ever logged. Choose an Indian exit IP
-with the proxy provider (most take the country in the proxy's user name, e.g. user-country-in): the browser speaks
-en-IN in Asia/Kolkata. One launch is one identity: its user agent stays the same until the fetcher closes or a
-retry rotation relaunches it, and a caller's User-Agent header is never passed on.
+scheme://user:pass@host:port (no scheme = http://; credentials percent-encoded, decoded once for the backend;
+provider user names like user-country-in-session-ab12 pass through as they are). `flats_proxy_mode` sticky = one
+proxy for the whole fetcher (one search), retry = move to the next one (relaunch) once after a Blocked. Only
+host:port is ever logged; redact() strips URL, userinfo, name and password from every error. The exit country is
+chosen in the proxy string (e.g. user-country-in); geoip and the locale cannot move the IP: the browser speaks
+en-IN in Asia/Kolkata. One launch is one identity: its user agent (camoufox's fingerprint, nodriver's own Chrome
+one) stays the same until the fetcher closes or a retry rotation relaunches it, and a caller's User-Agent header
+is never passed on.
 
 JSON answers to the page's own XHR calls whose URL contains an XHR_KEYS entry (Housing's bulkPropertyDetails) are
 appended to the returned html as <script type="application/json" id="hub-xhr"> blocks; failed, empty or non-JSON
@@ -86,6 +89,24 @@ def _split(proxy: str) -> dict:
     if u.username:
         out["username"], out["password"] = unquote(u.username), unquote(u.password or "")
     return out
+
+
+def redact(text: str, proxies) -> str:
+    """text without any proxy URL, userinfo, user name or password (raw and percent-decoded). A name or
+    password under 3 characters is removed only in its user:pass@ form, so it cannot mangle unrelated text."""
+    s = str(text)
+    for p in proxies or []:
+        s = s.replace(p, "***")
+    s = _USERINFO.sub("", s)
+    for p in proxies or []:
+        u = urlsplit(p if "://" in p else "http://" + p)
+        user, pw = u.username or "", u.password or ""
+        for a, b in {(user, pw), (unquote(user), unquote(pw))}:
+            if a or b:
+                s = s.replace(f"{a}:{b}@" if b else f"{a}@", "")
+        for secret in {x for raw in (user, pw) if len(raw) >= 3 for x in (raw, unquote(raw)) if len(x) >= 3}:
+            s = s.replace(secret, "***")
+    return s
 
 
 def _wall(body: str) -> bool:
@@ -187,8 +208,8 @@ class _Nodriver:
         if proxy and urlsplit(proxy if "://" in proxy else "http://" + proxy).username:
             raise BrowserUnavailable("nodriver cannot use a proxy with a password; use camoufox")
         # ponytail: Chrome takes no proxy geo; en-IN fits Indian exit IPs only. camoufox if that matters.
-        from flats.sources import UA
-        args = [f"--lang={LOCALE}", f"--user-agent={UA}"] + ([f"--proxy-server={_split(proxy)['server']}"] if proxy else [])
+        # Chrome keeps its own user agent: a forced one would disagree with its version and platform.
+        args = [f"--lang={LOCALE}"] + ([f"--proxy-server={_split(proxy)['server']}"] if proxy else [])
         return cls(await nodriver.start(headless=True, browser_args=args))
 
     async def fetch(self, url, headers):  # nodriver exposes no status code: check() reads the page
@@ -222,6 +243,8 @@ def enabled() -> bool:
 
 
 class BrowserFetcher:
+    is_browser = True  # cached_page never caches an empty browser page
+
     def __init__(self, backend: str | None = None, proxies=None, proxy_mode: str | None = None,
                  sleep=asyncio.sleep, launch=None):
         backend = backend or config.get("flats_browser", "off")
@@ -243,12 +266,7 @@ class BrowserFetcher:
         return self.proxies[self.index % len(self.proxies)] if self.proxies else None
 
     def _clean(self, e: Exception) -> str:
-        s = _USERINFO.sub("", f"{type(e).__name__}: {e}")
-        for p in self.proxies:
-            u = urlsplit(p if "://" in p else "http://" + p)
-            for secret in {x for raw in (u.username, u.password) if raw for x in (raw, unquote(raw))}:
-                s = s.replace(secret, "***")
-        return s
+        return redact(f"{type(e).__name__}: {e}", self.proxies)
 
     async def __aenter__(self):
         return self
@@ -273,8 +291,10 @@ class BrowserFetcher:
             # the launch's own user agent, always: one identity per launch
             headers = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
             status, body, *xhr = await self.session.fetch(url, headers)
-        except (Blocked, BrowserUnavailable, asyncio.CancelledError):
+        except asyncio.CancelledError:
             raise
+        except (Blocked, BrowserUnavailable) as e:  # same kind, text cleaned: errors[] and events quote it
+            raise type(e)(redact(str(e), self.proxies)) from None
         except Exception as e:  # backend errors can quote the proxy URL with its password
             raise RuntimeError(self._clean(e)) from None
         return with_xhr(check(status, body or "", url), xhr[0] if xhr else [])

@@ -114,6 +114,9 @@ async def start(request):
     if not admin and (wait := retry_after(name)) is not None:
         return web.json_response({"error": f"At most {per_hour()} searches an hour; try again later.",
                                   "retry_after": wait}, status=429)
+    if not admin and (browser_only := sorted(set(q.sources) & set(IMPORTED))):
+        # these start the browser through the owner's paid proxies
+        return web.json_response({"error": f"Only the streamer can search {', '.join(browser_only)}."}, status=400)
     limit = None
     if q.commute and not admin:  # route calls spend the admin's paid keys: a shared daily allowance
         if _int("flats_others_routes_per_day", 0, 0) == 0:

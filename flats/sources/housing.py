@@ -4,7 +4,6 @@ hub-xhr script blocks; a page without them falls back to its ld+json (imports.re
 owner imports is read with). A new-launch project becomes one Listing per BHK configuration."""
 from __future__ import annotations
 
-import html as htmllib
 import json
 import re
 
@@ -25,7 +24,7 @@ def _items(page: str) -> list[dict]:
     out = []
     for m in _XHR.finditer(page):
         try:
-            data = json.loads(htmllib.unescape(m.group(1)))
+            data = json.loads(m.group(1))
         except ValueError:
             continue
         got = (data.get("data") or {}).get("bulkPropertyDetails") if isinstance(data, dict) else None
@@ -45,6 +44,16 @@ def _images(x: dict) -> list[str]:
             if isinstance(i, dict) and not i.get("videoUrl"):
                 out.append(i.get("src"))
     return [u for u in dict.fromkeys(out) if isinstance(u, str) and u.startswith("https://") and "youtube" not in u]
+
+
+def _names(rows) -> list[str]:
+    return [n for r in rows or [] if isinstance(r, dict) and (n := str(r.get("name") or "").strip())]
+
+
+def _bhk(name) -> int | None:
+    """2 from "2 BHK", "2.5 BHK" (never 25)."""
+    m = re.match(r"\s*(\d+)", str(name or ""))
+    return to_int(m.group(1)) if m else None
 
 
 def _per_sqft(x: dict) -> float | None:
@@ -68,16 +77,17 @@ def parse(page: str, mode: str) -> list[Listing]:
         except (KeyError, IndexError, TypeError, ValueError):
             lat = lon = None
         project = x.get("propertyType") == "project"
-        builder = ", ".join(b["name"] for b in x.get("brands") or [] if isinstance(b, dict) and b.get("name"))
+        builder = ", ".join(_names(x.get("brands")))
         sellers = [s for s in x.get("sellers") or [] if isinstance(s, dict)]
+        seller_names = _names(sellers)
         notes = [f"By {builder}." if builder else "",
                  f"Possession {p}." if (p := _feature(x, "Possession Starts")) else "",
                  "RERA verified." if "rera_verified" in (x.get("tags") or []) else "",
-                 "Sellers: " + ", ".join(s.get("name", "") for s in sellers) + "." if sellers else ""]
+                 "Sellers: " + ", ".join(seller_names) + "." if seller_names else ""]
         price = x.get("price") or (x.get("displayPrice") or {}).get("value")
         price = to_int(price[0] if isinstance(price, list) and price else price)
         configs = [c for c in ((x.get("meta") or {}).get("paymentPlanBreakup") or {}).get("data") or []
-                   if isinstance(c, dict) and to_int(re.sub(r"\D", "", str(c.get("apartment_group_name") or "")))]
+                   if isinstance(c, dict) and _bhk(c.get("apartment_group_name"))]
         rate = _per_sqft(x) if len(configs) > 1 else None
         base = dict(
             source=NAME, mode=mode, url=BASE + x["url"] if str(x.get("url") or "").startswith("/") else BASE,
@@ -98,14 +108,16 @@ def parse(page: str, mode: str) -> list[Listing]:
             continue
         seen = set()
         for c in configs:
-            bhk = to_int(re.sub(r"\D", "", str(c["apartment_group_name"])))
+            bhk = _bhk(c["apartment_group_name"])
             if bhk in seen:
                 continue
             seen.add(bhk)
             area = to_int(c.get("area_information"))
-            # ponytail: one price per project; the others are ₹/sq ft x area, an estimate the description says
-            est = round(rate * area) if rate and area and c is not configs[0] else None
-            out.append(Listing(id=f"{lid}-{bhk}", bhk=bhk, builtup_sqft=area, price=est if est else price,
+            # ponytail: one price per project; the others are ₹/sq ft x area, an estimate the description says,
+            # or unknown when there is no rate or area
+            first = c is configs[0]
+            est = round(rate * area) if not first and rate and area else None
+            out.append(Listing(id=f"{lid}-{bhk}", bhk=bhk, builtup_sqft=area, price=price if first else est,
                                **{**base, "description": base["description"] + (" Price estimated from ₹/sq ft." if est else "")}))
     return out
 

@@ -327,6 +327,21 @@ async def test_strangers_never_block_the_admins_search_slot(client, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_only_the_admin_may_pick_the_browser_sources(client, monkeypatch):
+    async def done(*a, **k):
+        return {"listings": []}
+
+    monkeypatch.setattr(search, "run", done)
+    body = {"mode": "rent", "city": "Pune", "areas": ["Baner"], "sources": ["nobroker", "housing", "acres99"]}
+    for user in ("stranger", "cutguy"):
+        r = await client.post("/api/flats/search", json=body, headers=H(user))
+        assert r.status == 400 and "acres99, housing" in (await r.json())["error"]
+    assert (await client.post("/api/flats/search", json=body, headers=H("aryan"))).status == 202
+    for j in flats_api.jobs.values():
+        await j["task"]
+
+
+@pytest.mark.asyncio
 async def test_commute_for_others_needs_a_daily_allowance_and_spends_it(client, monkeypatch):
     monkeypatch.setitem(config._data, "google_routes_api_key", "k")
     calls = []

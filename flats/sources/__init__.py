@@ -67,7 +67,8 @@ async def cached_page(http: Http, url: str, parse, delay: tuple[float, float]) -
     if hit is not None:
         return [Listing(**d) for d in hit]
     listings = parse(await http.get(url, delay=delay))
-    store.page_put(url, [l.to_dict() for l in listings])
+    if listings or not getattr(http, "is_browser", False):  # a browser page may just have missed its XHR
+        store.page_put(url, [l.to_dict() for l in listings])
     return listings
 
 

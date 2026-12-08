@@ -60,6 +60,26 @@ def test_housing_project_is_one_listing_per_bhk():
     assert a.site_ref == {"listing_id": "329603", "type": "project"}
 
 
+def _bulk(edit):
+    d = json.loads((FX / "housing_bulk.json").read_text())
+    edit(d["data"]["bulkPropertyDetails"][0])
+    return browser.with_xhr(LONG, [json.dumps(d)])
+
+
+def test_housing_odd_names_half_bhk_and_missing_rate():
+    def edit(x):
+        x["brands"] = [{"name": None}, {"name": 7}, {}, "x"]
+        x["sellers"] = [{"name": None, "type": "Seller"}, {"name": "Ok Ltd"}]
+        x["title"] = "A &amp; B"
+        x["meta"]["paymentPlanBreakup"]["data"][0]["apartment_group_name"] = "2.5 BHK"
+        x["features"] = [f for f in x["features"] if f.get("label") != "Avg. Price"]
+        x.pop("builtUpArea")
+    a, b = housing.parse(_bulk(edit), "buy")
+    assert (a.bhk, b.bhk) == (2, 4) and a.price == 20099263 and b.price is None
+    assert "By 7." in a.description and "Sellers: Ok Ltd." in a.description and "estimated" not in b.description
+    assert a.title == "A &amp; B"  # the JSON is read as it is, never html-unescaped
+
+
 def test_housing_page_without_xhr_falls_back_to_ld_json():
     ld = {"@type": "Apartment", "name": "Flat", "numberOfRooms": 2, "url": "https://housing.com/rent/1",
           "offers": {"price": 30000}}
@@ -153,7 +173,8 @@ async def test_fetch_stops_at_an_empty_page_and_uses_the_cache():
     async with BrowserFetcher(launch=fake.launch, sleep=_nosleep, proxies=[]) as b:
         got = await housing.fetch(q, "K R Puram", None, b)
         assert len(got) == 2 and len(fake.headers) == 2
-        assert len(await housing.fetch(q, "K R Puram", None, b)) == 2 and len(fake.headers) == 2  # cached
+        # page 1 cached; the empty page 2 is not (it may have missed its XHR), so only it is fetched again
+        assert len(await housing.fetch(q, "K R Puram", None, b)) == 2 and len(fake.headers) == 3
 
 
 async def test_sources_refuse_plain_http():

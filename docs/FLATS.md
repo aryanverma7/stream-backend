@@ -38,8 +38,12 @@ sites do not block it. Progress shows while it runs; see "Who can use it" for ho
   without the browser each says "needs flats_browser" in the result and the other sites still search,
   and you can still **import** their pages (see "Importing" below). Makaan has no source. A source on the
   browser is paced (4-9 s between pages) and, if a site still refuses, paused with the same 30 min to 24 h
-  wait as any other. The browser speaks en-IN in Asia/Kolkata, so pick an Indian exit with your proxy
-  provider (most put the country in the proxy's user name).
+  wait as any other. The browser speaks en-IN in Asia/Kolkata, but that does not move its IP: the exit
+  country is set in the proxy string by your provider, usually in the user name (for example
+  `http://user-country-in-session-ab12:pass@gate.example:8000`, or `customer-USER-cc-in-sessid-x_1:pw@host:port`;
+  no `http://` means http). Percent-encode `@ : / # ?` in the user name or password (`p@ss` is `p%40ss`).
+  The proxy's user name and password are never logged or shown in an error, only its host:port.
+  Only the streamer can tick 99acres and Housing: they run the browser through the streamer's paid proxies.
 - A page fetched in the last 6 hours (Settings > Flat finder > Keep fetched pages) is reused, so changing a filter and searching again is
   fast and costs the sites nothing.
 - If MagicBricks shows its "We'll be back soon!" page, the hub waits once (75 s) and tries
@@ -197,19 +201,26 @@ Either way every page goes through `cached_page()` (the `flat_pages` check comes
 every source is paced with its own jittered delay, and a 403/406/429, a challenge page or an empty/unreadable page raises
 `Blocked`, which `search.run` turns into `blocks.refused("source:<name>")` (30 min doubling to 24 h) and skips that source.
 The hub never solves a captcha. Proxies (`flats_proxies`, a list or one rotating endpoint; `flats_proxy_mode` `sticky` per
-search or `retry` = a new one only after a block; the browser runs en-IN / Asia/Kolkata, so the exit country (IN) is
-chosen in the proxy string; one launch keeps one user agent (a caller's User-Agent header is dropped), a retry
-rotation is a fresh launch; the credentials are never
-logged, only `host:port`; credentials must be percent-encoded, and a proxy that does not parse cleanly is skipped
-with a warning naming only its position) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`): `acres99`
-and `housing` (Query.sources may name them; the default stays the three plain ones). Given plain `Http` they raise
+search or `retry` = a new one only after a block; the browser runs en-IN / Asia/Kolkata (camoufox `locale`,
+`new_page(locale, timezone_id)`; nodriver `--lang` and a CDP timezone override), but geoip and the locale never move
+the IP: the exit country is chosen in the proxy string by the provider (e.g. `user-country-in-session-ab12`); one
+launch keeps one user agent (camoufox's fingerprint; nodriver keeps Chrome's own, never a forced one; a caller's
+User-Agent header is dropped), a retry rotation is a fresh launch; credentials must be percent-encoded and are
+decoded once for the backend (`_split`: server without credentials, username, password; no scheme = `http://`;
+provider user names with `- _ .` and digits pass through), a proxy that does not parse cleanly is skipped with a
+warning naming only its position; `browser.redact` strips the full URL, the userinfo and the user name and password
+(raw and decoded; under 3 characters only their `user:pass@` form) from every error the fetcher raises, so logs and
+`errors[]` never carry them, only `host:port`) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`): `acres99`
+and `housing` (Query.sources may name them, the admin only: anyone else gets a 400 from `POST /api/flats/search`;
+the default stays the three plain ones). An empty parse from the browser fetcher is never cached (a missed XHR must
+not hide the page for the TTL). Given plain `Http` they raise
 `BrowserUnavailable`, which `search.run` records as `errors[name]` without a backoff, and the search goes on.
 Housing (`flats/sources/housing.py`, `/in/{buy|rent}/{city}/{area}-gid/?page=N`, no BHK/price in the URL) reads the
 page's `bulkPropertyDetails` XHR: the fetcher records JSON answers whose URL contains an `XHR_KEYS` entry (camoufox
 `page.on("response")`, nodriver CDP best effort) and appends them as `<script type="application/json" id="hub-xhr">`
 (failed, empty, non-JSON or "Checksum Missing" answers dropped, never raised); a project is one Listing per BHK of
-`meta.paymentPlanBreakup` (`<listingId>-<bhk>`, the first at `price`, the others estimated at the "Avg. Price" per
-sq ft x area and said so), `coords`, `details.images` (no video entries, no youtube), builder, possession and RERA in
+`meta.paymentPlanBreakup` (`<listingId>-<bhk>`, BHK the leading number of its name, the first at `price`, the others
+estimated at the "Avg. Price" per sq ft x area and said so, else no price), `coords`, `details.images` (no video entries, no youtube), builder, possession and RERA in
 the description; no XHR falls back to `imports.read_ld_json`. 99acres (`flats/sources/acres99.py`,
 `search/property/{buy|rent}/{area}-{city}?preference=S|R&res_com=R&bedroom_num&budget_min&budget_max&page`) reads
 `__initialData__` when present, else the cards (`id="tuple_srp_`, id from `data-custominfo` JSON, one Listing per
