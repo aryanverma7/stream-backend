@@ -99,8 +99,12 @@ def redact(text: str, proxies) -> str:
         s = s.replace(p, "***")
     s = _USERINFO.sub("", s)
     for p in proxies or []:
-        u = urlsplit(p if "://" in p else "http://" + p)
-        user, pw = u.username or "", u.password or ""
+        try:
+            u = urlsplit(p if "://" in p else "http://" + p)
+            user, pw = u.username or "", u.password or ""
+        except ValueError:  # malformed (e.g. an unencoded '[' in the password): split the userinfo by hand
+            info = p.split("://", 1)[-1].rpartition("@")[0]
+            user, _, pw = info.partition(":")
         for a, b in {(user, pw), (unquote(user), unquote(pw))}:
             if a or b:
                 s = s.replace(f"{a}:{b}@" if b else f"{a}@", "")

@@ -10,7 +10,10 @@ import time
 
 from core import db
 from core.config import config
+from core.logger import get_logger
 from flats import browser
+
+log = get_logger("flats")
 
 _DDL = """CREATE TABLE IF NOT EXISTS flat_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL,
     source TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, acked INTEGER NOT NULL DEFAULT 0);"""
@@ -33,19 +36,25 @@ def clean(message: str) -> str:
 
 
 def add(source: str, kind: str, message: str, now: float | None = None) -> int | None:
-    """Record an alert; returns its id, or None when the same source+kind was recorded within DEDUPE_SECONDS."""
-    now = time.time() if now is None else now
-    c = _c()
-    if c.execute("SELECT 1 FROM flat_alerts WHERE source=? AND kind=? AND at > ?",
-                 (source, kind, now - DEDUPE_SECONDS)).fetchone():
+    """Record an alert; returns its id, or None when the same source+kind was recorded within DEDUPE_SECONDS.
+    Never raises: an alert is a side note to the caller's real work, so a failure is logged and dropped."""
+    try:
+        now = time.time() if now is None else now
+        text = clean(message)
+        c = _c()
+        if c.execute("SELECT 1 FROM flat_alerts WHERE source=? AND kind=? AND at > ?",
+                     (source, kind, now - DEDUPE_SECONDS)).fetchone():
+            return None
+        with db.transaction():
+            aid = c.execute("INSERT INTO flat_alerts (at, source, kind, message) VALUES (?, ?, ?, ?)",
+                            (now, source, kind, text)).lastrowid
+            c.execute("DELETE FROM flat_alerts WHERE at < ?", (now - KEEP_DAYS * 86400,))
+            c.execute("DELETE FROM flat_alerts WHERE id NOT IN (SELECT id FROM flat_alerts ORDER BY id DESC LIMIT ?)",
+                      (KEEP,))
+        return aid
+    except Exception as e:
+        log.warning("flats: alert %s/%s not recorded: %s", source, kind, type(e).__name__)
         return None
-    with db.transaction():
-        aid = c.execute("INSERT INTO flat_alerts (at, source, kind, message) VALUES (?, ?, ?, ?)",
-                        (now, source, kind, clean(message))).lastrowid
-        c.execute("DELETE FROM flat_alerts WHERE at < ?", (now - KEEP_DAYS * 86400,))
-        c.execute("DELETE FROM flat_alerts WHERE id NOT IN (SELECT id FROM flat_alerts ORDER BY id DESC LIMIT ?)",
-                  (KEEP,))
-    return aid
 
 
 def recent(limit: int = 100) -> list[dict]:

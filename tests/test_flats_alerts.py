@@ -44,6 +44,52 @@ def test_messages_are_redacted_and_capped():
     assert len(msg) == alerts.MAX_CHARS
 
 
+def test_malformed_proxy_does_not_raise_and_is_masked(monkeypatch):
+    bad = "http://bob:hun[ter2@proxy.example:8000"
+    monkeypatch.setitem(config._data, "flats_proxies", [bad])
+    assert alerts.add("housing", "blocked", f"failed via {bad} and again hun[ter2 alone") is not None
+    msg = alerts.recent()[0]["message"]
+    assert "hun[ter2" not in msg and "bob" not in msg
+
+
+def test_add_never_raises_on_db_failure(monkeypatch):
+    def boom():
+        raise RuntimeError("db gone")
+    monkeypatch.setattr(alerts, "_c", boom)
+    assert alerts.add("housing", "blocked", "x") is None
+
+
+@pytest.mark.asyncio
+async def test_search_survives_a_failing_alert_store(monkeypatch):
+    async def blocked(q, area, center, http):
+        raise Blocked("403")
+
+    async def nothing(*a, **k):
+        return None
+
+    def boom():
+        raise RuntimeError("db gone")
+
+    store.geocode_put("baner, pune", (18.56, 73.78))
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=blocked)})
+    monkeypatch.setattr(search.nearby, "annotate", nothing)
+    monkeypatch.setattr(alerts, "_c", boom)
+    q = search.Query(mode="rent", city="Pune", areas=["Baner"], sources=["nobroker"], society="any")
+    res = await search.run(q, user="aryan")
+    assert res is not None and blocks.wait("source:nobroker") is not None
+
+
+def test_mem_refusal_recorded_even_when_alerts_fail(monkeypatch):
+    from flats import mem_api
+
+    def boom(*a, **k):
+        raise RuntimeError("alerts down")
+    monkeypatch.setattr(mem_api.alerts, "add", boom)
+    with pytest.raises(RuntimeError):
+        mem_api._paused(999, "nobroker", "403 /login", user="aryan")
+    assert blocks.wait(mem_api._ukey("aryan", "nobroker")) is not None
+
+
 def test_same_source_and_kind_is_deduped_for_ten_minutes():
     assert alerts.add("nobroker", "blocked", "a", now=1000) is not None
     assert alerts.add("nobroker", "blocked", "b", now=1000 + 599) is None
