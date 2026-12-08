@@ -492,7 +492,29 @@ async def test_reveal_errors_and_refusal(client, monkeypatch):
                                                                   "said_role": "owner"}))
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
     assert r.status == 200 and mem.site_row(mid, "nobroker")["status"] == "connected"
-    assert blocks.until(f"mem:{mid}:nobroker") is None  # success resets the doubling
+    assert blocks.wait(f"mem:{mid}:nobroker") is None  # success resets the doubling
+
+
+@pytest.mark.asyncio
+async def test_a_magicbricks_flat_without_its_site_ids_is_never_sent_to_the_site(client, monkeypatch):
+    mid = connected("aryan", "magicbricks")
+    job_with("aryan", L("magicbricks", "m1", site_ref={"encId": "E"}))  # an import or old row: no oid
+    fake = FakeSite({"name": "Seema", "phone": "9123456789", "said_role": "owner"})
+    monkeypatch.setattr(connectors, "get", lambda site: fake)
+    r = await client.post("/api/flats/contacts/reveal", json={"source": "magicbricks", "id": "m1"}, headers=H("aryan"))
+    assert r.status == 409 and (await r.json())["error"] == "Search for this flat again"
+    assert fake.calls == 0 and blocks.wait(f"mem:{mid}:magicbricks") is None
+    assert mem.site_row(mid, "magicbricks")["status"] == "connected"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{"source": "x" * 1_000_000, "id": "p1"}, {"source": "evil", "id": "p1"},
+                                  {"source": "nobroker", "id": "p" * 201}, {"source": "nobroker", "id": ""}])
+async def test_marks_viewed_called_refuse_unknown_sources_and_huge_ids(client, body):
+    for path in ("marks", "viewed", "called"):
+        r = await client.post(f"/api/flats/{path}", json={**body, "kind": "like"}, headers=H("aryan"))
+        assert r.status == 400, path
+    assert mem.c().execute("SELECT COUNT(*) FROM flat_mem_marks").fetchone()[0] == 0
 
 
 @pytest.mark.asyncio

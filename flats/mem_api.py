@@ -17,7 +17,7 @@ from core import auth
 from core.logger import get_logger
 from flats import blocks, connectors, household as hh, mem, store
 from flats.connectors import LoginError, Refused, RevealError
-from flats.models import Listing
+from flats.models import SOURCES, Listing
 
 log = get_logger("flats")
 REVEALS_PER_HOUR = 10
@@ -310,9 +310,13 @@ def _as_listing(d: dict) -> Listing | None:
         return None
 
 
+def _need_mem(user: str) -> int:
+    return mem.need(user)["id"]
+
+
 def _ids(b: dict) -> tuple[str, str]:
     source, lid = b.get("source"), b.get("id", b.get("listing_id"))
-    if not isinstance(source, str) or not isinstance(lid, (str, int)) or not source or len(str(lid)) > 100:
+    if source not in SOURCES or not isinstance(lid, (str, int)) or isinstance(lid, bool) or not 0 < len(str(lid)) <= 200:
         raise mem.MemError("Send source and id")
     return source, str(lid)
 
@@ -320,7 +324,7 @@ def _ids(b: dict) -> tuple[str, str]:
 @handles
 async def reveal(request, user):
     source, lid = _ids(await _body(request))
-    mid = mem.need(user)["id"]
+    mid = _need_mem(user)
     if row := hh.contact_get(mid, source, lid):  # never spend an unlock twice
         return web.json_response({"contact": hh.shown(row, user)})
     if source not in connectors.SITES or (mem.site_row(mid, source) or {}).get("status") not in ("connected",
@@ -336,6 +340,8 @@ async def reveal(request, user):
     listing = _as_listing(found) if found else None
     if listing is None:
         return _err("Search for this flat again first", 404)
+    if source == "magicbricks" and not (listing.site_ref.get("encId") and listing.site_ref.get("oid")):
+        return _err("Search for this flat again", 409)  # an import or old row: the site would only refuse
     jar = mem.jar(mid, source)
     if not jar:
         return _err(f"Connect {source} first", 409)
@@ -366,10 +372,6 @@ async def reveal(request, user):
         return web.json_response({"contact": hh.shown(hh.contact_get(mid, source, lid), user)})
     finally:
         _revealing.discard(mid)
-
-
-def _need_mem(user: str) -> int:
-    return mem.need(user)["id"]
 
 
 @handles

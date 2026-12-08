@@ -113,11 +113,11 @@ def viewed(user: str, source: str, lid: str) -> str:
     return token
 
 
-def called(user: str, source: str, lid: str, how: str = "called", mid: int | None = None) -> str:
-    mid = mem.mem_id_for_marks(user) if mid is None else mid
-    where, params = "mem_id=? AND source=? AND listing_id=? AND how=?", (mid, source, lid, how)
+def called(user: str, source: str, lid: str) -> str:
+    mid = mem.mem_id_for_marks(user)
+    where, params = "mem_id=? AND source=? AND listing_id=? AND how='called'", (mid, source, lid)
     token = _snapshot(user, mid, "flat_mem_called", where, params)
-    record_called(mid, source, lid, how, user)
+    record_called(mid, source, lid, "called", user)
     return token
 
 

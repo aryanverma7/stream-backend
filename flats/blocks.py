@@ -44,10 +44,5 @@ def ok(key: str) -> None:
     _c().execute("DELETE FROM flat_blocks WHERE key=?", (key,))
 
 
-def until(key: str) -> float | None:
-    row = _c().execute("SELECT until FROM flat_blocks WHERE key=?", (key,)).fetchone()
-    return row["until"] if row else None
-
-
 def forget_prefix(prefix: str) -> None:
     _c().execute("DELETE FROM flat_blocks WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
