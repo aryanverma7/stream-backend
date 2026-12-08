@@ -246,6 +246,16 @@ def enabled() -> bool:
     return config.get("flats_browser", "off") in BACKENDS
 
 
+def status() -> dict:
+    """What Scraper Health shows: the configured backend and whether its package is importable here (None = off)."""
+    mode = config.get("flats_browser", "off")
+    return {"mode": mode, "installed": importlib.util.find_spec(mode) is not None if mode in BACKENDS else None}
+
+
+def usable() -> bool:
+    return enabled() and status()["installed"] is True
+
+
 class BrowserFetcher:
     is_browser = True  # cached_page never caches an empty browser page
 
