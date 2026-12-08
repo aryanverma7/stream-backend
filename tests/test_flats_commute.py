@@ -218,6 +218,24 @@ async def test_route_all_keeps_short_and_equal_commutes():
 
 
 @pytest.mark.asyncio
+async def test_a_stop_after_every_flat_routed_is_no_error():
+    r = FakeRouter(_times(11.0, (40, 40), (40, 40)))
+    r.stopped, r.budget = "budget", 8
+    errors = {}
+    assert len(await commute.route_all([r], [L(lat=11.0)], OFFICES, C, errors)) == 1
+    assert "commute" not in errors
+
+
+@pytest.mark.asyncio
+async def test_a_stop_that_leaves_flats_unrouted_says_how_many():
+    r = FakeRouter(_times(11.0, (40, 40), (40, 40)))
+    r.stopped, r.budget = "budget", 8
+    errors = {}
+    await commute.route_all([r], [L(id="a", lat=11.0), L(id="b", lat=13.0)], OFFICES, C, errors)
+    assert errors["commute"] == "route limit of 8 requests reached: 1 flats left out"
+
+
+@pytest.mark.asyncio
 async def test_gap_over_the_limit_is_dropped():
     class Lopsided(FakeRouter):
         async def seconds(self, a, b, slot):
