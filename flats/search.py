@@ -185,8 +185,13 @@ def route_budget() -> int:
 
 def browser_fetcher():
     """One BrowserFetcher per search while flats_browser is on (it launches nothing until a page misses the
-    cache), else an empty context."""
-    return browser.BrowserFetcher() if browser.enabled() else contextlib.nullcontext()
+    cache), else an empty context. A browser that is not installed means a search without it, not a failed one."""
+    if browser.enabled():
+        try:
+            return browser.BrowserFetcher()
+        except browser.BrowserUnavailable as e:
+            log.warning("flats: %s; searching without the browser", e)
+    return contextlib.nullcontext()
 
 
 def fetcher_for(source, http, page_browser):

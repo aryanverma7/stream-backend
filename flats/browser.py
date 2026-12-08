@@ -9,9 +9,11 @@ retry = move to the next one (relaunch) once after a Blocked. Only host:port is 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import importlib.util
 import random
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from core.config import config
 from core.logger import get_logger
@@ -19,8 +21,13 @@ from flats.sources import Blocked
 
 log = get_logger("flats")
 MODES = ("off", "camoufox", "nodriver")
-_WALL = re.compile(r"we'll be back soon|access denied|just a moment|captcha|are you a robot|"
-                   r"verify you are human|cf-challenge|px-captcha|request unsuccessful", re.I)
+# Challenge pages only: these phrases count in the <title> or in a short page (a real results page is long
+# and may well load a recaptcha script), the markers anywhere.
+_WALL = re.compile(r"we'll be back soon|access denied|just a moment|attention required|captcha|are you a robot|"
+                   r"verify you are human|security check|request unsuccessful", re.I)
+_MARKER = re.compile(r"cf-challenge|cf_chl_opt|id=.?px-captcha|_Incapsula_Resource", re.I)
+_TITLE = re.compile(r"<title[^>]*>([^<]*)", re.I)
+SHORT_PAGE = 3000
 _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 
 
@@ -46,14 +53,20 @@ def _split(proxy: str) -> dict:
     u = urlsplit(proxy if "://" in proxy else "http://" + proxy)
     out = {"server": f"{u.scheme}://{u.hostname}" + (f":{u.port}" if u.port else "")}
     if u.username:
-        out["username"], out["password"] = u.username, u.password or ""
+        out["username"], out["password"] = unquote(u.username), unquote(u.password or "")
     return out
+
+
+def _wall(body: str) -> bool:
+    title = _TITLE.search(body)
+    return bool(_MARKER.search(body[:20000]) or (title and _WALL.search(title.group(1)))
+                or (len(body) < SHORT_PAGE and _WALL.search(body)))
 
 
 def check(status: int | None, body: str, url: str) -> str:
     """Http._once's block rules plus the browser walls: raise Blocked, else the body."""
     path = url.split("?")[0]
-    if status in (403, 406, 429) or not body.strip() or _WALL.search(body[:20000]):
+    if status in (403, 406, 429) or not body.strip() or _wall(body):
         raise Blocked(f"{status or 'page'} from {path}")
     if status and status >= 400:
         raise RuntimeError(f"HTTP {status} from {path}")
@@ -74,7 +87,13 @@ class _Camoufox:
             raise BrowserUnavailable("flats_browser is camoufox but it is not installed: pip install 'camoufox[geoip]'") from None
         # geoip=True: locale, timezone and position follow the proxy's exit IP
         cm = AsyncCamoufox(headless=True, proxy=_split(proxy) if proxy else None, geoip=bool(proxy), humanize=True)
-        return cls(cm, await cm.__aenter__())
+        try:
+            browser = await cm.__aenter__()
+        except BaseException:  # a launch cancelled or failed half way must not leave Firefox running
+            with contextlib.suppress(Exception):
+                await cm.__aexit__(None, None, None)
+            raise
+        return cls(cm, browser)
 
     async def fetch(self, url, headers):
         if self.page is None:
@@ -128,12 +147,17 @@ class BrowserFetcher:
         backend = backend or config.get("flats_browser", "off")
         if launch is None and backend not in BACKENDS:
             raise BrowserUnavailable(f"flats_browser {backend!r} is not one of {', '.join(MODES)}")
+        if launch is None and importlib.util.find_spec(backend) is None:
+            raise BrowserUnavailable(f"flats_browser is {backend} but it is not installed on this machine")
         self.launch = launch or BACKENDS[backend]
         self.proxies = proxy_list(config.get("flats_proxies", []) if proxies is None else proxies)
         self.mode = proxy_mode or config.get("flats_proxy_mode", "sticky")
         self.sleep = sleep
         self.index = random.randrange(len(self.proxies)) if self.proxies else 0
         self.session = None
+        # ponytail: one page, one lock: sources share the fetcher one page at a time. A page per fetch if
+        # several browser sources ever need to run side by side.
+        self.lock = asyncio.Lock()
 
     def _proxy(self) -> str | None:
         return self.proxies[self.index % len(self.proxies)] if self.proxies else None
@@ -141,7 +165,8 @@ class BrowserFetcher:
     def _clean(self, e: Exception) -> str:
         s = _USERINFO.sub("", f"{type(e).__name__}: {e}")
         for p in self.proxies:
-            for secret in filter(None, (urlsplit(p if "://" in p else "http://" + p).password,)):
+            u = urlsplit(p if "://" in p else "http://" + p)
+            for secret in {x for raw in (u.username, u.password) if raw for x in (raw, unquote(raw))}:
                 s = s.replace(secret, "***")
         return s
 
@@ -149,7 +174,8 @@ class BrowserFetcher:
         return self
 
     async def __aexit__(self, *exc):
-        await self._close()
+        async with self.lock:
+            await self._close()
 
     async def _close(self):
         s, self.session = self.session, None
@@ -173,13 +199,14 @@ class BrowserFetcher:
 
     async def get(self, url: str, delay: tuple[float, float] = (2.0, 4.0), headers: dict | None = None) -> str:
         await self.sleep(random.uniform(*delay))
-        try:
-            return await self._once(url, headers)
-        except Blocked:
-            if self.mode != "retry" or not self.proxies:
-                raise
-            old = where(self._proxy())
-            self.index += 1
-            log.info("flats: blocked via %s, once more via %s", old, where(self._proxy()))
-            await self._close()
-            return await self._once(url, headers)
+        async with self.lock:
+            try:
+                return await self._once(url, headers)
+            except Blocked:
+                if self.mode != "retry" or not self.proxies:
+                    raise
+                old = where(self._proxy())
+                self.index += 1
+                log.info("flats: blocked via %s, once more via %s", old, where(self._proxy()))
+                await self._close()
+                return await self._once(url, headers)

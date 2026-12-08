@@ -32,11 +32,11 @@ Open the Flats page on the site, pick rent or buy, the city and up to 10 areas, 
 sites do not block it. Progress shows while it runs; see "Who can use it" for how many run at once.
 
 - **Searched by the hub:** MagicBricks, NoBroker, SquareYards.
-- **Searched with a headless browser (optional):** 99acres and Housing.com (Makaan too). These sites
-  block plain automated visitors, so the hub reads them only when Settings > Flat finder > Browser
-  fetcher is set to Camoufox or Nodriver (installed separately), optionally through proxies. They are
-  paced and, if a site still refuses, paused with the same 30 min to 24 h wait as any other source.
-  With the browser fetcher off, or when a site refuses it, they are **imported by you**: see "Importing" below.
+- **Headless browser (optional):** Settings > Flat finder > Browser fetcher (Camoufox or Nodriver,
+  installed separately, optionally through proxies) is used only by sources that opt in with
+  `BROWSER = True`. None does yet: 99acres and Housing.com (Makaan too) block plain automated visitors and
+  stay **imported by you** (see "Importing" below) until their browser fetchers land. A source on the
+  browser is paced and, if a site still refuses, paused with the same 30 min to 24 h wait as any other.
 - A page fetched in the last 6 hours is reused, so changing a filter and searching again is
   fast and costs the sites nothing.
 - If MagicBricks shows its "We'll be back soon!" page, the hub waits once (75 s) and tries
@@ -91,7 +91,7 @@ used up, the remaining flats are left out and the result says how many.
 
 ## Importing 99acres and Housing.com (the fallback)
 
-Use this when the browser fetcher is off or a site has paused itself.
+Use this for 99acres and Housing.com (the hub does not search them yet), or when a site has paused itself.
 
 1. Open the search on 99acres or Housing.com in your own browser, with the filters you want.
 2. Send the page to the hub from the Flats page's import box (the page's address and its HTML).
@@ -195,8 +195,9 @@ every source is paced with its own jittered delay, and a 403/406/429, a challeng
 `Blocked`, which `search.run` turns into `blocks.refused("source:<name>")` (30 min doubling to 24 h) and skips that source.
 The hub never solves a captcha. Proxies (`flats_proxies`, a list or one rotating endpoint; `flats_proxy_mode` `sticky` per
 search or `retry` = a new one only after a block; locale/timezone/geoip follow the proxy; the credentials are never
-logged, only `host:port`) belong to the browser fetcher. 99acres and Housing/Makaan use the browser fetcher when
-`flats_browser` is on, else stay import-only. `/api/flats/import` stays as the fallback for any site, whichever fetcher
+logged, only `host:port`) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`); none does
+yet, so 99acres and Housing/Makaan stay import-only until their fetchers land. A backend that is not installed
+logs a warning and the search runs without the browser. `/api/flats/import` stays as the fallback for any site, whichever fetcher
 is configured. The owner posts the page to
 `/api/flats/import` (`flats/imports.py` detects the site by host, then page markers; Housing via generic ld+json,
 untested against a real page); rows go to `flat_imports (username, source, id)` and join that user's searches of that

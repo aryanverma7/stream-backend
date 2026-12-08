@@ -103,6 +103,7 @@ async def test_closes_on_error_and_on_cancel():
     (200, "<div id=px-captcha></div>"), (200, "We'll be back soon!"),
 ])
 async def test_walls_raise_blocked(answer):
+    """Challenge pages only (see test_a_normal_page_with_recaptcha_is_not_a_wall)."""
     async with fetcher(Fake([answer])) as b:
         with pytest.raises(Blocked):
             await b.get("https://a/1?secret=q", (0, 0))
@@ -162,9 +163,12 @@ async def test_missing_package_is_browser_unavailable(monkeypatch):
         return real(name, *a, **k)
     monkeypatch.setattr(builtins, "__import__", no)
     for backend in ("camoufox", "nodriver"):
-        async with BrowserFetcher(backend=backend, proxies=[], sleep=_nosleep) as b:
-            with pytest.raises(BrowserUnavailable, match=backend):
-                await b.get("https://a/1", (0, 0))
+        with pytest.raises(BrowserUnavailable, match=backend):
+            await browser.BACKENDS[backend](None)
+    monkeypatch.setattr(browser.importlib.util, "find_spec", lambda name: None)
+    for backend in ("camoufox", "nodriver"):
+        with pytest.raises(BrowserUnavailable, match=backend):
+            BrowserFetcher(backend=backend, proxies=[])
     with pytest.raises(BrowserUnavailable):
         BrowserFetcher(backend="off", proxies=[])
 
@@ -177,4 +181,72 @@ def test_only_browser_sources_get_the_browser(monkeypatch):
     monkeypatch.setitem(config._data, "flats_browser", "off")
     assert not browser.enabled() and search.browser_fetcher().__class__.__name__ == "nullcontext"
     monkeypatch.setitem(config._data, "flats_browser", "camoufox")
+    monkeypatch.setattr(browser.importlib.util, "find_spec", lambda name: object())
     assert isinstance(search.browser_fetcher(), BrowserFetcher)
+    monkeypatch.setattr(browser.importlib.util, "find_spec", lambda name: None)
+    assert search.browser_fetcher().__class__.__name__ == "nullcontext"  # not installed: search without it
+
+
+@pytest.mark.parametrize("body", [
+    PAGE.replace("<body>", '<head><title>2 BHK flats</title><script src="https://www.google.com/recaptcha/api.js">'
+                 '</script></head><body>' + "x" * browser.SHORT_PAGE),
+    "<title>Flats</title>" + "listing " * 500 + "solve the captcha to log in",
+])
+async def test_a_normal_page_with_recaptcha_is_not_a_wall(body):
+    async with fetcher(Fake([(200, body)])) as b:
+        assert await b.get("https://a/1", (0, 0)) == body
+
+
+async def test_concurrent_gets_share_one_launch_one_at_a_time():
+    active, peak = 0, 0
+
+    class Slow(Fake):
+        async def fetch(self, url, headers):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return await super().fetch(url, headers)
+    fake = Slow()
+    async with fetcher(fake) as b:
+        await asyncio.gather(*(b.get(f"https://a/{i}", (0, 0)) for i in range(4)))
+    assert peak == 1 and len(fake.launched) == 1 and fake.closed == 1
+
+
+async def test_percent_encoded_credentials_are_decoded_and_redacted(caplog):
+    proxy = "http://us%40er:p%40ss%3Aw0rd@p3.example:8003"
+    assert browser._split(proxy) == {"server": "http://p3.example:8003", "username": "us@er", "password": "p@ss:w0rd"}
+    caplog.set_level(logging.DEBUG)
+    fake = Fake([ConnectionError("auth us@er / p@ss:w0rd (raw us%40er p%40ss%3Aw0rd) failed")])
+    async with fetcher(fake, proxies=[proxy]) as b:
+        with pytest.raises(RuntimeError) as e:
+            await b.get("https://a/1", (0, 0))
+    for secret in ("us@er", "p@ss:w0rd", "us%40er", "p%40ss%3Aw0rd"):
+        assert secret not in caplog.text + str(e.value)
+
+
+async def test_cancelled_camoufox_launch_closes_the_context(monkeypatch):
+    import sys
+    import types
+    exits = []
+
+    class Cm:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            await asyncio.sleep(10)
+
+        async def __aexit__(self, *a):
+            exits.append(a)
+    mod = types.ModuleType("camoufox.async_api")
+    mod.AsyncCamoufox = Cm
+    monkeypatch.setitem(sys.modules, "camoufox", types.ModuleType("camoufox"))
+    monkeypatch.setitem(sys.modules, "camoufox.async_api", mod)
+    t = asyncio.ensure_future(browser.BACKENDS["camoufox"](None))
+    await asyncio.sleep(0)
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    assert len(exits) == 1
