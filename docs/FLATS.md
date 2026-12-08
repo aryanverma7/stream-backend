@@ -283,6 +283,7 @@ its area fetches succeeded. Limits
 (in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour, 300 mark/viewed/called
 writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each household keeps its newest 5000 rows in
 each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).
+**Quiet 404s and Overpass mirrors**: a plain-site `ClientResponseError` 404 for one area (SquareYards has no page for small OSM localities) is "nothing there": no `errors[]` row, no alert, and it counts as a fetched page; a source with 0 listings over every area still raises `empty_result`. `nearby.overpass` tries `OVERPASS`, then `MIRRORS`, on a non-200, a connection error or a timeout; a query the server gave up on (`QueryFailed`) is not retried.
 **Scraper alerts (task 079, `flats/alerts.py`)**: table `flat_alerts (id, at, source, kind, message, acked)`. `add(source,
 kind, message)` redacts proxy URLs/userinfo/passwords (`browser.redact` over `flats_proxies`, plus `password=`/`key=`/
 `token=` values), caps the message at 300 chars, records the same source+kind at most once per 10 min, and prunes to the

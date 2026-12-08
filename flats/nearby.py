@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import math
 
+import asyncio
+
 import aiohttp
 
 from core.logger import get_logger
@@ -46,15 +48,35 @@ class OverpassError(Exception):
     pass
 
 
+class QueryFailed(OverpassError):
+    """The server ran the query and gave up (too heavy): a mirror would give up too, so no fallback."""
+
+
+MIRRORS = ("https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter")  # tried when the main one fails
+
+
 async def overpass(http, ql: str) -> dict:
-    async with http.session.post(OVERPASS, data={"data": ql}, headers=UA,
+    last: Exception = OverpassError("no endpoint")
+    for url in (OVERPASS, *MIRRORS):
+        try:
+            return await _overpass_once(http, url, ql)
+        except QueryFailed:
+            raise
+        except (OverpassError, aiohttp.ClientError, asyncio.TimeoutError) as e:
+            last = e
+            log.info("flats: Overpass %s failed: %s", url.split("/")[2], type(e).__name__)
+    raise last
+
+
+async def _overpass_once(http, url: str, ql: str) -> dict:
+    async with http.session.post(url, data={"data": ql}, headers=UA,
                                  timeout=aiohttp.ClientTimeout(total=150)) as r:
         if r.status != 200:
             raise OverpassError(f"answered {r.status}")
         data = await r.json(content_type=None)
     # a query that ran out of time still answers 200, with partial elements and an error remark
     if not isinstance(data, dict) or "error" in str(data.get("remark", "")).lower():
-        raise OverpassError("query failed on the server")
+        raise QueryFailed("query failed on the server")
     return data
 
 
