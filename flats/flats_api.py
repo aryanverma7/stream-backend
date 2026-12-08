@@ -18,7 +18,7 @@ from aiohttp import web
 from core import auth, db
 from core.config import config
 from core.logger import get_logger
-from flats import alerts, blocks, commute, household, imports, search, store, suggest
+from flats import alerts, blocks, browser, commute, household, imports, search, store, suggest
 from flats.models import AMENITIES, FURNISHING, IMPORTED, NEARBY, SCRAPED, TRAVEL_MODES, Query
 
 log = get_logger("flats")
@@ -87,7 +87,9 @@ async def options(_):
                               "society": ["strict", "likely", "any"],
                               "tenant": ["family", "bachelor_male", "bachelor_female"],
                               "posted_by": ["owner", "agent"],
-                              "nearby": NEARBY, "travel_mode": TRAVEL_MODES})
+                              "nearby": NEARBY, "travel_mode": TRAVEL_MODES,
+                              # sources that need the headless browser, listed only when one is set up here
+                              "browser": [n for n, m in search.SOURCES.items() if getattr(m, "BROWSER", False)] if browser.usable() else []})
 
 
 async def me(request):
@@ -247,7 +249,8 @@ async def admin_health(request):
         return no
     sources = [{"name": n, "wait_seconds": blocks.wait(f"source:{n}"), "blocked_n": blocks.count(f"source:{n}"),
                 "last_alert": alerts.last_for(n), "last_ok": alerts.last_ok(n)} for n in search.SOURCES]
-    return web.json_response({"sources": sources, "alerts": alerts.recent(100), "unacked": alerts.unacked()})
+    return web.json_response({"sources": sources, "alerts": alerts.recent(100), "unacked": alerts.unacked(),
+                              "browser": browser.status()})
 
 
 async def admin_ack(request):
