@@ -8,6 +8,8 @@ import time
 from datetime import datetime
 from urllib.parse import urlencode
 
+import aiohttp
+
 from core.config import config
 from core.logger import get_logger
 from flats import alerts, blocks, browser, commute, nearby, photos, society, store
@@ -276,6 +278,16 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     errors[name] = str(e)
                     alerts.add(name, "browser_unavailable", str(e))
                     return got
+                except aiohttp.ClientResponseError as e:
+                    if e.status != 404:
+                        errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
+                        log.exception("flats: %s failed on %s", name, a)
+                        alerts.add(name, "fetch_failed", f"{a}: {errors[f'{name}:{a}']}")
+                        continue
+                    # The site has no page for this area (small localities from OpenStreetMap often lack one):
+                    # that is "nothing there", not a fault. Every area 404ing still ends as empty_result below.
+                    log.info("flats: %s has no page for %s", name, a)
+                    fetched = True
                 except Exception as e:  # one site breaking must not sink the others
                     log.exception("flats: %s failed on %s", name, a)
                     errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
