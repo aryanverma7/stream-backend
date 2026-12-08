@@ -35,6 +35,12 @@ def refused(key: str, reason: str = "", now: float | None = None) -> float:
     return until
 
 
+def count(key: str) -> int:
+    """Refusals in a row so far (0 after a success)."""
+    row = _c().execute("SELECT n FROM flat_blocks WHERE key=?", (key,)).fetchone()
+    return row["n"] if row else 0
+
+
 def clear_wait(key: str) -> None:
     """The owner's "try again now": the next use tries at once; the doubling count stays until a success."""
     _c().execute("UPDATE flat_blocks SET until=NULL WHERE key=?", (key,))

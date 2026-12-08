@@ -15,7 +15,7 @@ from aiohttp import web
 
 from core import auth
 from core.logger import get_logger
-from flats import blocks, connectors, household as hh, mem, store
+from flats import alerts, blocks, connectors, household as hh, mem, store
 from flats.connectors import LoginError, Refused, RevealError
 from flats.models import SOURCES, Listing
 
@@ -88,10 +88,12 @@ def _paused(mid: int, site: str, reason: str, user: str | None = None) -> int | 
     if user:
         blocks.refused(_ukey(user, site), reason)
     if not mem.alive(mid):
+        alerts.add(site, "blocked", reason)
         return None
     until = blocks.refused(_key(mid, site), reason)
     mem.update_site(mid, site, status="blocked", detail=reason[:200])
     log.warning("flats: %s refused household %s: %s", site, mid, reason)  # reason is a status and a path only
+    alerts.add(site, "blocked", reason)  # after the refusal is recorded; add() never raises anyway
     return int(until - time.time()) + 1
 
 

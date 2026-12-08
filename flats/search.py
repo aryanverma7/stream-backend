@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 
 from core.config import config
 from core.logger import get_logger
-from flats import blocks, browser, commute, nearby, photos, society, store
+from flats import alerts, blocks, browser, commute, nearby, photos, society, store
 from flats.models import Listing, Query, in_india, km
 from flats.sources import Blocked, Http, acres99, housing, magicbricks, nobroker, squareyards
 
@@ -257,24 +257,34 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             got, fetched = [], False
             if (wait := blocks.wait(f"source:{name}")) is not None:  # refused lately: skipped until retry_after
                 errors[name] = f"blocked earlier, skipped; tried again in {wait // 60 + 1} min"
+                alerts.add(name, "cooldown", errors[name])
                 return got
+            fetcher = fetcher_for(SOURCES[name], http, page_browser)
             for a in areas:
                 try:
                     progress(f"{name}: {a}")
-                    got += await SOURCES[name].fetch(q, a, centers[a], fetcher_for(SOURCES[name], http, page_browser))
+                    got += await SOURCES[name].fetch(q, a, centers[a], fetcher)
                     fetched = True
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
                     blocks.refused(f"source:{name}")
+                    # retry mode already moved to another proxy once before this reached here
+                    rotated = getattr(fetcher, "proxies", None) and getattr(fetcher, "mode", "") == "retry"
+                    alerts.add(name, "proxy_exhausted" if rotated else "blocked", str(e))
                     return got
                 except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
                     errors[name] = str(e)
+                    alerts.add(name, "browser_unavailable", str(e))
                     return got
                 except Exception as e:  # one site breaking must not sink the others
                     log.exception("flats: %s failed on %s", name, a)
                     errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
+                    alerts.add(name, "fetch_failed", f"{a}: {errors[f'{name}:{a}']}")
             if fetched:  # only a page that came back proves the site lets the hub in again
                 blocks.ok(f"source:{name}")
+                alerts.ok(name)
+                if not got:
+                    alerts.add(name, "empty_result", f"0 listings in {len(areas)} area(s)")
             return got
 
         batches = await asyncio.gather(*(one_source(s) for s in q.sources))
