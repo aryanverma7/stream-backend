@@ -75,11 +75,11 @@ Each person's time is the average of the drive in (leaving 09:00 and 10:00) and 
 Google.
 Flats are sorted by the longer of the two commutes. A commute search takes a few minutes.
 
-**Setup** (without the key, a commute search says "Add a Google Routes key in Settings"):
-- Google: in the Google Cloud console (https://console.cloud.google.com/), create a project,
-  enable the Routes API, turn on billing (needed even inside the monthly free allowance), create
-  an API key restricted to the Routes API, and paste it into Settings > Flat finder > Google
-  Routes API key.
+**Setup**: one key, Google Routes (`google_routes_api_key`). Without it, a commute search says
+"Add a Google Routes key in Settings". In the Google Cloud console
+(https://console.cloud.google.com/), create a project, enable the Routes API, turn on billing
+(needed even inside the monthly free allowance), create an API key restricted to the Routes
+API, and paste it into Settings > Flat finder > Google Routes API key.
 
 One flat costs 8 requests; flats in one society share them, and every answer is
 remembered for 30 days. One search makes at most 1,200 (Settings >
