@@ -220,3 +220,43 @@ async def test_health_reports_browser_and_options_list_its_sources(client, monke
     assert (await (await client.get("/api/flats/options", headers=H("aryan"))).json())["browser"] == []
     monkeypatch.setattr(importlib.util, "find_spec", lambda n: object())
     assert (await (await client.get("/api/flats/options", headers=H("aryan"))).json())["browser"] == ["acres99", "housing"]
+
+async def test_a_404_for_one_area_is_quiet_but_every_area_missing_is_empty_result(monkeypatch):
+    import aiohttp
+
+    async def page_missing(q, area, center, http):
+        if area == "Baner":
+            raise aiohttp.ClientResponseError(None, (), status=404, message="Not Found")
+        return []
+
+    async def nothing(*a, **k):
+        return None
+
+    store.geocode_put("baner, pune", (18.56, 73.78))
+    store.geocode_put("kothrud, pune", (18.5, 73.8))
+    monkeypatch.setattr(search, "SOURCES", {"squareyards": SimpleNamespace(fetch=page_missing)})
+    monkeypatch.setattr(search.nearby, "annotate", nothing)
+    q = search.Query(mode="rent", city="Pune", areas=["Baner", "Kothrud"], sources=["squareyards"], society="any")
+    r = await search.run(q, user="aryan")
+    assert not any(k.startswith("squareyards") for k in r["errors"])
+    assert {(a["source"], a["kind"]) for a in alerts.recent()} == {("squareyards", "empty_result")}
+
+
+@pytest.mark.asyncio
+async def test_overpass_falls_back_to_a_mirror():
+    from flats import nearby
+    urls = []
+
+    class R:
+        def __init__(self, status): self.status = status
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def json(self, content_type=None): return {"elements": []}
+
+    class Sess:
+        def post(self, url, **k):
+            urls.append(url)
+            return R(504 if len(urls) == 1 else 200)
+
+    got = await nearby.overpass(SimpleNamespace(session=Sess()), "x")
+    assert got == {"elements": []} and urls == [nearby.OVERPASS, nearby.MIRRORS[0]]
