@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -83,7 +83,7 @@ class Site:
                 sc[n] = v
                 sc[n]["domain"], sc[n]["path"] = domain or "", path or "/"
                 self.jar.update_cookies(sc, URL(f"https://{(domain or '').lstrip('.')}/"))
-            except (TypeError, ValueError, KeyError):
+            except (TypeError, ValueError, KeyError, CookieError):
                 continue  # a bad stored row only loses that cookie
         self.session: aiohttp.ClientSession | None = None
 

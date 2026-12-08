@@ -106,7 +106,10 @@ async def delete_mem(request, user):
 
 def _iid(request) -> int:
     try:
-        return int(request.match_info["id"])
+        iid = int(request.match_info["id"])
+        if not 0 < iid < 2 ** 63:  # SQLite integers stop there
+            raise ValueError
+        return iid
     except ValueError:
         raise mem.MemError("No such invite", 404) from None
 
@@ -265,6 +268,17 @@ async def retry(request, user):
 
 # --- reveal ------------------------------------------------------------------------------------
 
+def _pick(l: dict, source: str, lid: str) -> dict | None:
+    """(source, lid) out of listing l: l itself, or one of its twin offers carrying l as `_parent`."""
+    if (l.get("source"), l.get("id")) == (source, lid):
+        return l
+    for o in l.get("offers") or []:
+        if isinstance(o, dict) and (o.get("source"), o.get("id")) == (source, lid):  # a twin on another site
+            return {**{k: l.get(k) for k in ("mode", "bhk", "society_name", "area", "locality")},
+                    **{k: o.get(k) for k in ("source", "id", "url", "price", "posted_by", "site_ref")}, "_parent": l}
+    return None
+
+
 def find_listing(user: str, mid: int, source: str, lid: str) -> dict | None:
     """The listing from the user's searches, the hub's shared table, their imports or their household's kept copy.
     site_ref (what a reveal sends the site) only ever comes from the hub's own scrape: never from an import."""
@@ -273,12 +287,8 @@ def find_listing(user: str, mid: int, source: str, lid: str) -> dict | None:
         if job["user"] != user or not job.get("result"):
             continue
         for l in job["result"].get("listings", []):
-            if (l.get("source"), l.get("id")) == (source, lid):
-                return l
-            for o in l.get("offers") or []:
-                if (o.get("source"), o.get("id")) == (source, lid):  # a twin on another site
-                    return {**{k: l.get(k) for k in ("mode", "bhk", "society_name", "area", "locality")},
-                            **{k: o.get(k) for k in ("source", "id", "url", "price", "posted_by", "site_ref")}}
+            if found := _pick(l, source, lid):
+                return found
     c = store._c()
     try:
         if row := c.execute("SELECT data FROM flat_listings WHERE source=? AND id=?", (source, lid)).fetchone():
@@ -288,7 +298,8 @@ def find_listing(user: str, mid: int, source: str, lid: str) -> dict | None:
             return {**json.loads(row["data"]), "site_ref": {}}
     except ValueError:
         return None
-    return hh.kept(mid, source, lid)
+    k = hh.kept(mid, source, lid)
+    return _pick(k, source, lid) if k else None
 
 
 def _as_listing(d: dict) -> Listing | None:
@@ -350,7 +361,7 @@ async def reveal(request, user):
         blocks.ok(_key(mid, source))
         hh.contact_put(mid, source, lid, ct, found.get("society_name") or found.get("area") or found.get("locality"),
                        user)
-        hh.called(user, source, lid, "revealed", mid)
+        hh.record_called(mid, source, lid, "revealed", user)
         hh.keep(mid, found)
         return web.json_response({"contact": hh.shown(hh.contact_get(mid, source, lid), user)})
     finally:

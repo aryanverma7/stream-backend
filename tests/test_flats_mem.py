@@ -462,6 +462,7 @@ async def test_reveal_once_per_mem_and_one_at_a_time(client, monkeypatch):
     # the contributor sees it, and it costs no second unlock
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("roomie"))
     assert r.status == 200 and fake.calls == 1
+    assert not any(u["table"] == "flat_mem_called" for u in hh._undo.values())  # a reveal leaves no undo
     assert json.loads(mem.site_row(mid, "nobroker")["jar"])["cookies"][0][1] == "fresh"  # refreshed cookies kept
     book = await (await client.get("/api/flats/contacts", headers=H("roomie"))).json()
     assert [c["listing_id"] for c in book["contacts"]] == ["p1"]
@@ -691,16 +692,6 @@ async def test_a_login_finishing_after_the_household_is_deleted_saves_nothing(cl
     assert mem.create("aryan", "Again") != mid  # a deleted household's id is never handed out again
 
 
-def test_old_flat_mems_table_is_migrated_to_autoincrement(tmp_path):
-    db.use_path_for_tests(tmp_path / "old.db")
-    db.get().executescript("CREATE TABLE flat_mems (id INTEGER PRIMARY KEY, name TEXT, owner TEXT, created_at REAL,"
-                           " personal INTEGER DEFAULT 0); INSERT INTO flat_mems VALUES (1, 'A', 'a', 0, 0),"
-                           " (2, 'B', 'b', 0, 0);")
-    mem.c().execute("DELETE FROM flat_mems WHERE id=2")
-    assert "AUTOINCREMENT" in db.get().execute("SELECT sql FROM sqlite_master WHERE name='flat_mems'").fetchone()[0]
-    assert mem.create("c", "C") == 3 and mem.alive(1)
-
-
 @pytest.mark.asyncio
 async def test_a_planted_import_cannot_steer_another_households_reveal(client, monkeypatch):
     victim = connected()
@@ -748,6 +739,38 @@ async def test_undo_from_a_personal_list_is_void_after_accepting(client):
     iid = mem.invite("aryan", "y")
     assert (await client.post(f"/api/flats/mem/invites/{iid}/accept", headers=H("y"))).status == 200
     assert not any(u["user"] == "y" for u in hh._undo.values()) and kept_tok in hh._undo  # accept drops only theirs
+
+
+@pytest.mark.asyncio
+async def test_a_twin_marked_on_either_site_is_one_flat_in_the_lists(client):
+    connected("aryan", "nobroker", "roomie", "c")
+    job_with("aryan", twin())
+    job_with("roomie", twin())
+    post = lambda path, who, **b: client.post(f"/api/flats/{path}", json=b, headers=H(who))  # noqa: E731
+    await post("marks", "aryan", source="nobroker", id="p1", kind="like")
+    await post("marks", "roomie", source="magicbricks", id="m1", kind="dislike")  # same flat, other site
+    await post("viewed", "aryan", source="nobroker", id="p1")
+    await post("viewed", "roomie", source="magicbricks", id="m1")
+    ids = lambda who, kind: [l["id"] for l in hh.lists(who, kind)]  # noqa: E731
+    assert ids("c", "liked") == [] and ids("c", "disliked") == []  # a 1-1 tie is in neither
+    assert ids("roomie", "liked") == [] and ids("aryan", "disliked") == []
+    assert ids("aryan", "liked") == ["p1"] and ids("roomie", "disliked") == ["p1"]  # your own mark, once
+    assert ids("c", "viewed") == ["p1"]
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_invite_id_is_no_such_invite(client):
+    for path in ("invites/99999999999999999999/accept", "invites/99999999999999999999/decline"):
+        r = await client.post(f"/api/flats/mem/{path}", headers=H("roomie"))
+        assert r.status == 404 and (await r.json())["error"] == "No such invite"
+    assert (await client.delete("/api/flats/mem/invites/99999999999999999999", headers=H("roomie"))).status == 404
+
+
+@pytest.mark.asyncio
+async def test_a_stored_cookie_name_simplecookie_refuses_only_loses_that_cookie():
+    site = connectors.Site("nobroker", {"cookies": [["bad name;", "v", "nobroker.in", "/"],
+                                                    ["s", "ok", "nobroker.in", "/"]]})
+    assert site.cookie("s") == "ok"
 
 
 # --- 072 advisories ----------------------------------------------------------------------------

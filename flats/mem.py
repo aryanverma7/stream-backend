@@ -32,7 +32,6 @@ CREATE TABLE IF NOT EXISTS flat_mem_marks (mem_id INTEGER, source TEXT, listing_
 CREATE INDEX IF NOT EXISTS flat_mem_marks_l ON flat_mem_marks (mem_id, source, listing_id);
 CREATE TABLE IF NOT EXISTS flat_mem_called (mem_id INTEGER, source TEXT, listing_id TEXT, how TEXT, by TEXT, at REAL,
     PRIMARY KEY (mem_id, source, listing_id, how));
-DROP TABLE IF EXISTS flat_kept;
 CREATE TABLE IF NOT EXISTS flat_mem_kept (mem_id INTEGER, source TEXT, id TEXT, data TEXT,
     PRIMARY KEY (mem_id, source, id));
 CREATE TABLE IF NOT EXISTS flat_mem_invites (id INTEGER PRIMARY KEY, mem_id INTEGER, username TEXT, at REAL,
@@ -40,8 +39,8 @@ CREATE TABLE IF NOT EXISTS flat_mem_invites (id INTEGER PRIMARY KEY, mem_id INTE
 """
 # flat_mem_kept: the listing as the household saw it when someone marked, called or revealed it, so the lists can
 # show it later (searches by anyone but the admin write nothing to flat_listings). Per mem, so nobody's import can
-# stand in for another household's copy. flat_mems ids are AUTOINCREMENT: a deleted household's id is never reused,
-# so a late write for it finds nothing.
+# stand in for another household's copy. flat_mems ids are AUTOINCREMENT: a deleted household's id is never
+# reused, so a late write for it finds nothing.
 LOGIN_SECONDS = 600
 HARD_MAX = 6
 NOTICE = "Every member uses the owner's site sign-ins (and their paid plans) to see owner contacts."
@@ -54,24 +53,8 @@ class MemError(Exception):
         self.status = status
 
 
-_migrated = None  # the connection flat_mems was last checked on
-
-
 def c():
-    global _migrated
     conn = db.get()
-    if conn is not _migrated and not conn.in_transaction:
-        row = conn.execute("SELECT sql FROM sqlite_master WHERE name='flat_mems'").fetchone()
-        if row and "AUTOINCREMENT" not in row[0].upper():  # made before ids stopped being reused
-            conn.executescript("""BEGIN IMMEDIATE;
-ALTER TABLE flat_mems RENAME TO flat_mems_old;
-CREATE TABLE flat_mems (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, owner TEXT, created_at REAL,
-    personal INTEGER DEFAULT 0);
-INSERT INTO flat_mems (id, name, owner, created_at, personal) SELECT id, name, owner, created_at, personal
-    FROM flat_mems_old;
-DROP TABLE flat_mems_old;
-COMMIT;""")
-        _migrated = conn
     db.ensure(_DDL)
     return conn
 

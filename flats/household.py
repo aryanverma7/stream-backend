@@ -36,10 +36,12 @@ def keys_of(l: dict) -> list[tuple[str, str]]:
 
 
 def keep(mid: int, listing: dict) -> None:
-    """Remember the listing (as this household saw it now) for its lists page."""
-    if listing.get("source") and listing.get("id"):
-        mem.c().execute("INSERT OR REPLACE INTO flat_mem_kept VALUES (?, ?, ?, ?)",
-                        (mid, listing["source"], listing["id"], json.dumps(listing)))
+    """Remember the listing (as this household saw it now, with its twin offers) for its lists page, under each of
+    its ids, so a mark on any twin finds the whole flat."""
+    l = listing.get("_parent") or listing
+    data = json.dumps(l)
+    for source, lid in keys_of(l):
+        mem.c().execute("INSERT OR REPLACE INTO flat_mem_kept VALUES (?, ?, ?, ?)", (mid, source, lid, data))
 
 
 def kept(mid: int, source: str, lid: str) -> dict | None:
@@ -115,9 +117,13 @@ def called(user: str, source: str, lid: str, how: str = "called", mid: int | Non
     mid = mem.mem_id_for_marks(user) if mid is None else mid
     where, params = "mem_id=? AND source=? AND listing_id=? AND how=?", (mid, source, lid, how)
     token = _snapshot(user, mid, "flat_mem_called", where, params)
+    record_called(mid, source, lid, how, user)
+    return token
+
+
+def record_called(mid: int, source: str, lid: str, how: str, user: str) -> None:
     mem.c().execute("INSERT OR REPLACE INTO flat_mem_called VALUES (?, ?, ?, ?, ?, ?)",
                     (mid, source, lid, how, user, time.time()))
-    return token
 
 
 def household(mid: int | None, user: str, keys: list[tuple[str, str]]) -> dict:
@@ -165,17 +171,21 @@ def lists(user: str, kind: str) -> list[dict]:
         rows = mem.c().execute("SELECT source, listing_id, max(at) AS at FROM flat_mem_marks WHERE mem_id=? AND "
                                "kind=? GROUP BY source, listing_id ORDER BY at DESC",
                                (mid, kind[:-1] if kind == "liked" else "dislike")).fetchall()
-    out = []
+    out, seen = [], set()
     for r in rows:
         l = kept(mid, r["source"], r["listing_id"]) or {"source": r["source"], "id": r["listing_id"]}
-        h = household(mid, user, keys_of(l))
+        ks = keys_of(l)
+        if seen.intersection(ks):  # a twin of a flat already listed
+            continue
+        seen.update(ks)
+        h = household(mid, user, ks)
         if kind in ("liked", "disliked"):
             # Liked is more likes than dislikes, Disliked the reverse; a tie is in neither, except that your own
             # mark always shows in your list
             lean = h["likes"] - h["dislikes"] if kind == "liked" else h["dislikes"] - h["likes"]
             if lean <= 0 and h["my_mark"] != kind[:-1]:
                 continue
-        out.append({**public(l), "household": h, "contact": contact_for(mid, user, keys_of(l))})
+        out.append({**public(l), "household": h, "contact": contact_for(mid, user, ks)})
     return out
 
 

@@ -224,7 +224,7 @@ keeps the whole cookie jar (`{"cookies": [[name, value, domain, path]], "phone"}
 `Listing.site_ref` (stripped by `household.public` before any page sees a listing; imports never keep one, so only
 the hub's own scrape steers a reveal). `flats/blocks.py`: refusal backoff
 per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h, `ok()` resets,
-`clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (id AUTOINCREMENT, never reused; an older table is migrated; `personal=1` = an invisible mem of one made on
+`clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (id AUTOINCREMENT, never reused; `personal=1` = an invisible mem of one made on
 a first mark; it becomes real on create, or merges into a household when the person accepts its invite),
 `flat_mem_members` (username PRIMARY KEY), `flat_mem_invites` (pending; counted against the size limit),
 `flat_mem_sites` (jar JSON, status, `plan`; made only by a finished sign-in whose login row still exists, then only UPDATEd, so a reveal or sign-in
@@ -232,7 +232,8 @@ finishing after Disconnect or a household delete writes nothing), `flat_mem_logi
 (10 min; the only record of a sign-in in progress), `flat_contacts`
 (phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`), `flat_votes`
 (phone sha256, username), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_mem_kept` (per household: a
-listing snapshot taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`). `flats/household.py`
+listing snapshot taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`; a twin's
+mark keeps the whole flat with its offers under every twin's id, and the lists show a flat once). `flats/household.py`
 holds counts, hide rules, lists, contacts, votes and the in-memory 10 s undo (a snapshot of the rows a change touches,
 put back exactly; void once the user's household changed, and dropped when they accept an invite). `flats/mem_api.py` routes: `mem` (GET also lists the user's `invites`), `mem/invites` (POST invite, DELETE `/{id}` cancel,
 `/{id}/accept`, `/{id}/decline`), `DELETE mem/members/{username}`, `mem/sites[/{site}/login[/{id}]|/retry]`,
