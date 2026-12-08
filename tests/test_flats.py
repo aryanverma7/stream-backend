@@ -276,6 +276,19 @@ def test_import_reads_ld_json_and_takes_mode_from_the_canonical_url():
     assert next(l for l in ls if l.url.endswith("/2")).price == 45000
 
 
+def test_unclosed_tags_on_a_huge_page_are_read_in_linear_time():
+    import time
+    junk = "<p>x</p>" * 300_000  # ~2.4 MB of tags
+    ld = LD_PAGE.replace("</head>", '<script type="application/ld+json">' + junk + "x" * 2_600_000)  # ~5 MB, unclosed
+    t = time.monotonic()
+    assert len(imports.read_ld_json(ld, "https://housing.com/x", "rent")) == 2  # the closed blocks before it count
+    assert imports._mode("https://housing.com/x", '<link rel="canonical" href="/rent/a">' + "<link " * 800_000) == "rent"
+    squareyards._text("<script " * 600_000 + "<style>" + "<b " * 600_000 + "a")
+    assert time.monotonic() - t < 1.5
+    assert imports._ld_blocks('<script type="application/ld+json">1</script>' * 80) == ["1"] * imports.MAX_LD_BLOCKS
+    assert squareyards._text("a<b>b</b><script>x</script> <style>y</style>c &amp; d") == "a b c & d"
+
+
 def test_import_refuses_an_empty_page_and_an_unknown_mode():
     with pytest.raises(ValueError, match="No listings"):
         imports.import_page("<html><body>nothing</body></html>", "https://housing.com/x", "buy")

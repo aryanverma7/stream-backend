@@ -57,6 +57,13 @@ def _over(times: deque, limit: int) -> int | None:
     return int(times[0] + 3600 - now) + 1 if len(times) >= limit else None
 
 
+def _prune(d: dict) -> None:
+    """Forget keys with nothing in the last hour, or open login grows these dicts per visitor forever."""
+    now = clock()
+    for k in [k for k, v in d.items() if not v or now - v[-1] >= 3600]:
+        del d[k]
+
+
 def _key(mid: int, site: str) -> str:
     return f"mem:{mid}:{site}"
 
@@ -228,6 +235,7 @@ async def login_start(request, user):
         return _err("Give a 10-digit mobile number", 400)
     if (wait := blocks.wait(_key(mid, site))) is not None:
         return _err(f"{site} refused the hub lately; try again later", 429, retry_after=wait)
+    _prune(_logins)
     if (wait := _over(_logins.setdefault(mid, deque()), LOGINS_PER_HOUR)) is not None:
         return _err(f"At most {LOGINS_PER_HOUR} sign-ins an hour; try again later", 429, retry_after=wait)
     _logins[mid].append(clock())
@@ -243,13 +251,22 @@ async def login_continue(request, user):
     state = mem.login_get(lid, mid, site)
     if state is None:
         return _err("This sign-in has expired; start again", 404)
+    if state.get("_busy") == "code":
+        return _err("Already checking this code", 409)
     if state.get("_busy"):
         return _err("Still waiting for the site; try again in a moment", 409)
-    answer = (await _body(request)).get("answer")
-    if not isinstance(answer, str) or not answer.strip() or len(answer) > 20:
-        return _err("Type the code or the picture's text", 400)
-    last4 = state.pop("_last4", None)
-    return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid, last4)
+    original = dict(state)
+    if not mem.login_step(lid, {**state, "_busy": "code"}):  # before any await: a second post sees it
+        return _err("This sign-in has expired; start again", 404)
+    try:
+        answer = (await _body(request)).get("answer")
+        if not isinstance(answer, str) or not answer.strip() or len(answer) > 20:
+            return _err("Type the code or the picture's text", 400)
+        last4 = state.pop("_last4", None)
+        return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid, last4)
+    finally:  # a step that neither finished nor moved on leaves the row as it was, ready for another try
+        if (now := mem.login_get(lid, mid, site)) is not None and now.get("_busy") == "code":
+            mem.login_step(lid, original)
 
 
 @handles
@@ -334,6 +351,7 @@ async def reveal(request, user):
         return _err(f"{source} refused the hub lately; try again later", 429, retry_after=wait)
     if mid in _revealing:
         return _err("Another contact is being revealed; try again in a moment", 409)
+    _prune(_reveals)
     if not _admin(request) and (wait := _over(_reveals.setdefault(user, deque()), REVEALS_PER_HOUR)) is not None:
         return _err(f"At most {REVEALS_PER_HOUR} contacts an hour; try again later", 429, retry_after=wait)
     found = find_listing(user, mid, source, lid)

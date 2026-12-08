@@ -259,12 +259,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         batches = await asyncio.gather(*(one_source(s) for s in q.sources))
 
         own = store.imported_since(q.mode, user) if q.include_imported else []
-        if shared:
-            batches.append(own)
         raw = {(l.source, l.id): l for b in batches for l in b}  # pages overlap; same id once
-        if not shared:  # a scraped copy wins, so a faked import cannot stand in for a real listing
-            for l in own:
-                raw.setdefault((l.source, l.id), l)
+        for l in own:  # a scraped copy wins: an import has no site_ref, and a faked one must not stand in for it
+            raw.setdefault((l.source, l.id), l)
         for l in raw.values():
             l.also_on, l.offers, l.unverified = [], [], []  # imported rows carry what a previous search set
         placed = [l for l in raw.values() if place(l, centers, q.radius_km)]

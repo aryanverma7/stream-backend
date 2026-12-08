@@ -125,7 +125,9 @@ async def start(request):
     if any(j["status"] == "running" and j["admin"] == admin for j in jobs.values()):
         return web.json_response({"error": "A search is already running"}, status=409)
     while len(jobs) >= MAX_JOBS:  # forget the oldest finished search; a running one (at most two) is never dropped
-        jobs.pop(next(k for k, j in jobs.items() if j["status"] != "running"))
+        if (old := next((k for k, j in jobs.items() if j["status"] != "running"), None)) is None:
+            return web.json_response({"error": "A search is already running"}, status=409)
+        jobs.pop(old)
     jid = uuid.uuid4().hex[:12]
     job = jobs[jid] = {"status": "running", "progress": [], "result": None, "error": None, "user": name,
                        "admin": admin, "show_hidden": q.show_hidden}

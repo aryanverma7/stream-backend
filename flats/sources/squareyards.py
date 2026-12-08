@@ -23,8 +23,19 @@ _POSTER = {"Owner": "owner", "CP": "agent", "EMPLOYEE": "agent", "Builder": "bui
 
 
 def _text(block: str) -> str:
-    t = re.sub(r"<script.*?</script>|<style.*?</style>", " ", block, flags=re.S)
-    return re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", t)))
+    """Visible text: tags, scripts and styles become spaces. One find scan; an unclosed tag ends the text."""
+    out, i = [], 0
+    while (lt := block.find("<", i)) >= 0:
+        out.append(block[i:lt])
+        close = "</script>" if block.startswith("<script", lt) else "</style>" if block.startswith("<style", lt) else ">"
+        e = block.find(close, lt + 1)
+        if e < 0:
+            i = len(block)
+            break
+        out.append(" ")
+        i = e + len(close)
+    out.append(block[i:])
+    return re.sub(r"\s+", " ", htmllib.unescape("".join(out)))
 
 
 def parse(page: str, mode: str) -> list[Listing]:

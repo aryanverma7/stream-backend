@@ -1,6 +1,7 @@
 """Task 068: the flats role, per-site photos without repeats, and a price per site."""
 import asyncio
 import io
+import json
 import math
 
 import pytest
@@ -252,6 +253,34 @@ async def test_a_strangers_search_keeps_its_imports_out_of_the_shared_first_seen
     store.save_import([mk("unseen", 1)], "rent", "aryan")
     await search.run(q, user="aryan")  # the admin's search and own import are shared as before
     assert {r["id"] for r in db.get().execute("SELECT id FROM flat_listings")} == {"real", "unseen"}
+
+
+@pytest.mark.asyncio
+async def test_the_admins_import_never_replaces_the_scraped_copy_or_its_site_ref(monkeypatch):
+    from types import SimpleNamespace
+
+    def mk(price, **kw):
+        return Listing(source="nobroker", id="real", url="https://www.nobroker.in/real", mode="rent",
+                       lat=18.56, lon=73.78, price=price, bhk=2, **kw)
+
+    async def fetch(q, area, center, http):
+        return [mk(30000, site_ref={"propertyId": "real"})]
+
+    async def nothing(*a, **k):
+        return None
+
+    store.geocode_put("baner, pune", (18.56, 73.78))
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    monkeypatch.setattr(search.nearby, "annotate", nothing)
+    store.save_import([mk(1)], "rent", "aryan")
+    q = search.Query(mode="rent", city="Pune", areas=["Baner"], sources=["nobroker"], society="any")
+    out = await search.run(q, user="aryan")
+    assert out["listings"][0]["price"] == 30000
+    row = json.loads(db.get().execute("SELECT data FROM flat_listings").fetchone()[0])
+    assert row["price"] == 30000 and row["site_ref"] == {"propertyId": "real"}
+    store.save([mk(5)], "rent")  # a copy without ids never wipes the stored ones
+    row = json.loads(db.get().execute("SELECT data FROM flat_listings").fetchone()[0])
+    assert row["price"] == 5 and row["site_ref"] == {"propertyId": "real"}
 
 
 @pytest.mark.asyncio
@@ -525,6 +554,16 @@ async def test_a_running_search_is_never_evicted(client, monkeypatch):
     assert (await client.post("/api/flats/search", json=body, headers=H("aryan"))).status == 409
     gate.set()
     await flats_api.jobs[admin_job]["task"]
+
+
+@pytest.mark.asyncio
+async def test_a_job_list_with_nothing_finished_to_forget_refuses_instead_of_failing(client, monkeypatch):
+    monkeypatch.setattr(flats_api, "MAX_JOBS", 1)
+    flats_api.jobs["other"] = {"status": "running", "admin": False, "user": "x", "task": None}
+    r = await client.post("/api/flats/search", json={"mode": "rent", "city": "Pune", "areas": ["Baner"]},
+                          headers=H("aryan"))
+    assert r.status == 409 and list(flats_api.jobs) == ["other"]
+    flats_api.jobs.clear()
 
 
 def test_old_image_hashes_are_pruned():

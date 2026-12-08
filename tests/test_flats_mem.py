@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+from collections import deque
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -336,6 +337,60 @@ async def test_five_login_starts_per_mem_per_hour(client, monkeypatch):
     codes = [(await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
                                 headers=H("aryan"))).status for _ in range(6)]
     assert codes == [200] * 5 + [429]
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_memory_forgets_people_after_an_hour(client, monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(mem_api, "clock", lambda: t[0])
+    mem_api._reveals.update({f"visitor{i}": deque([1000.0]) for i in range(50)})
+    mem_api._logins.update({-i: deque([1000.0]) for i in range(1, 50)})
+    t[0] += 3600
+    mid = connected()
+    job_with("aryan", L(site_ref={"propertyId": "p1"}))
+    monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789",
+                                                                  "said_role": "owner"}))
+    assert (await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"},
+                              headers=H("aryan"))).status == 200
+    assert set(mem_api._reveals) <= {"aryan"}  # the admin is exempt, so nothing of theirs is kept either
+    mem_api._logins[-1] = deque([t[0]])  # someone active this hour stays
+    monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(
+        start_login=lambda phone: asyncio.sleep(0, connectors.step("otp", "code", {}))))
+    await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"}, headers=H("aryan"))
+    assert set(mem_api._logins) == {-1, mid}
+
+
+@pytest.mark.asyncio
+async def test_two_posts_of_one_code_submit_it_once(client, monkeypatch):
+    mid = connected()
+    gate, calls = asyncio.Event(), []
+
+    async def continue_login(state, answer):
+        calls.append(answer)
+        await gate.wait()
+        return connectors.step("otp", "wrong code, try again", {"jar": {}})
+    monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(continue_login=continue_login))
+    mem.login_put("L1", mid, "nobroker", {"jar": {}, "_last4": "3210"})
+    url = "/api/flats/mem/sites/nobroker/login/L1"
+    first = asyncio.create_task(client.post(url, json={"answer": "1234"}, headers=H("aryan")))
+    while not calls:
+        await asyncio.sleep(0)
+    try:
+        r = await asyncio.wait_for(client.post(url, json={"answer": "1234"}, headers=H("aryan")), 2)
+    finally:
+        gate.set()
+    assert r.status == 409 and (await r.json())["error"] == "Already checking this code"
+    gate.set()
+    assert (await first).status == 200 and calls == ["1234"]
+    assert "_busy" not in mem.login_get("L1", mid, "nobroker")  # the next code may be sent
+
+    async def unreachable(state, answer):
+        raise aiohttp.ClientError()
+    monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(continue_login=unreachable))
+    assert (await client.post(url, json={"answer": "1"}, headers=H("aryan"))).status == 502
+    assert "_busy" not in mem.login_get("L1", mid, "nobroker")  # a failed try leaves it ready for another
+    assert (await client.post(url, json={"answer": ""}, headers=H("aryan"))).status == 400
+    assert "_busy" not in mem.login_get("L1", mid, "nobroker")
 
 
 @pytest.mark.asyncio

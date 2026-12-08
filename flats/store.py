@@ -48,11 +48,17 @@ def save(listings: list[Listing], mode: str) -> dict[tuple[str, str], str]:
     _c()
     today = date.today().isoformat()
     with db.transaction() as c:
+        rows = []
+        for l in listings:
+            d = l.to_dict()
+            if not d.get("site_ref") and (old := c.execute("SELECT data FROM flat_listings WHERE source=? AND id=?",
+                                                          (l.source, l.id)).fetchone()):
+                d["site_ref"] = json.loads(old["data"]).get("site_ref") or {}  # never lose the ids a reveal needs
+            rows.append((l.source, l.id, mode, json.dumps(d), today, today))
         c.executemany(
             """INSERT INTO flat_listings VALUES (?, ?, ?, ?, ?, ?, NULL)
                ON CONFLICT(source, id) DO UPDATE SET data = excluded.data, mode = excluded.mode,
-                 last_seen = excluded.last_seen""",
-            [(l.source, l.id, mode, json.dumps(l.to_dict()), today, today) for l in listings])
+                 last_seen = excluded.last_seen""", rows)
         out = {}
         for l in listings:
             row = c.execute("SELECT first_seen FROM flat_listings WHERE source=? AND id=?", (l.source, l.id)).fetchone()

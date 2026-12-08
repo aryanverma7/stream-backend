@@ -13,8 +13,47 @@ from urllib.parse import urlparse
 from flats.models import Listing
 from flats.sources import acres99, magicbricks, squareyards, to_int
 
-_LD = re.compile(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.S | re.I)
-_CANON = re.compile(r'<link[^>]*rel=["\']canonical["\'][^>]*href=["\']([^"\']+)', re.I)
+_HREF = re.compile(r'href=["\']([^"\']+)', re.I)
+MAX_LD_BLOCKS = 50
+
+
+def _tags(page: str, name: str, close: str | None = None):
+    """(tag, body) for each <name ...> in page, scanned once with find (no regex backtracking on a 15 MB page).
+    body runs to `close` when given. Stops at the first tag or close that never ends."""
+    low = page.encode("utf-8", "surrogatepass").lower()  # bytes.lower is ASCII-only, so offsets stay put
+    raw = page.encode("utf-8", "surrogatepass")
+    i, opener, end_tag = 0, b"<" + name.encode(), close.encode() if close else None
+    while (s := low.find(opener, i)) >= 0:
+        e = low.find(b">", s)
+        if e < 0:
+            return
+        tag = raw[s:e + 1].decode("utf-8", "replace")
+        if end_tag is None:
+            yield tag, ""
+            i = e + 1
+            continue
+        c = low.find(end_tag, e + 1)
+        if c < 0:
+            return
+        yield tag, raw[e + 1:c].decode("utf-8", "replace")
+        i = c + len(end_tag)
+
+
+def _ld_blocks(page: str) -> list[str]:
+    out = []
+    for tag, body in _tags(page, "script", "</script"):
+        if re.search(r'type=["\']application/ld\+json["\']', tag, re.I):
+            out.append(body)
+            if len(out) >= MAX_LD_BLOCKS:
+                break
+    return out
+
+
+def _canonical(page: str) -> str:
+    for tag, _ in _tags(page, "link"):
+        if re.search(r'rel=["\']canonical["\']', tag, re.I) and (m := _HREF.search(tag)):
+            return m.group(1)
+    return ""
 
 
 class BadPage(ValueError):
@@ -25,8 +64,7 @@ _PLACE_TYPES = {"Apartment", "Residence", "House", "SingleFamilyResidence", "Acc
 
 
 def _mode(url: str, page: str) -> str:
-    m = _CANON.search(page)
-    where = f"{url} {m.group(1) if m else ''}".lower()
+    where = f"{url} {_canonical(page)}".lower()
     # whole words only: "parent", "current", "preleased" in an address must not make a buy page rent
     rent = re.search(r"(?<![a-z])(?:rent|rental|lease)(?![a-z])", where)
     buy = re.search(r"(?<![a-z])(?:sale|resale|buy)(?![a-z])", where)
@@ -78,7 +116,7 @@ def read_ld_json(page: str, url: str, mode: str) -> list[Listing]:
     reads generic schema.org listing data (an Apartment/Residence/House, or an Offer whose
     itemOffered is one) and keeps whatever has a price or a room count."""
     out, seen = [], set()
-    for block in _LD.findall(page):
+    for block in _ld_blocks(page):
         try:
             doc = json.loads(htmllib.unescape(block.strip()))
         except ValueError:
