@@ -34,10 +34,13 @@ sites do not block it. Progress shows while it runs; see "Who can use it" for ho
 - **Searched by the hub:** MagicBricks, NoBroker, SquareYards.
 - **Headless browser (optional):** Settings > Flat finder > Browser fetcher (Camoufox or Nodriver,
   installed separately, optionally through proxies) is used only by sources that opt in with
-  `BROWSER = True`. None does yet: 99acres and Housing.com (Makaan too) block plain automated visitors and
-  stay **imported by you** (see "Importing" below) until their browser fetchers land. A source on the
-  browser is paced and, if a site still refuses, paused with the same 30 min to 24 h wait as any other.
-- A page fetched in the last 6 hours is reused, so changing a filter and searching again is
+  `BROWSER = True`: 99acres and Housing.com, which block plain automated visitors. Tick them as sources;
+  without the browser each says "needs flats_browser" in the result and the other sites still search,
+  and you can still **import** their pages (see "Importing" below). Makaan has no source. A source on the
+  browser is paced (4-9 s between pages) and, if a site still refuses, paused with the same 30 min to 24 h
+  wait as any other. The browser speaks en-IN in Asia/Kolkata, so pick an Indian exit with your proxy
+  provider (most put the country in the proxy's user name).
+- A page fetched in the last 6 hours (Settings > Flat finder > Keep fetched pages) is reused, so changing a filter and searching again is
   fast and costs the sites nothing.
 - If MagicBricks shows its "We'll be back soon!" page, the hub waits once (75 s) and tries
   again; if it is still blocked, MagicBricks is skipped for that search and the result says
@@ -91,7 +94,7 @@ used up, the remaining flats are left out and the result says how many.
 
 ## Importing 99acres and Housing.com (the fallback)
 
-Use this for 99acres and Housing.com (the hub does not search them yet), or when a site has paused itself.
+Use this for 99acres and Housing.com when the browser fetcher is off, or when a site has paused itself.
 
 1. Open the search on 99acres or Housing.com in your own browser, with the filters you want.
 2. Send the page to the hub from the Flats page's import box (the page's address and its HTML).
@@ -185,19 +188,33 @@ photo within Hamming 6 of a kept one is dropped. Hashes in `flat_image_hash` (he
 for a day and the photo kept); image bytes never stored. **Offers**: `Listing.offers` `[{source, url, price,
 posted_by, posted_on}]` for the kept copy and every twin, `search.sort_offers` (cheapest first, unknown last), and
 `price_low`/`price_high`; `also_on` stays for older pages. Scraped by the hub with plain aiohttp (`Http` in
-`flats/sources/__init__.py`, every page through `cached_page()`, 6 h cache in `flat_pages`): magicbricks (6-10 s
+`flats/sources/__init__.py`, every page through `cached_page()`, cache in `flat_pages` for `flats_page_ttl_hours`, default 6): magicbricks (6-10 s
 between pages; its block page gets one `BLOCK_RETRY_SECONDS` wait, then `Blocked` stops that source for the run),
 nobroker, squareyards. **Two fetchers (decision 2026-12-08, replaces the old "never a headless browser" rule)**: a source's
 `fetch()` takes either the aiohttp `Http` or `flats/browser.py`'s `BrowserFetcher` (config `flats_browser`: `off` (default),
 `camoufox` or `nodriver`; both are optional installs, never in `requirements.txt`, and the 2012 Mac Mini may not run one).
-Either way every page goes through `cached_page()` (the 6 h `flat_pages` check comes *before* any browser is launched),
+Either way every page goes through `cached_page()` (the `flat_pages` check comes *before* any browser is launched),
 every source is paced with its own jittered delay, and a 403/406/429, a challenge page or an empty/unreadable page raises
 `Blocked`, which `search.run` turns into `blocks.refused("source:<name>")` (30 min doubling to 24 h) and skips that source.
 The hub never solves a captcha. Proxies (`flats_proxies`, a list or one rotating endpoint; `flats_proxy_mode` `sticky` per
-search or `retry` = a new one only after a block; locale/timezone/geoip follow the proxy; the credentials are never
+search or `retry` = a new one only after a block; the browser runs en-IN / Asia/Kolkata, so the exit country (IN) is
+chosen in the proxy string; one launch keeps one user agent (a caller's User-Agent header is dropped), a retry
+rotation is a fresh launch; the credentials are never
 logged, only `host:port`; credentials must be percent-encoded, and a proxy that does not parse cleanly is skipped
-with a warning naming only its position) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`); none does
-yet, so 99acres and Housing/Makaan stay import-only until their fetchers land. A backend that is not installed
+with a warning naming only its position) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`): `acres99`
+and `housing` (Query.sources may name them; the default stays the three plain ones). Given plain `Http` they raise
+`BrowserUnavailable`, which `search.run` records as `errors[name]` without a backoff, and the search goes on.
+Housing (`flats/sources/housing.py`, `/in/{buy|rent}/{city}/{area}-gid/?page=N`, no BHK/price in the URL) reads the
+page's `bulkPropertyDetails` XHR: the fetcher records JSON answers whose URL contains an `XHR_KEYS` entry (camoufox
+`page.on("response")`, nodriver CDP best effort) and appends them as `<script type="application/json" id="hub-xhr">`
+(failed, empty, non-JSON or "Checksum Missing" answers dropped, never raised); a project is one Listing per BHK of
+`meta.paymentPlanBreakup` (`<listingId>-<bhk>`, the first at `price`, the others estimated at the "Avg. Price" per
+sq ft x area and said so), `coords`, `details.images` (no video entries, no youtube), builder, possession and RERA in
+the description; no XHR falls back to `imports.read_ld_json`. 99acres (`flats/sources/acres99.py`,
+`search/property/{buy|rent}/{area}-{city}?preference=S|R&res_com=R&bedroom_num&budget_min&budget_max&page`) reads
+`__initialData__` when present, else the cards (`id="tuple_srp_`, id from `data-custominfo` JSON, one Listing per
+`configs__ccl1`/`ccl2` config, `<id>-<bhk>`). Both fill `site_ref` (imports never do) and stop paging at an empty page
+(no wall, no listings = an empty result). A backend that is not installed
 logs a warning and the search runs without the browser. `/api/flats/import` stays as the fallback for any site, whichever fetcher
 is configured. The owner posts the page to
 `/api/flats/import` (`flats/imports.py` detects the site by host, then page markers; Housing via generic ld+json,

@@ -5,12 +5,20 @@ cached_page() launches nothing. Blocks raise Blocked exactly like Http; the hub 
 
 Proxies (`flats_proxies`: a list or comma/space separated text, or one rotating endpoint) are
 scheme://user:pass@host:port. `flats_proxy_mode` sticky = one proxy for the whole fetcher (one search),
-retry = move to the next one (relaunch) once after a Blocked. Only host:port is ever logged."""
+retry = move to the next one (relaunch) once after a Blocked. Only host:port is ever logged. Choose an Indian exit IP
+with the proxy provider (most take the country in the proxy's user name, e.g. user-country-in): the browser speaks
+en-IN in Asia/Kolkata. One launch is one identity: its user agent stays the same until the fetcher closes or a
+retry rotation relaunches it, and a caller's User-Agent header is never passed on.
+
+JSON answers to the page's own XHR calls whose URL contains an XHR_KEYS entry (Housing's bulkPropertyDetails) are
+appended to the returned html as <script type="application/json" id="hub-xhr"> blocks; failed, empty or non-JSON
+ones are dropped silently, the DOM stays the fallback."""
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import importlib.util
+import json
 import random
 import re
 from urllib.parse import unquote, urlsplit
@@ -28,6 +36,9 @@ _WALL = re.compile(r"we'll be back soon|access denied|just a moment|attention re
 _MARKER = re.compile(r"cf-challenge|cf_chl_opt|id=.?px-captcha|_Incapsula_Resource", re.I)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.I)
 SHORT_PAGE = 3000
+LOCALE, TIMEZONE = "en-IN", "Asia/Kolkata"
+XHR_KEYS = ("bulkPropertyDetails",)
+XHR_MAX = 20  # captured answers per page
 _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 
 
@@ -83,6 +94,28 @@ def _wall(body: str) -> bool:
                 or (len(body) < SHORT_PAGE and _WALL.search(body)))
 
 
+def wanted_xhr(url: str) -> bool:
+    return any(k in url for k in XHR_KEYS)
+
+
+def with_xhr(html: str, bodies) -> str:
+    """html plus each usable captured XHR body as a hub-xhr script. Never raises: a bad capture is dropped."""
+    out = []
+    for b in list(bodies or [])[:XHR_MAX]:
+        try:
+            text = b.decode("utf-8", "replace") if isinstance(b, bytes) else str(b or "")
+            if not text.strip() or "Checksum Missing" in text[:500]:
+                continue
+            data = json.loads(text)
+        except (ValueError, TypeError):
+            continue
+        if not data:
+            continue
+        # "</" escaped so the JSON cannot end the script element early
+        out.append('<script type="application/json" id="hub-xhr">' + json.dumps(data).replace("</", "<\\/") + "</script>")
+    return html + "".join(out)
+
+
 def check(status: int | None, body: str, url: str) -> str:
     """Http._once's block rules plus the browser walls: raise Blocked, else the body."""
     path = url.split("?")[0]
@@ -93,11 +126,11 @@ def check(status: int | None, body: str, url: str) -> str:
     return body
 
 
-# A backend: async launch(proxy: str | None) -> session with async fetch(url, headers) -> (status, html)
-# and async close().
+# A backend: async launch(proxy: str | None) -> session with async fetch(url, headers) -> (status, html) or
+# (status, html, xhr_bodies), and async close().
 class _Camoufox:
     def __init__(self, cm, browser):
-        self.cm, self.browser, self.page = cm, browser, None
+        self.cm, self.browser, self.page, self.seen = cm, browser, None, []
 
     @classmethod
     async def launch(cls, proxy):
@@ -106,7 +139,8 @@ class _Camoufox:
         except ImportError:
             raise BrowserUnavailable("flats_browser is camoufox but it is not installed: pip install 'camoufox[geoip]'") from None
         # geoip=True: locale, timezone and position follow the proxy's exit IP
-        cm = AsyncCamoufox(headless=True, proxy=_split(proxy) if proxy else None, geoip=bool(proxy), humanize=True)
+        cm = AsyncCamoufox(headless=True, proxy=_split(proxy) if proxy else None, geoip=bool(proxy), humanize=True,
+                           locale=LOCALE)
         try:
             browser = await cm.__aenter__()
         except BaseException:  # a launch cancelled or failed half way must not leave Firefox running
@@ -117,10 +151,20 @@ class _Camoufox:
 
     async def fetch(self, url, headers):
         if self.page is None:
-            self.page = await self.browser.new_page()
+            # one page for the launch: the fingerprint's user agent stays put; locale and zone are India's
+            self.page = await self.browser.new_page(locale=LOCALE, timezone_id=TIMEZONE)
+            self.page.on("response", lambda r: self.seen.append(r) if wanted_xhr(r.url) else None)
+        self.seen = []
         await self.page.set_extra_http_headers(headers or {})
         r = await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        return (r.status if r else None), await self.page.content()
+        with contextlib.suppress(Exception):  # the listing XHRs land after the DOM; a busy page just has fewer
+            await self.page.wait_for_load_state("networkidle", timeout=15000)
+        bodies = []
+        for x in self.seen:
+            with contextlib.suppress(Exception):
+                if x.ok:
+                    bodies.append(await x.text())
+        return (r.status if r else None), await self.page.content(), bodies
 
     async def close(self):
         try:
@@ -143,12 +187,28 @@ class _Nodriver:
         if proxy and urlsplit(proxy if "://" in proxy else "http://" + proxy).username:
             raise BrowserUnavailable("nodriver cannot use a proxy with a password; use camoufox")
         # ponytail: Chrome takes no proxy geo; en-IN fits Indian exit IPs only. camoufox if that matters.
-        args = ["--lang=en-IN"] + ([f"--proxy-server={_split(proxy)['server']}"] if proxy else [])
+        from flats.sources import UA
+        args = [f"--lang={LOCALE}", f"--user-agent={UA}"] + ([f"--proxy-server={_split(proxy)['server']}"] if proxy else [])
         return cls(await nodriver.start(headless=True, browser_args=args))
 
     async def fetch(self, url, headers):  # nodriver exposes no status code: check() reads the page
-        tab = await self.browser.get(url)
-        return None, await tab.get_content()
+        ids, tab = [], None
+        try:  # best effort: a blank tab first, so the timezone and the XHR listener are set before the page loads
+            from nodriver import cdp
+            tab = await self.browser.get("about:blank")
+            await tab.send(cdp.emulation.set_timezone_override(TIMEZONE))
+            await tab.send(cdp.network.enable())
+            tab.add_handler(cdp.network.ResponseReceived,
+                            lambda e: ids.append(e.request_id) if wanted_xhr(e.response.url) else None)
+            await tab.get(url)
+        except Exception:
+            tab = await self.browser.get(url)
+        await tab.sleep(3)
+        bodies = []
+        for rid in ids[:XHR_MAX]:
+            with contextlib.suppress(Exception):
+                bodies.append((await tab.send(cdp.network.get_response_body(rid)))[0])
+        return None, await tab.get_content(), bodies
 
     async def close(self):
         self.browser.stop()
@@ -210,12 +270,14 @@ class BrowserFetcher:
             if self.session is None:
                 log.info("flats: starting browser via %s", where(self._proxy()))
                 self.session = await self.launch(self._proxy())
-            status, body = await self.session.fetch(url, headers)
+            # the launch's own user agent, always: one identity per launch
+            headers = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
+            status, body, *xhr = await self.session.fetch(url, headers)
         except (Blocked, BrowserUnavailable, asyncio.CancelledError):
             raise
         except Exception as e:  # backend errors can quote the proxy URL with its password
             raise RuntimeError(self._clean(e)) from None
-        return check(status, body or "", url)
+        return with_xhr(check(status, body or "", url), xhr[0] if xhr else [])
 
     async def get(self, url: str, delay: tuple[float, float] = (2.0, 4.0), headers: dict | None = None) -> str:
         await self.sleep(random.uniform(*delay))

@@ -9,7 +9,7 @@ AMENITIES = ("lift", "power_backup", "security", "gym", "pool", "clubhouse",
              "play_area", "parking", "car_parking", "pets")
 FURNISHING = ("furnished", "semi", "unfurnished")
 SCRAPED = ("magicbricks", "nobroker", "squareyards")   # fetched by the hub itself
-IMPORTED = ("acres99", "housing")   # these block automated clients; you send their pages from your own browser
+IMPORTED = ("acres99", "housing")   # these block plain requests: fetched only with flats_browser, else sent by import
 SOURCES = SCRAPED + IMPORTED
 NEARBY = ("gym", "atm", "salon", "grocery", "school", "hospital", "pharmacy", "park", "metro",
           "bus_stop", "restaurant", "petrol")
@@ -144,7 +144,7 @@ class Query:
         bad = set(self.furnishing) - set(FURNISHING)
         if bad:
             raise ValueError(f"unknown furnishing: {sorted(bad)}")
-        bad = set(self.sources) - set(SCRAPED)
+        bad = set(self.sources) - set(SOURCES)
         if bad:
             raise ValueError(f"unknown source: {sorted(bad)}")
 

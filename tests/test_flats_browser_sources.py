@@ -1,0 +1,194 @@
+"""Flat finder: Housing.com and 99acres through the browser fetcher (fake backend, saved samples)."""
+import html
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from core import db
+from core.config import config
+from flats import browser, imports, search, store
+from flats.browser import BrowserFetcher, BrowserUnavailable
+from flats.models import Listing, Query
+from flats.sources import Http, acres99, housing
+
+FX = Path(__file__).parent / "fixtures" / "flats"
+LONG = "<html><body>" + "x " * 2000 + "</body></html>"
+pytestmark = pytest.mark.asyncio  # the sync tests only warn
+
+
+@pytest.fixture(autouse=True)
+def _db(tmp_path):
+    db.use_path_for_tests(tmp_path / "flats.db")
+
+
+async def _nosleep(_):
+    pass
+
+
+def housing_page():
+    return browser.with_xhr(LONG, [(FX / "housing_bulk.json").read_text()])
+
+
+# --- URLs ------------------------------------------------------------------------------
+
+def test_urls():
+    q = Query(mode="buy", city="Bangalore", areas=["K R Puram"], bhk=[3, 2], price_min=5_000_000, price_max=20_000_000)
+    assert housing.search_url(q, "K R Puram", 1) == "https://housing.com/in/buy/bengaluru/k-r-puram-gid/"
+    assert housing.search_url(q, "K R Puram", 2).endswith("k-r-puram-gid/?page=2")
+    assert acres99.search_url(q, "KR Puram", 3) == (
+        "https://www.99acres.com/search/property/buy/kr-puram-bangalore?preference=S&res_com=R"
+        "&bedroom_num=2%2C3&budget_min=5000000&budget_max=20000000&page=3")
+    r = Query(mode="rent", city="Pune", areas=["Baner"])
+    assert housing.search_url(r, "Baner", 1) == "https://housing.com/in/rent/pune/baner-gid/"
+    assert acres99.search_url(r, "Baner", 1).endswith("/rent/baner-pune?preference=R&res_com=R")
+
+
+# --- parsers ---------------------------------------------------------------------------
+
+def test_housing_project_is_one_listing_per_bhk():
+    ls = housing.parse(housing_page(), "buy")
+    assert [(l.id, l.bhk, l.builtup_sqft) for l in ls] == [("329603-3", 3, 1541), ("329603-4", 4, 2856)]
+    a, b = ls
+    assert a.price == 20099263 and b.price == round(13090 * 2856)
+    assert (a.lat, a.lon, a.locality, a.society_name, a.posted_by) == (13.020823, 77.71138, "K R Puram", "Pride Euphora", "builder")
+    assert a.url == "https://housing.com/in/buy/projects/page/329603-pride-euphora-by-pride-group-in-k-r-puram"
+    assert all("housingcdn.com" in u for u in a.images) and len(a.images) == 2  # no video, no youtube, cover once
+    assert "Pride Group" in a.description and "Sep, 2027" in a.description and "RERA" in a.description
+    assert "estimated" in b.description and "estimated" not in a.description
+    assert a.site_ref == {"listing_id": "329603", "type": "project"}
+
+
+def test_housing_page_without_xhr_falls_back_to_ld_json():
+    ld = {"@type": "Apartment", "name": "Flat", "numberOfRooms": 2, "url": "https://housing.com/rent/1",
+          "offers": {"price": 30000}}
+    page = f'<html><script type="application/ld+json">{json.dumps(ld)}</script>{LONG}</html>'
+    url = "https://housing.com/in/rent/pune/baner-gid/"
+    assert [(l.id, l.price) for l in housing._parse_page(url, "rent")(page)] == [("https://housing.com/rent/1", 30000)]
+    assert housing._parse_page(url, "rent")(LONG) == []
+
+
+def test_99acres_cards_escaped_like_the_real_page():
+    card = (FX / "acres99_card.html").read_text()
+    info = card.split("data-custominfo='")[1].split("'")[0]
+    escaped = card.replace(f"data-custominfo='{info}'", f'data-custominfo="{html.escape(info)}"')
+    for page in (card, escaped):
+        ls = acres99.parse_page(page, "buy")
+        assert [(l.id, l.bhk, l.price) for l in ls] == [("430996-3", 3, 20_100_000), ("430996-4", 4, 37_300_000)]
+    l = ls[0]
+    assert l.url == "https://www.99acres.com/pride-euphora-kr-puram-bangalore-east-npxid-r430996"
+    assert (l.society_name, l.locality, l.posted_by, l.building_type) == ("Pride Euphora", "KR Puram", "builder", "apartment")
+    assert l.images == ["https://newprojects.99acres.com/projects/pride_housing/pride_euphora/images/tbz3s4r_1723289372_510431669_med.jpg"]
+    assert "Pride Group" in l.description and "Sep, 2027" in l.description and "RERA" in l.description
+    assert l.site_ref == {"prop_id": "430996", "project": True}
+
+
+def test_rupees():
+    assert acres99.rupees("₹25,000 / month") == 25000
+    assert acres99.rupees("₹45 Lac") == 4_500_000
+    assert acres99.rupees("₹3.73 - 3.89 Cr") == 37_300_000
+    assert acres99.rupees("no price") is None
+
+
+def test_imports_unchanged_and_never_keep_site_ref():
+    page = "<script>window.__initialData__=" + json.dumps(
+        {"srp": {"pageData": {"properties": [{"PROP_ID": "7", "MIN_PRICE": "30000", "BEDROOM_NUM": "2"}]}}}) + "</script>"
+    site, ls = imports.import_page(page, "https://www.99acres.com/rent", None)
+    assert site == "acres99" and ls[0].id == "7" and ls[0].site_ref == {}
+    assert acres99.parse_page(page, "rent")[0].site_ref == {"prop_id": "7", "project": False}
+
+
+# --- XHR capture -----------------------------------------------------------------------
+
+def test_with_xhr_keeps_json_and_drops_the_rest():
+    out = browser.with_xhr("<p>", ['{"a": "</script>"}', "", None, "Checksum Missing", "{}", "nope", b'{"b": 1}'])
+    blocks = out.split('<script type="application/json" id="hub-xhr">')
+    assert len(blocks) == 3 and "</script>\"" not in out
+    assert json.loads(blocks[1].split("</script>")[0]) == {"a": "</script>"}
+    assert browser.wanted_xhr("https://housing.com/api/gql?bulkPropertyDetails=1") and not browser.wanted_xhr("https://x/a")
+
+
+class Fake:
+    def __init__(self, answers):
+        self.answers, self.launched, self.headers = list(answers), [], []
+
+    async def launch(self, proxy):
+        self.launched.append(proxy)
+        return self
+
+    async def fetch(self, url, headers):
+        self.headers.append(headers)
+        return self.answers.pop(0) if self.answers else (200, LONG)
+
+    async def close(self):
+        pass
+
+
+async def test_fetcher_appends_captures_and_checks_the_dom_only():
+    bulk = (FX / "housing_bulk.json").read_text()
+    fake = Fake([(200, LONG, [bulk, "Checksum Missing", ""]), (200, LONG, [])])
+    async with BrowserFetcher(launch=fake.launch, sleep=_nosleep, proxies=[]) as b:
+        page = await b.get("https://housing.com/x", (0, 0))
+        assert page.count('id="hub-xhr"') == 1 and len(housing.parse(page, "buy")) == 2
+        assert await b.get("https://housing.com/y", (0, 0)) == LONG  # a page with no wall and no XHR: empty, no error
+
+
+async def test_retry_rotation_is_a_fresh_launch_and_the_user_agent_never_changes_mid_session():
+    from flats.sources import Blocked  # noqa: F401
+    fake = Fake([(403, LONG), (200, LONG), (200, LONG)])
+    async with BrowserFetcher(launch=fake.launch, sleep=_nosleep, proxies=["http://a:1", "http://b:2"],
+                              proxy_mode="retry") as b:
+        await b.get("https://x/1", (0, 0), headers={"User-Agent": "other", "Referer": "r"})
+        await b.get("https://x/2", (0, 0))
+    assert len(fake.launched) == 2 and fake.launched[0] != fake.launched[1]  # a new identity after the block only
+    assert all("User-Agent" not in h for h in fake.headers) and fake.headers[0] == {"Referer": "r"}
+
+
+# --- source fetch, TTL, search errors ---------------------------------------------------
+
+async def test_fetch_stops_at_an_empty_page_and_uses_the_cache():
+    fake = Fake([(200, housing_page()), (200, LONG)])
+    q = Query(mode="buy", city="Bangalore", areas=["K R Puram"], max_pages=3)
+    async with BrowserFetcher(launch=fake.launch, sleep=_nosleep, proxies=[]) as b:
+        got = await housing.fetch(q, "K R Puram", None, b)
+        assert len(got) == 2 and len(fake.headers) == 2
+        assert len(await housing.fetch(q, "K R Puram", None, b)) == 2 and len(fake.headers) == 2  # cached
+
+
+async def test_sources_refuse_plain_http():
+    q = Query(mode="buy", city="Pune", areas=["Baner"])
+    for mod in (housing, acres99):
+        with pytest.raises(BrowserUnavailable):
+            await mod.fetch(q, "Baner", None, Http())
+
+
+def test_page_ttl_hours(monkeypatch):
+    store.page_put("u", [], now=1000)
+    monkeypatch.setitem(config._data, "flats_page_ttl_hours", 1)
+    assert store.page_get("u", now=1000 + 3500) == [] and store.page_get("u", now=1000 + 3700) is None
+    monkeypatch.setitem(config._data, "flats_page_ttl_hours", 48)
+    store.page_put("v", [], now=1000 + 30 * 3600)  # the 24 h prune keeps pages the TTL still wants
+    assert store.page_get("u", now=1000 + 30 * 3600) == []
+    monkeypatch.setitem(config._data, "flats_page_ttl_hours", "junk")
+    assert store.page_max_age() == 6 * 3600
+
+
+async def test_browser_unavailable_is_one_sources_error(monkeypatch):
+    async def geocode(http, a, city):
+        return (12.9, 77.6)
+
+    async def fine(q, a, c, http):
+        return [Listing(source="nobroker", id="1", url="https://x", mode="rent", price=1, bhk=2, locality=a)]
+
+    async def nope(q, a, c, http):
+        raise BrowserUnavailable("99acres needs flats_browser")
+    monkeypatch.setattr(search, "geocode", geocode)
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fine),
+                                            "acres99": SimpleNamespace(fetch=nope, BROWSER=True)})
+    monkeypatch.setattr(search.nearby, "annotate", lambda *a: _nosleep(None))
+    monkeypatch.setattr(search.photos, "dedupe", lambda *a: _nosleep(None))
+    q = Query(mode="rent", city="Bangalore", areas=["Baner"], sources=["nobroker", "acres99"], society="any")
+    res = await search.run(q)
+    assert res["errors"]["acres99"] == "99acres needs flats_browser" and res["counts"]["found"] == 1
+    assert search.blocks.wait("source:acres99") is None  # not a refusal: no backoff

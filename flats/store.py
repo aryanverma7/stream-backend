@@ -8,6 +8,7 @@ import time
 from datetime import date, timedelta
 
 from core import db
+from core.config import config
 from core.logger import get_logger
 from flats.models import Listing
 
@@ -27,8 +28,7 @@ CREATE TABLE IF NOT EXISTS flat_image_hash (url TEXT PRIMARY KEY, hash TEXT, fet
 CACHE_TABLES = ("flat_pois", "flat_routes", "flat_places")
 CACHE_MAX_AGE = 30 * 86400
 log = get_logger("flats")
-PAGE_MAX_AGE = 6 * 3600
-PAGE_KEEP = 24 * 3600
+PAGE_KEEP = 24 * 3600  # or the TTL, when that is longer
 
 
 IMPORTS_PER_USER = 2000  # stored imported listings per person; the oldest go first
@@ -107,8 +107,17 @@ def imported_since(mode: str, username: str, days: int = IMPORT_DAYS) -> list[Li
     return out
 
 
-def page_get(url: str, max_age: float = PAGE_MAX_AGE, now: float | None = None) -> list[dict] | None:
+def page_max_age() -> float:
+    """flats_page_ttl_hours (default 6) in seconds."""
+    try:
+        return max(0.0, float(config.get("flats_page_ttl_hours", 6))) * 3600
+    except (TypeError, ValueError):
+        return 6 * 3600
+
+
+def page_get(url: str, max_age: float | None = None, now: float | None = None) -> list[dict] | None:
     now = time.time() if now is None else now
+    max_age = page_max_age() if max_age is None else max_age
     row = _c().execute("SELECT fetched_at, items FROM flat_pages WHERE url=?", (url,)).fetchone()
     if row is None or now - row["fetched_at"] > max_age:
         return None
@@ -120,7 +129,7 @@ def page_put(url: str, items: list[dict], now: float | None = None) -> None:
     _c()
     with db.transaction() as c:
         c.execute("INSERT OR REPLACE INTO flat_pages VALUES (?, ?, ?)", (url, now, json.dumps(items)))
-        c.execute("DELETE FROM flat_pages WHERE fetched_at < ?", (now - PAGE_KEEP,))
+        c.execute("DELETE FROM flat_pages WHERE fetched_at < ?", (now - max(PAGE_KEEP, page_max_age()),))
 
 
 def cache_get(table: str, key: str, now: float | None = None):

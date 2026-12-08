@@ -12,10 +12,11 @@ from core.config import config
 from core.logger import get_logger
 from flats import blocks, browser, commute, nearby, photos, society, store
 from flats.models import Listing, Query, in_india, km
-from flats.sources import Blocked, Http, magicbricks, nobroker, squareyards
+from flats.sources import Blocked, Http, acres99, housing, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
-SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards}
+SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards,
+           "acres99": acres99, "housing": housing}  # the last two only with flats_browser
 _last_geocode = 0.0  # Nominatim's rule is at most 1 request per second
 
 
@@ -265,6 +266,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
                     blocks.refused(f"source:{name}")
+                    return got
+                except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
+                    errors[name] = str(e)
                     return got
                 except Exception as e:  # one site breaking must not sink the others
                     log.exception("flats: %s failed on %s", name, a)

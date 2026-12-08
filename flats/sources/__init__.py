@@ -1,7 +1,7 @@
 """One module per site. Each has a pure `parse(...) -> list[Listing]` that the tests run
 against saved pages. The scraped ones (magicbricks, nobroker, squareyards) also have
-`async fetch(query, area, center, http)`; the imported ones (acres99, housing) are only
-ever read from a page the streamer's own browser sent (flats/imports.py)."""
+`async fetch(query, area, center, http)`; acres99 and housing (BROWSER = True) fetch only through
+flats/browser.py's BrowserFetcher, and are otherwise read from a page the owner sent (flats/imports.py)."""
 from __future__ import annotations
 
 import asyncio
