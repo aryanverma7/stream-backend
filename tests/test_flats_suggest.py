@@ -60,3 +60,28 @@ async def test_route_needs_a_session_and_limits_quietly(tmp_path, monkeypatch):
         assert (await (await c.get("/api/flats/suggest?q=ba", headers=h)).json()) == {"items": []}
     finally:
         await c.close()
+
+
+@pytest.mark.asyncio
+async def test_lookup_success_builds_url_picks_and_caches():
+    suggest.cache.clear()
+    calls = []
+
+    class R:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def raise_for_status(self): pass
+        async def text(self): return __import__("json").dumps({"features": F})
+
+    class S:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def get(self, url, headers=None):
+            calls.append(url)
+            return R()
+
+    got = await suggest.lookup("Baner", "Pune", "area", session=S())
+    assert got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}]
+    assert "q=Baner%2C+Pune" in calls[0] and "bbox=68%2C6%2C98%2C36" in calls[0]
+    assert await suggest.lookup("baner", "pune", "area", session=S()) == got
+    assert len(calls) == 1
