@@ -25,6 +25,8 @@ LOGINS_PER_HOUR = 5        # per household
 LOGINS_PER_USER = 5        # per person (admin exempt): a deleted and remade household starts no fresh count
 LOGINS_PER_PHONE = 3       # per number, across everyone: each start may text that phone an OTP
 _reveals: dict[str, deque] = {}  # username -> reveal times (in memory)
+WRITES_PER_HOUR = 300     # mark/viewed/called writes per person (admin exempt)
+_writes: dict[str, deque] = {}  # username -> mark/viewed/called times (in memory)
 _logins: dict[tuple, deque] = {}  # ("mem", id) | ("user", name) | ("phone", number) -> login start times
 _revealing: set[int] = set()     # mems with a reveal in flight: one at a time each
 clock = time.monotonic
@@ -445,12 +447,25 @@ def _keep_if_found(user: str, source: str, lid: str) -> None:
         hh.keep(mid, found)
 
 
+def _write_limited(request, user: str):
+    """The 429 when this person has made WRITES_PER_HOUR list changes this hour, else None (and counts this one)."""
+    if _admin(request):
+        return None
+    _prune(_writes)
+    if (wait := _over(_writes.setdefault(user, deque()), WRITES_PER_HOUR)) is not None:
+        return _err(f"At most {WRITES_PER_HOUR} list changes an hour; try again later", 429, retry_after=wait)
+    _writes[user].append(clock())
+    return None
+
+
 @handles
 async def marks(request, user):
     b = await _body(request)
     source, lid = _ids(b)
     if b.get("kind") not in ("like", "dislike", "clear"):
         return _err("kind is like, dislike or clear", 400)
+    if r := _write_limited(request, user):
+        return r
     _keep_if_found(user, source, lid)
     return web.json_response({"undo_token": hh.mark(user, source, lid, b["kind"])})
 
@@ -458,6 +473,8 @@ async def marks(request, user):
 @handles
 async def viewed(request, user):
     source, lid = _ids(await _body(request))
+    if r := _write_limited(request, user):
+        return r
     _keep_if_found(user, source, lid)
     return web.json_response({"undo_token": hh.viewed(user, source, lid)})
 
@@ -465,6 +482,8 @@ async def viewed(request, user):
 @handles
 async def called(request, user):
     source, lid = _ids(await _body(request))
+    if r := _write_limited(request, user):
+        return r
     _keep_if_found(user, source, lid)
     return web.json_response({"undo_token": hh.called(user, source, lid)})
 

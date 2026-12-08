@@ -34,7 +34,7 @@ def _setup(tmp_path, monkeypatch):
         return None
     monkeypatch.setattr(connectors, "sleep", no_sleep)
     connectors._last.clear()
-    for d in (flats_api.jobs, mem_api._reveals, mem_api._logins, hh._undo):
+    for d in (flats_api.jobs, mem_api._reveals, mem_api._logins, mem_api._writes, hh._undo):
         d.clear()
     mem_api._revealing.clear()
 
@@ -925,3 +925,47 @@ async def test_routes_are_charged_to_the_day_the_search_started(monkeypatch):
     await flats_api.start(req)
     await asyncio.gather(*(j["task"] for j in flats_api.jobs.values()))
     assert db.meta_get("flats_routes_2026-12-07") == "7" and db.meta_get("flats_routes_2026-12-08") is None
+
+
+@pytest.mark.asyncio
+async def test_list_changes_capped_per_person_per_hour_admin_exempt(client, monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(mem_api, "clock", lambda: t[0])
+    monkeypatch.setattr(mem_api, "WRITES_PER_HOUR", 3)
+    calls = [("marks", {"kind": "like"}), ("viewed", {}), ("called", {})]
+    for i, (path, extra) in enumerate(calls):
+        r = await client.post(f"/api/flats/{path}", json={"source": "nobroker", "id": f"p{i}", **extra}, headers=H("bob"))
+        assert r.status == 200
+    for path, extra in calls:
+        r = await client.post(f"/api/flats/{path}", json={"source": "nobroker", "id": "p9", **extra}, headers=H("bob"))
+        assert r.status == 429 and 0 < (await r.json())["retry_after"] <= 3601
+    for _ in range(5):
+        assert (await client.post("/api/flats/viewed", json={"source": "nobroker", "id": "p1"},
+                                  headers=H("aryan"))).status == 200
+    assert "aryan" not in mem_api._writes
+    t[0] += 3600
+    assert (await client.post("/api/flats/viewed", json={"source": "nobroker", "id": "p9"},
+                              headers=H("bob"))).status == 200
+    mem_api._writes.update({f"visitor{i}": deque([t[0] - 10]) for i in range(50)})
+    t[0] += 3600
+    await client.post("/api/flats/viewed", json={"source": "nobroker", "id": "p9"}, headers=H("bob"))
+    assert set(mem_api._writes) == {"bob"}  # pruned like the others
+
+
+def test_each_household_keeps_its_newest_rows_only(monkeypatch):
+    monkeypatch.setattr(hh, "ROWS_PER_MEM", 3)
+    for i in range(5):
+        hh.mark("bob", "nobroker", f"p{i}", "like")
+        hh.viewed("bob", "nobroker", f"p{i}")
+        hh.called("bob", "nobroker", f"p{i}")
+        hh.keep(mem.mem_id_for_marks("bob"), L(id=f"p{i}").to_dict())
+    hh.mark("carol", "nobroker", "c1", "like")  # another household's rows do not count against bob's
+    mid = mem.mem_id_for_marks("bob")
+    c = mem.c()
+    marks = c.execute("SELECT listing_id FROM flat_mem_marks WHERE mem_id=?", (mid,)).fetchall()
+    assert len(marks) == 3 and {r["listing_id"] for r in marks} == {"p3", "p4"}  # newest kept, oldest dropped
+    called = c.execute("SELECT listing_id FROM flat_mem_called WHERE mem_id=?", (mid,)).fetchall()
+    assert {r["listing_id"] for r in called} == {"p2", "p3", "p4"}
+    kept = c.execute("SELECT id FROM flat_mem_kept WHERE mem_id=?", (mid,)).fetchall()
+    assert {r["id"] for r in kept} == {"p2", "p3", "p4"}
+    assert c.execute("SELECT count(*) FROM flat_mem_marks WHERE mem_id!=?", (mid,)).fetchone()[0] == 1

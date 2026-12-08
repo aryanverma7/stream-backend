@@ -18,6 +18,13 @@ UNDO_SECONDS = 10
 _undo: dict[str, dict] = {}  # token -> {user, mid, until, table, where, params, rows}; in memory, 10 s
 clock = time.monotonic
 LIKELY_BROKER_PLACES = 3
+ROWS_PER_MEM = 5000  # newest rows kept per household in each of flat_mem_marks, flat_mem_called, flat_mem_kept
+
+
+def _cap(t, table: str, mid: int) -> None:
+    """Drop a household's oldest rows past ROWS_PER_MEM (rowid order: every write inserts a fresh row)."""
+    t.execute(f"""DELETE FROM {table} WHERE mem_id=? AND rowid NOT IN
+                  (SELECT rowid FROM {table} WHERE mem_id=? ORDER BY rowid DESC LIMIT ?)""", (mid, mid, ROWS_PER_MEM))
 
 
 def norm_phone(phone) -> str:
@@ -40,8 +47,11 @@ def keep(mid: int, listing: dict) -> None:
     its ids, so a mark on any twin finds the whole flat."""
     l = listing.get("_parent") or listing
     data = json.dumps(l)
-    for source, lid in keys_of(l):
-        mem.c().execute("INSERT OR REPLACE INTO flat_mem_kept VALUES (?, ?, ?, ?)", (mid, source, lid, data))
+    mem.c()
+    with db.transaction() as t:
+        for source, lid in keys_of(l):
+            t.execute("INSERT OR REPLACE INTO flat_mem_kept VALUES (?, ?, ?, ?)", (mid, source, lid, data))
+        _cap(t, "flat_mem_kept", mid)
 
 
 def kept(mid: int, source: str, lid: str) -> dict | None:
@@ -100,6 +110,7 @@ def mark(user: str, source: str, lid: str, kind: str) -> str:
         t.execute(f"DELETE FROM flat_mem_marks WHERE {where}", params)
         if kind != "clear":
             t.execute("INSERT INTO flat_mem_marks VALUES (?, ?, ?, ?, ?, ?)", (mid, source, lid, user, kind, time.time()))
+            _cap(t, "flat_mem_marks", mid)
     return token
 
 
@@ -110,6 +121,7 @@ def viewed(user: str, source: str, lid: str) -> str:
     with db.transaction() as t:
         t.execute(f"DELETE FROM flat_mem_marks WHERE {where}", params)
         t.execute("INSERT INTO flat_mem_marks VALUES (?, ?, ?, ?, 'viewed', ?)", (mid, source, lid, user, time.time()))
+        _cap(t, "flat_mem_marks", mid)
     return token
 
 
@@ -122,8 +134,11 @@ def called(user: str, source: str, lid: str) -> str:
 
 
 def record_called(mid: int, source: str, lid: str, how: str, user: str) -> None:
-    mem.c().execute("INSERT OR REPLACE INTO flat_mem_called VALUES (?, ?, ?, ?, ?, ?)",
-                    (mid, source, lid, how, user, time.time()))
+    mem.c()
+    with db.transaction() as t:
+        t.execute("INSERT OR REPLACE INTO flat_mem_called VALUES (?, ?, ?, ?, ?, ?)",
+                  (mid, source, lid, how, user, time.time()))
+        _cap(t, "flat_mem_called", mid)
 
 
 def household(mid: int | None, user: str, keys: list[tuple[str, str]]) -> dict:

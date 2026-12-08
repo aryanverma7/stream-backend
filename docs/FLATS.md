@@ -243,4 +243,6 @@ listing in the user's jobs (offers included), `flat_listings`, their imports (no
 annotates on every poll (`household`, `contact`, `hidden`), drops hidden flats unless `Query.show_hidden`, and reports
 `result.hidden_count` (how many the household rules hid). A search source's backoff resets only when at least one of
 its area fetches succeeded. Limits
-(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour.
+(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour, 300 mark/viewed/called
+writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each household keeps its newest 5000 rows in
+each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).
