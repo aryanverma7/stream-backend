@@ -208,3 +208,15 @@ async def test_health_ack_clear_and_clear_wait(client):
 
     assert (await client.delete("/api/flats/admin/alerts", headers=h)).status == 200
     assert alerts.recent() == []
+
+
+@pytest.mark.asyncio
+async def test_health_reports_browser_and_options_list_its_sources(client, monkeypatch):
+    import importlib.util
+    monkeypatch.setitem(config._data, "flats_browser", "camoufox")
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n: None)
+    h = (await (await client.get("/api/flats/admin/health", headers=H("aryan"))).json())
+    assert h["browser"] == {"mode": "camoufox", "installed": False}
+    assert (await (await client.get("/api/flats/options", headers=H("aryan"))).json())["browser"] == []
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n: object())
+    assert (await (await client.get("/api/flats/options", headers=H("aryan"))).json())["browser"] == ["acres99", "housing"]

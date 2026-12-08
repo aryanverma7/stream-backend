@@ -85,3 +85,15 @@ async def test_lookup_success_builds_url_picks_and_caches():
     assert "q=Baner%2C+Pune" in calls[0] and "bbox=68%2C6%2C98%2C36" in calls[0]
     assert await suggest.lookup("baner", "pune", "area", session=S()) == got
     assert len(calls) == 1
+
+
+def test_browser_status_and_options(monkeypatch):
+    import importlib.util
+    from flats import browser
+    monkeypatch.setattr(config, "_data", {"flats_browser": "off"})
+    assert browser.status() == {"mode": "off", "installed": None} and not browser.usable()
+    monkeypatch.setattr(config, "_data", {"flats_browser": "camoufox"})
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n: None)
+    assert browser.status() == {"mode": "camoufox", "installed": False} and not browser.usable()
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n: object())
+    assert browser.usable()

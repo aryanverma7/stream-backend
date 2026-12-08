@@ -1,0 +1,3 @@
+# Optional: the headless browser for 99acres and Housing.com (config flats_browser = camoufox).
+# Not part of requirements.txt. Install with scripts/install_browser.sh, which also downloads the browser.
+camoufox[geoip]==0.5.9  # pinned like requirements.txt; bump on purpose and re-run the install script

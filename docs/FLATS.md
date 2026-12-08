@@ -33,7 +33,7 @@ sites do not block it. Progress shows while it runs; see "Who can use it" for ho
 
 - **Searched by the hub:** MagicBricks, NoBroker, SquareYards.
 - **Headless browser (optional):** Settings > Flat finder > Browser fetcher (Camoufox or Nodriver,
-  installed separately, optionally through proxies) is used only by sources that opt in with
+  installed once with `sh scripts/install_browser.sh` in the Stream folder, optionally through proxies) is used only by sources that opt in with
   `BROWSER = True`: 99acres and Housing.com, which block plain automated visitors. Tick them as sources;
   without the browser each says "needs flats_browser" in the result and the other sites still search,
   and you can still **import** their pages (see "Importing" below). Makaan has no source. A source on the
@@ -284,6 +284,7 @@ its area fetches succeeded. Limits
 writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each household keeps its newest 5000 rows in
 each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).
 **Type-ahead and the folded form**: `GET /api/flats/suggest?kind=area|place&q=&city=` (`flats/suggest.py`, any signed-in role, 40 per user per minute, then quietly `{items: []}`) asks Photon (photon.komoot.io, India only; Nominatim forbids type-ahead), keeps Indian localities for `area` and any place for `place` (office address), caches a day in memory, and answers empty on any failure. The page (stream-site, merged together with this route) has a `Suggest` box that suggests cities from `lib/flatPlaces.ts`, areas and office addresses from the hub, and stays a plain text box when nothing comes. The search form shows only rent/buy, city, areas (or offices and max travel time), BHK and price; everything else sits under "More filters" (a count shows what is set), and the import panel is folded behind a button (it opens by itself when the bookmarklet delivers a page). The radius applies to an areas search only (a commute search keeps the 3 km default around each locality); "Max difference" lives under More filters.
+**Browser setup (optional)**: `requirements-browser.txt` + `scripts/install_browser.sh` (pip install, `camoufox fetch`, a blank-page launch test; it says OK or why not, and the backend never installs anything itself). `browser.status()` -> `{mode, installed}` (`installed` None while off) rides on `GET /api/flats/admin/health` as `browser`; `GET /api/flats/options` lists `browser: ["acres99", "housing"]` only while `flats_browser` is set and its package is importable (`browser.usable()`), and the page then offers those two as extra Sites checkboxes for the admin, off by default.
 **Scraper alerts (task 079, `flats/alerts.py`)**: table `flat_alerts (id, at, source, kind, message, acked)`. `add(source,
 kind, message)` redacts proxy URLs/userinfo/passwords (`browser.redact` over `flats_proxies`, plus `password=`/`key=`/
 `token=` values), caps the message at 300 chars, records the same source+kind at most once per 10 min, and prunes to the
