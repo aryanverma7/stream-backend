@@ -18,7 +18,7 @@ from aiohttp import web
 from core import auth, db
 from core.config import config
 from core.logger import get_logger
-from flats import commute, household, imports, search, store
+from flats import alerts, blocks, commute, household, imports, search, store
 from flats.models import AMENITIES, FURNISHING, IMPORTED, NEARBY, SCRAPED, TRAVEL_MODES, Query
 
 log = get_logger("flats")
@@ -211,7 +211,62 @@ async def import_page(request):
     return web.json_response({"source": source, "count": len(listings), "mode": mode})
 
 
+def _admin(request) -> web.Response | None:
+    """None for the admin, else the refusal (auth.py may let others reach /api/flats while it is open)."""
+    s = auth.session_for(request)
+    if s is None:
+        return _refused()
+    return None if s["role"] == "admin" else web.json_response({"error": "Only the streamer can do this."}, status=403)
+
+
+async def admin_health(request):
+    if (no := _admin(request)) is not None:
+        return no
+    sources = [{"name": n, "wait_seconds": blocks.wait(f"source:{n}"), "blocked_n": blocks.count(f"source:{n}"),
+                "last_alert": alerts.last_for(n), "last_ok": alerts.last_ok(n)} for n in search.SOURCES]
+    return web.json_response({"sources": sources, "alerts": alerts.recent(100), "unacked": alerts.unacked()})
+
+
+async def admin_ack(request):
+    if (no := _admin(request)) is not None:
+        return no
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        body = None
+    if not isinstance(body, dict):
+        return web.json_response({"error": "send {ids: [...]} or {all: true}"}, status=400)
+    if body.get("all") is True:
+        alerts.ack(None)
+    elif isinstance(ids := body.get("ids"), list) and all(type(i) is int for i in ids):
+        alerts.ack(ids)
+    else:
+        return web.json_response({"error": "send {ids: [...]} or {all: true}"}, status=400)
+    return web.json_response({"unacked": alerts.unacked()})
+
+
+async def admin_clear(request):
+    if (no := _admin(request)) is not None:
+        return no
+    alerts.clear()
+    return web.json_response({"unacked": 0})
+
+
+async def admin_clear_wait(request):
+    if (no := _admin(request)) is not None:
+        return no
+    name = request.match_info["name"]
+    if name not in search.SOURCES:
+        return web.json_response({"error": "No such source"}, status=404)
+    blocks.clear_wait(f"source:{name}")
+    return web.json_response({"name": name, "wait_seconds": blocks.wait(f"source:{name}")})
+
+
 def register_routes(app: web.Application) -> None:
+    app.router.add_get("/api/flats/admin/health", admin_health)
+    app.router.add_post("/api/flats/admin/alerts/ack", admin_ack)
+    app.router.add_delete("/api/flats/admin/alerts", admin_clear)
+    app.router.add_post("/api/flats/admin/sources/{name}/clear-wait", admin_clear_wait)
     app.router.add_get("/api/flats/options", options)
     app.router.add_get("/api/flats/me", me)
     app.router.add_post("/api/flats/search", start)

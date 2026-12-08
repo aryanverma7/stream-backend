@@ -283,3 +283,14 @@ its area fetches succeeded. Limits
 (in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour, 300 mark/viewed/called
 writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each household keeps its newest 5000 rows in
 each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).
+**Scraper alerts (task 079, `flats/alerts.py`)**: table `flat_alerts (id, at, source, kind, message, acked)`. `add(source,
+kind, message)` redacts proxy URLs/userinfo/passwords (`browser.redact` over `flats_proxies`, plus `password=`/`key=`/
+`token=` values), caps the message at 300 chars, records the same source+kind at most once per 10 min, and prunes to the
+newest 500 rows of the last 30 days. Kinds, raised by `search.run`'s `one_source`: `blocked` (a `Blocked`), `proxy_exhausted`
+(a `Blocked` after the browser fetcher in `retry` mode already rotated proxy), `cooldown` (skipped while `blocks.wait`),
+`fetch_failed` (any other error on an area), `browser_unavailable`, `empty_result` (pages came back but 0 listings over
+every area). `mem_api._paused` (a site refusing a sign-in or reveal) adds `blocked` under the site name. A source's last
+success is meta `flats_last_ok_<name>`. Admin-only routes (role checked inside the handler, 403 for editor/flats):
+`GET /api/flats/admin/health` -> `{sources: [{name, wait_seconds|null, blocked_n, last_alert, last_ok}], alerts: [newest
+100], unacked}`, `POST /api/flats/admin/alerts/ack {ids: [..]} | {all: true}`, `DELETE /api/flats/admin/alerts` (clear),
+`POST /api/flats/admin/sources/{name}/clear-wait` (`blocks.clear_wait`; a name outside `search.SOURCES` is a 404).
