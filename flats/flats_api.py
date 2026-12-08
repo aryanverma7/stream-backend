@@ -109,7 +109,7 @@ async def start(request):
     except (TypeError, ValueError) as e:
         return web.json_response({"error": str(e)}, status=400)
     if q.commute and not commute.route_keys():
-        return web.json_response({"error": "Add a TomTom or Google Routes key in Settings"}, status=400)
+        return web.json_response({"error": "Add a Google Routes key in Settings"}, status=400)
     name, admin = s["username"].lower(), s["role"] == "admin"
     if not admin and (wait := retry_after(name)) is not None:
         return web.json_response({"error": f"At most {per_hour()} searches an hour; try again later.",

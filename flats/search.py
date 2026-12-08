@@ -284,7 +284,7 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             kept = [l for l in kept if near_enough(l, q.nearby_required)]
         if q.commute and kept:
             progress("commute times")
-            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget for both providers
+            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget per search
             budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
             routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, spent)
                        for p, key in commute.route_keys().items()]

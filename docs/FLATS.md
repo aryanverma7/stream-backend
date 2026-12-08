@@ -72,23 +72,18 @@ most 10 minutes apart, by car (or motorcycle).
 
 Each person's time is the average of the drive in (leaving 09:00 and 10:00) and the drive back
 (leaving 16:30 and 17:30) on the coming Wednesday, with typical traffic for those hours from
-TomTom, Google, or both. With both keys set, each person shows both providers' times side by
-side, and the longer one is the one used for the limits and the sort (the cautious side). If one
-provider has no answer, the other's time is used.
+Google.
 Flats are sorted by the longer of the two commutes. A commute search takes a few minutes.
 
-**Setup** (at least one key; without any, a commute search says "Add a TomTom or Google Routes
-key in Settings"):
-- TomTom: sign up free at https://developer.tomtom.com/, create an app, and paste its key into
-  Settings > Flat finder > TomTom API key. The free key allows 2,500 route requests a day.
+**Setup** (without the key, a commute search says "Add a Google Routes key in Settings"):
 - Google: in the Google Cloud console (https://console.cloud.google.com/), create a project,
   enable the Routes API, turn on billing (needed even inside the monthly free allowance), create
   an API key restricted to the Routes API, and paste it into Settings > Flat finder > Google
   Routes API key.
 
-One flat costs 8 requests per provider; flats in one society share them, and every answer is
-remembered for 30 days. One search makes at most 1,200, both providers together (Settings >
-Flat finder > Route requests per search); past that, or if a provider says the day's limit is
+One flat costs 8 requests; flats in one society share them, and every answer is
+remembered for 30 days. One search makes at most 1,200 (Settings >
+Flat finder > Route requests per search); past that, or if Google says the day's limit is
 used up, the remaining flats are left out and the result says how many.
 
 ## Importing 99acres and Housing.com
@@ -205,18 +200,16 @@ apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `error
 `Listing.geo` is `listing`/`society`/`area` (`search.locate`, after `store.save`, so a stand-in position is never
 stored; society lookups capped at 40 uncached ones per search (a cached position is always used) and must fall within `radius_km` of the area). **Commute**
 (`flats/commute.py`): `Query.commute` (two offices); localities from Overpass `place=suburb|neighbourhood|quarter`
-inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` per configured
-provider: TomTom (`GET calculateRoute`, `departAt`, 4/s) and Google Routes (`POST
+inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` (provider
+Google Routes, `POST
 routes.googleapis.com/directions/v2:computeRoutes`, `X-Goog-Api-Key` + `X-Goog-FieldMask: routes.duration`,
 `TRAFFIC_AWARE_OPTIMAL`, RFC3339 `departureTime`, `DRIVE`/`TWO_WHEELER`, 10/s), next Wednesday (IST), 4 calls per
-person per flat per provider, cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
-travel mode; straight-line prefilter, at most 4 concurrent per provider, one shared per-search cap
-`flats_route_budget`; a 429 gets one retry after 2 s, a second 429 or a 401/403 stops that provider. Each person in
-`commute.people` has `by_provider {tomtom, google}` (null when that provider had no answer or no key) and top-level
-minutes from the longer provider. Config: `tomtom_api_key`, `google_routes_api_key` (never logged: TomTom's is in
-the URL, Google's in a header, so failures log only the error type and the URL without its query), section
-"Flat finder".
-The TomTom key in the request URL is an accepted risk, owner sign-off 2026-12-08 (TomTom takes it only as a query parameter; HTTPS to TomTom only; failures log the URL without its query).
+person per flat, cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
+travel mode; straight-line prefilter, at most 4 concurrent, one shared per-search cap
+`flats_route_budget`; a 429 gets one retry after 2 s, a second 429 or a 401/403 stops it. Each person in
+`commute.people` has `by_provider {google}` (an object, so the page can show more providers later) and top-level
+minutes from Google. Config: `google_routes_api_key` (sent in a header, never logged: failures log only the error
+type and the URL), section "Flat finder". TomTom was dropped 2026-12-08 (its key could only travel in the URL).
 **Households and connectors (task 069)**: `flats/connectors/` (one module per site: `NAME`, `start_login(phone)`,
 `continue_login(state, answer)` -> Step `{ask otp|captcha|None, captcha_image, message, state}`, `check(jar)`,
 `reveal(jar, listing)` -> Contact or `RevealError(kind)`; `Refused` = the site refused). `Site` paces 3 s per site,

@@ -1,8 +1,7 @@
-"""Two-office commute search: driving times from TomTom and/or Google Routes with typical
-Wednesday traffic (each provider whose key is set; the longer time is the one filtered and sorted on).
+"""Two-office commute search: driving times from Google Routes with typical Wednesday traffic.
 
 TTT (time to travel) per person = average of login (to the office, departing 09:00 and 10:00) and
-logout (back, departing 16:30 and 17:30): 4 route calls per person per flat per provider, each cached 30 days in
+logout (back, departing 16:30 and 17:30): 4 route calls per person per flat, each cached 30 days in
 flat_routes under rounded coordinates, so flats in one society share them."""
 from __future__ import annotations
 
@@ -10,7 +9,6 @@ import asyncio
 import math
 from datetime import date, datetime, timedelta, timezone
 from time import monotonic
-from urllib.parse import urlencode
 
 from core.config import config
 from core.logger import get_logger
@@ -18,24 +16,22 @@ from flats import nearby, store
 from flats.models import Listing, _is_num, km
 
 log = get_logger("flats")
-ROUTE_URL = "https://api.tomtom.com/routing/1/calculateRoute/{a}:{b}/json"
 GOOGLE_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 GOOGLE_MODES = {"car": "DRIVE", "motorcycle": "TWO_WHEELER"}
-NAMES = {"tomtom": "TomTom", "google": "Google"}
+NAMES = {"google": "Google"}  # by_provider keys; the page reads by_provider as an object
 IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving
 SLOTS = {"wed0900": (9, 0), "wed1000": (10, 0), "wed1630": (16, 30), "wed1730": (17, 30)}
 LOGIN, LOGOUT = ("wed0900", "wed1000"), ("wed1630", "wed1730")
 ROUND_DEG = 0.002
 CONCURRENCY = 4
-MIN_INTERVAL = 0.25  # at most 4 requests a second: free TomTom keys refuse bursts over ~5 QPS
-GOOGLE_MIN_INTERVAL = 0.1  # at most 10 a second
+MIN_INTERVAL = 0.1  # at most 10 a second
 RETRY_429_SECONDS = 2
 ELLIPSE_SLACK_KM = 8
 CANDIDATES = 12
 
 
 def next_wednesday(now: datetime) -> date:
-    """The Wednesday whose every slot is still ahead (TomTom and Google predict a future departure from history)."""
+    """The Wednesday whose every slot is still ahead (Google predicts a future departure from history)."""
     now = now.astimezone(IST)
     days = (2 - now.weekday()) % 7
     if days == 0 and (now.hour, now.minute) >= SLOTS["wed0900"]:
@@ -53,7 +49,7 @@ def point(p) -> str:
 
 def route_keys() -> dict[str, str]:
     """{provider: key} for every provider with a key in Settings."""
-    keys = {"tomtom": config.get("tomtom_api_key"), "google": config.get("google_routes_api_key")}
+    keys = {"google": config.get("google_routes_api_key")}
     return {p: str(k).strip() for p, k in keys.items() if str(k or "").strip()}
 
 
@@ -67,15 +63,14 @@ def google_seconds(data) -> float | None:
 
 
 class Router:
-    """Route calls to one provider ("tomtom" | "google") for one search: cache first, at most `budget` real
-    calls (`spent` is shared between the providers of a search), 4 at a time; paced (TomTom 4/s, Google 10/s);
+    """Route calls to one provider ("google") for one search: cache first, at most `budget` real
+    calls (`spent` is shared between the providers of a search), 4 at a time, paced 10/s;
     a second 429 in a row or a refused key stops it for the rest of the search."""
 
-    def __init__(self, http, key: str, mode: str, budget: int, day: date, provider: str = "tomtom",
+    def __init__(self, http, key: str, mode: str, budget: int, day: date, provider: str = "google",
                  spent: list[int] | None = None):
         self.http, self.key, self.mode, self.budget, self.day = http, key, mode, budget, day
         self.provider, self.spent = provider, spent if spent is not None else [0]
-        self.interval = GOOGLE_MIN_INTERVAL if provider == "google" else MIN_INTERVAL
         self.sem = asyncio.Semaphore(CONCURRENCY)
         self.memo: dict[str, asyncio.Task] = {}
         self.next_at = 0.0  # monotonic time the next request may start
@@ -94,26 +89,18 @@ class Router:
 
     async def _pace(self) -> None:
         now = monotonic()
-        wait, self.next_at = self.next_at - now, max(now, self.next_at) + self.interval
+        wait, self.next_at = self.next_at - now, max(now, self.next_at) + MIN_INTERVAL
         if wait > 0:
             await self.http.sleep(wait)
 
     def _request(self, a: str, b: str, slot: str):
-        """(url, aiohttp request context). Google's key goes in a header, TomTom's in the URL."""
-        if self.provider == "google":
-            loc = [{"location": {"latLng": {"latitude": float(p.split(",")[0]), "longitude": float(p.split(",")[1])}}}
-                   for p in (a, b)]
-            body = {"origin": loc[0], "destination": loc[1], "travelMode": GOOGLE_MODES[self.mode],
-                    "routingPreference": "TRAFFIC_AWARE_OPTIMAL", "departureTime": depart_at(self.day, slot)}
-            return GOOGLE_URL, self.http.session.post(GOOGLE_URL, json=body, headers={
-                "X-Goog-Api-Key": self.key, "X-Goog-FieldMask": "routes.duration"})
-        # ponytail: accepted risk, owner sign-off 2026-12-08. TomTom's Routing API takes the key only as the `key`
-        # query parameter (no header form), so it rides in the URL, over HTTPS to TomTom only; failures log only the
-        # URL without its query (see _fetch), never the request. Google Routes sends its key in a header.
-        url = ROUTE_URL.format(a=a, b=b) + "?" + urlencode(
-            {"key": self.key, "departAt": depart_at(self.day, slot), "traffic": "true",
-             "travelMode": self.mode, "routeType": "fastest"})
-        return url, self.http.session.get(url)
+        """(url, aiohttp request context); the key goes in a header, never the URL."""
+        loc = [{"location": {"latLng": {"latitude": float(p.split(",")[0]), "longitude": float(p.split(",")[1])}}}
+               for p in (a, b)]
+        body = {"origin": loc[0], "destination": loc[1], "travelMode": GOOGLE_MODES[self.mode],
+                "routingPreference": "TRAFFIC_AWARE_OPTIMAL", "departureTime": depart_at(self.day, slot)}
+        return GOOGLE_URL, self.http.session.post(GOOGLE_URL, json=body, headers={
+            "X-Goog-Api-Key": self.key, "X-Goog-FieldMask": "routes.duration"})
 
     async def _fetch(self, k: str, a: str, b: str, slot: str) -> float | None:
         if (hit := store.cache_get("flat_routes", k)) is not None:
@@ -145,11 +132,9 @@ class Router:
                 if status != 200:
                     log.warning("flats: %s answered %s", NAMES[self.provider], status)
                     return None
-                secs = google_seconds(data) if self.provider == "google" else \
-                    data["routes"][0]["summary"]["travelTimeInSeconds"]
-            except Exception as e:  # never log str(e) or a request: the URL or the headers carry the key
-                log.warning("flats: %s route failed: %s from %s", NAMES[self.provider], type(e).__name__,
-                            url.split("?")[0])
+                secs = google_seconds(data)
+            except Exception as e:  # never log str(e) or a request: the headers carry the key
+                log.warning("flats: %s route failed: %s from %s", NAMES[self.provider], type(e).__name__, url)
                 return None
         if isinstance(secs, bool) or not isinstance(secs, (int, float)) or not secs >= 0:
             return None

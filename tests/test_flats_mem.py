@@ -911,7 +911,7 @@ def test_save_import_drops_rows_older_than_14_days():
 @pytest.mark.asyncio
 async def test_routes_are_charged_to_the_day_the_search_started(monkeypatch):
     monkeypatch.setitem(config._data, "flats_others_routes_per_day", 100)
-    monkeypatch.setattr(flats_api.commute, "route_keys", lambda: {"tomtom": "k"})
+    monkeypatch.setattr(flats_api.commute, "route_keys", lambda: {"google": "k"})
     days = iter(["flats_routes_2026-12-07", "flats_routes_2026-12-08"])
     monkeypatch.setattr(flats_api, "_routes_key", lambda: next(days))
 

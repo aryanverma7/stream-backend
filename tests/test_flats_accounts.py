@@ -328,7 +328,7 @@ async def test_strangers_never_block_the_admins_search_slot(client, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_commute_for_others_needs_a_daily_allowance_and_spends_it(client, monkeypatch):
-    monkeypatch.setitem(config._data, "tomtom_api_key", "k")
+    monkeypatch.setitem(config._data, "google_routes_api_key", "k")
     calls = []
 
     async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True):
