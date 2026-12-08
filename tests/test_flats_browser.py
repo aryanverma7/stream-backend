@@ -266,3 +266,200 @@ async def test_badly_encoded_proxies_are_dropped_without_echo(caplog):
     for secret in ("carol", "zq", "xk1", "xk2", "xk3", "zqxk4", "zqxk5"):
         assert secret not in caplog.text
     assert "#1" in caplog.text and "#5" in caplog.text
+
+
+PROVIDERS = [
+    ("http://user-country-in-session-ab12:p%40ss@gate.example:8000", "http://gate.example:8000",
+     "user-country-in-session-ab12", "p@ss"),
+    ("customer-USER-cc-in-sessid-x_1:pw9.z@pr.example:7777", "http://pr.example:7777",
+     "customer-USER-cc-in-sessid-x_1", "pw9.z"),
+    ("socks5://u.s_e-r9:Secr3t@s5.example:1080", "socks5://s5.example:1080", "u.s_e-r9", "Secr3t"),
+]
+
+
+@pytest.mark.parametrize("proxy,server,user,pw", PROVIDERS)
+async def test_provider_style_proxies_parse_and_pass_through(proxy, server, user, pw):
+    assert browser.proxy_list([proxy]) == [proxy]
+    assert browser._split(proxy) == {"server": server, "username": user, "password": pw}
+    assert browser.where(proxy) == server.split("://")[1]
+
+
+@pytest.mark.parametrize("proxy,server,user,pw", PROVIDERS)
+async def test_provider_credentials_never_reach_logs_or_errors(proxy, server, user, pw, caplog):
+    caplog.set_level(logging.DEBUG)
+    raw_user, raw_pw = proxy.split("://")[-1].split("@")[0].split(":")
+    bare = proxy.split("://")[-1]
+    leak = f"via {proxy} / http://{bare} user {user} pass {pw} raw {raw_user}:{raw_pw}"
+    for err in (ConnectionError(leak), Blocked(leak), BrowserUnavailable(leak)):
+        async with fetcher(Fake([err]), proxies=[proxy]) as b:
+            with pytest.raises(Exception) as e:
+                await b.get("https://a/1", (0, 0))
+        assert type(e.value) is (RuntimeError if isinstance(err, ConnectionError) else type(err))
+        text = caplog.text + str(e.value)
+        for secret in (proxy, user, pw, raw_user, raw_pw):
+            assert secret not in text
+    assert server.split("://")[1] in caplog.text
+
+
+def test_short_credentials_only_lose_their_userinfo():
+    p = "http://ab:c@h.example:1"
+    out = browser.redact("ab:c@h.example:1 failed; abc table, c drive, http://ab:c@h.example:1", [p])
+    assert out == "h.example:1 failed; abc table, c drive, ***"
+
+
+def _fake_module(monkeypatch, name, **attrs):
+    import sys
+    import types
+    mod = types.ModuleType(name)
+    mod.__dict__.update(attrs)
+    monkeypatch.setitem(sys.modules, name, mod)
+
+
+async def test_camoufox_launches_en_in_and_kolkata(monkeypatch):
+    seen = {}
+
+    class Page:
+        def on(self, *a):
+            pass
+
+        async def set_extra_http_headers(self, h):
+            pass
+
+        async def goto(self, url, **kw):
+            return SimpleNamespace(status=200)
+
+        async def wait_for_load_state(self, *a, **kw):
+            pass
+
+        async def content(self):
+            return PAGE
+
+    class Browser:
+        async def new_page(self, **kw):
+            seen["page"] = kw
+            return Page()
+
+    class Cm:
+        def __init__(self, **kw):
+            seen["launch"] = kw
+
+        async def __aenter__(self):
+            return Browser()
+
+        async def __aexit__(self, *a):
+            pass
+    _fake_module(monkeypatch, "camoufox")
+    _fake_module(monkeypatch, "camoufox.async_api", AsyncCamoufox=Cm)
+    s = await browser.BACKENDS["camoufox"](PROVIDERS[0][0])
+    assert await s.fetch("https://a/1", {}) == (200, PAGE, [])
+    assert seen["launch"]["locale"] == "en-IN" and seen["launch"]["proxy"] == browser._split(PROVIDERS[0][0])
+    assert seen["page"] == {"locale": "en-IN", "timezone_id": "Asia/Kolkata"}
+
+
+async def test_nodriver_launches_en_in_kolkata_with_chromes_own_user_agent(monkeypatch):
+    seen = {"cdp": []}
+
+    class Tab:
+        async def send(self, cmd):
+            seen["cdp"].append(cmd)
+
+        def add_handler(self, *a):
+            pass
+
+        async def get(self, url):
+            pass
+
+        async def sleep(self, s):
+            pass
+
+        async def get_content(self):
+            return PAGE
+
+    class Br:
+        async def get(self, url):
+            return Tab()
+
+    async def start(**kw):
+        seen["start"] = kw
+        return Br()
+    cdp = SimpleNamespace(emulation=SimpleNamespace(set_timezone_override=lambda tz: ("tz", tz)),
+                          network=SimpleNamespace(enable=lambda: ("net",), ResponseReceived=object,
+                                                  get_response_body=lambda rid: ("body", rid)))
+    _fake_module(monkeypatch, "nodriver", start=start, cdp=cdp)
+    s = await browser.BACKENDS["nodriver"]("http://p5.example:8005")
+    assert await s.fetch("https://a/1", {}) == (None, PAGE, [])
+    args = seen["start"]["browser_args"]
+    assert "--lang=en-IN" in args and "--proxy-server=http://p5.example:8005" in args
+    assert not any(a.startswith("--user-agent") for a in args)
+    assert ("tz", "Asia/Kolkata") in seen["cdp"]
+
+
+async def test_an_empty_browser_page_is_not_cached_but_an_empty_http_page_is():
+    from flats import store
+    url = "https://housing.com/in/buy/pune/baner-gid/"
+    async with fetcher(Fake([(200, PAGE)])) as b:
+        assert await cached_page(b, url, lambda body: [], (0, 0)) == []
+    assert store.page_get(url) is None
+
+    class Plain:
+        async def get(self, url, delay):
+            return PAGE
+    assert await cached_page(Plain(), url, lambda body: [], (0, 0)) == [] and store.page_get(url) == []
+
+
+import re
+from pathlib import Path
+
+_DATA_EXT = {".json", ".html", ".txt", ".snap", ".ambr", ".golden", ".xml", ".csv"}
+_USERINFO = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@:'\"<>]+:[^\s/@'\"<>]+@", re.I)
+
+
+def _guard_files(root):
+    """tests/fixtures/** plus data-type snapshot/golden files; never code, caches or this file."""
+    def code(f):
+        return f.suffix in (".py", ".pyc") or "__pycache__" in f.parts or f.resolve() == Path(__file__).resolve()
+    files = [f for f in (root / "fixtures").rglob("*") if f.is_file()]
+    files += [f for f in root.rglob("*") if f.is_file() and f.suffix in _DATA_EXT
+              and any("snapshot" in p or "golden" in p for p in f.relative_to(root).parts)]
+    return sorted({f for f in files if not code(f)})
+
+
+def _credential_leaks(files, creds=()):
+    leaks = []
+    for f in files:
+        raw = f.read_bytes()
+        text = raw.decode("latin-1")
+        if _USERINFO.search(text):
+            leaks.append((f, "userinfo"))
+        for u, p in creds:
+            if f"{u}:{p}@" in text:
+                leaks.append((f, f"{u}:{p}@"))
+            # bare names only in text files and from 5 characters: "bob" turns up in any PNG's bytes
+            if b"\0" not in raw:
+                leaks += [(f, s) for s in (u, p) if len(s) >= 5 and s in text]
+    return leaks
+
+
+def test_no_proxy_credentials_in_fixtures_or_outputs():
+    from urllib.parse import unquote
+    tests = Path(__file__).parent
+    creds = set()
+    for f in tests.glob("test_flats_browser*.py"):
+        for u, p in re.findall(r"""["'](?:[a-z0-9]+://)?([^\s"':/@]+):([^\s"'@]+)@[^\s"']*:\w+["']""", f.read_text()):
+            creds |= {(u, p), (unquote(u), unquote(p))}
+    assert {("alice", "hunter2"), ("customer-USER-cc-in-sessid-x_1", "pw9.z")} <= creds
+    files = _guard_files(tests)
+    assert files and not any(f.suffix in (".py", ".pyc") for f in files)
+    assert _credential_leaks(files, creds) == []
+
+
+def test_credential_guard_catches_planted_fixture_and_ignores_test_modules(tmp_path):
+    planted = "http://plantuser:plantpass@proxy.example:8080"
+    (tmp_path / "fixtures").mkdir()
+    (tmp_path / "fixtures" / "page.html").write_text(f"<a href='{planted}'>")
+    (tmp_path / "test_snapshot_x.py").write_text(f"URL = '{planted}'\n")
+    (tmp_path / "golden").mkdir()
+    (tmp_path / "golden" / "test_golden_y.py").write_text(f"URL = '{planted}'\n")
+    files = _guard_files(tmp_path)
+    assert files == [tmp_path / "fixtures" / "page.html"]
+    assert _credential_leaks(files) == [(files[0], "userinfo")]
