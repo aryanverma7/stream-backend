@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from datetime import datetime
@@ -9,7 +10,7 @@ from urllib.parse import urlencode
 
 from core.config import config
 from core.logger import get_logger
-from flats import blocks, commute, nearby, photos, society, store
+from flats import blocks, browser, commute, nearby, photos, society, store
 from flats.models import Listing, Query, in_india, km
 from flats.sources import Blocked, Http, magicbricks, nobroker, squareyards
 
@@ -182,6 +183,17 @@ def route_budget() -> int:
         return 1200
 
 
+def browser_fetcher():
+    """One BrowserFetcher per search while flats_browser is on (it launches nothing until a page misses the
+    cache), else an empty context."""
+    return browser.BrowserFetcher() if browser.enabled() else contextlib.nullcontext()
+
+
+def fetcher_for(source, http, page_browser):
+    """A source with BROWSER = True gets the browser when one is configured; everything else gets Http."""
+    return page_browser if page_browser is not None and getattr(source, "BROWSER", False) else http
+
+
 async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: int | None = None,
               spent: list[int] | None = None, shared: bool = True) -> dict:
     """user: whose imported pages join the search (each person sees only their own). shared: False for
@@ -190,7 +202,7 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
     spent = [0] if spent is None else spent
     errors: dict[str, str] = {}
     extra: dict = {}
-    async with Http() as http:
+    async with Http() as http, browser_fetcher() as page_browser:
         centers = {}
         for a in q.areas:
             try:
@@ -243,7 +255,7 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             for a in areas:
                 try:
                     progress(f"{name}: {a}")
-                    got += await SOURCES[name].fetch(q, a, centers[a], http)
+                    got += await SOURCES[name].fetch(q, a, centers[a], fetcher_for(SOURCES[name], http, page_browser))
                     fetched = True
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
