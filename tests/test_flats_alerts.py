@@ -221,6 +221,8 @@ async def test_health_reports_browser_and_options_list_its_sources(client, monke
     monkeypatch.setattr(importlib.util, "find_spec", lambda n: object())
     assert (await (await client.get("/api/flats/options", headers=H("aryan"))).json())["browser"] == ["acres99", "housing"]
 
+
+@pytest.mark.asyncio
 async def test_a_404_for_one_area_is_quiet_but_every_area_missing_is_empty_result(monkeypatch):
     import aiohttp
 
