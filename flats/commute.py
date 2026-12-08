@@ -208,7 +208,7 @@ async def route_all(routers: list[Router], listings: list[Listing], offices: lis
     if skipped:
         errors["commute"] = f"{'; '.join(why) or 'routes could not be found'}: {skipped} flats left out"
     elif why:
-        errors["commute"] = f"{'; '.join(why)}: some times are from one provider only"
+        errors["commute"] = f"{'; '.join(why)}: some flats may have no commute time"
     return [l for l, ok in zip(listings, routed) if ok
             and all(p["ttt_min"] <= c["max_ttt_min"] for p in l.commute["people"])
             and l.commute["gap_min"] <= c["max_gap_min"]]
