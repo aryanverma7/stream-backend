@@ -32,8 +32,11 @@ Open the Flats page on the site, pick rent or buy, the city and up to 10 areas, 
 sites do not block it. Progress shows while it runs; see "Who can use it" for how many run at once.
 
 - **Searched by the hub:** MagicBricks, NoBroker, SquareYards.
-- **Imported by you:** 99acres and Housing.com (Makaan too). These sites block automated
-  visitors, and the hub does not try to get around that. See "Importing" below.
+- **Searched with a headless browser (optional):** 99acres and Housing.com (Makaan too). These sites
+  block plain automated visitors, so the hub reads them only when Settings > Flat finder > Browser
+  fetcher is set to Camoufox or Nodriver (installed separately), optionally through proxies. They are
+  paced and, if a site still refuses, paused with the same 30 min to 24 h wait as any other source.
+  With the browser fetcher off, or when a site refuses it, they are **imported by you**: see "Importing" below.
 - A page fetched in the last 6 hours is reused, so changing a filter and searching again is
   fast and costs the sites nothing.
 - If MagicBricks shows its "We'll be back soon!" page, the hub waits once (75 s) and tries
@@ -86,7 +89,9 @@ remembered for 30 days. One search makes at most 1,200 (Settings >
 Flat finder > Route requests per search); past that, or if Google says the day's limit is
 used up, the remaining flats are left out and the result says how many.
 
-## Importing 99acres and Housing.com
+## Importing 99acres and Housing.com (the fallback)
+
+Use this when the browser fetcher is off or a site has paused itself.
 
 1. Open the search on 99acres or Housing.com in your own browser, with the filters you want.
 2. Send the page to the hub from the Flats page's import box (the page's address and its HTML).
@@ -112,8 +117,8 @@ paid plans** to see owner contacts. A person is in at most one household.
 your NoBroker or MagicBricks account. The site sends you a code by SMS; type it into the page.
 MagicBricks first shows a picture with characters (a captcha): the hub shows you the picture and
 you type what it says. The hub never reads, solves or skips a captcha or a code for you, and
-never fakes the browser checks these sites run. 99acres and Housing.com refuse the hub outright,
-so they stay import-only.
+never fakes the browser checks these sites run. 99acres and Housing.com have no sign-in
+connector.
 
 **The risk.** This is you using the sites from a server instead of your browser. They may notice
 and suspend or ban the account. If a site refuses the hub, it is paused (30 minutes, then an
@@ -182,8 +187,17 @@ posted_by, posted_on}]` for the kept copy and every twin, `search.sort_offers` (
 `price_low`/`price_high`; `also_on` stays for older pages. Scraped by the hub with plain aiohttp (`Http` in
 `flats/sources/__init__.py`, every page through `cached_page()`, 6 h cache in `flat_pages`): magicbricks (6-10 s
 between pages; its block page gets one `BLOCK_RETRY_SECONDS` wait, then `Blocked` stops that source for the run),
-nobroker, squareyards. **Imported, never fetched**: 99acres and Housing/Makaan block automated clients; never add a
-headless browser, TLS impersonation or any other way around a block. The owner posts the page to
+nobroker, squareyards. **Two fetchers (decision 2026-12-08, replaces the old "never a headless browser" rule)**: a source's
+`fetch()` takes either the aiohttp `Http` or `flats/browser.py`'s `BrowserFetcher` (config `flats_browser`: `off` (default),
+`camoufox` or `nodriver`; both are optional installs, never in `requirements.txt`, and the 2012 Mac Mini may not run one).
+Either way every page goes through `cached_page()` (the 6 h `flat_pages` check comes *before* any browser is launched),
+every source is paced with its own jittered delay, and a 403/406/429, a challenge page or an empty/unreadable page raises
+`Blocked`, which `search.run` turns into `blocks.refused("source:<name>")` (30 min doubling to 24 h) and skips that source.
+The hub never solves a captcha. Proxies (`flats_proxies`, a list or one rotating endpoint; `flats_proxy_mode` `sticky` per
+search or `retry` = a new one only after a block; locale/timezone/geoip follow the proxy; the credentials are never
+logged, only `host:port`) belong to the browser fetcher. 99acres and Housing/Makaan use the browser fetcher when
+`flats_browser` is on, else stay import-only. `/api/flats/import` stays as the fallback for any site, whichever fetcher
+is configured. The owner posts the page to
 `/api/flats/import` (`flats/imports.py` detects the site by host, then page markers; Housing via generic ld+json,
 untested against a real page); rows go to `flat_imports (username, source, id)` and join that user's searches of that
 mode for 14 days. Searches are
