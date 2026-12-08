@@ -195,7 +195,8 @@ every source is paced with its own jittered delay, and a 403/406/429, a challeng
 `Blocked`, which `search.run` turns into `blocks.refused("source:<name>")` (30 min doubling to 24 h) and skips that source.
 The hub never solves a captcha. Proxies (`flats_proxies`, a list or one rotating endpoint; `flats_proxy_mode` `sticky` per
 search or `retry` = a new one only after a block; locale/timezone/geoip follow the proxy; the credentials are never
-logged, only `host:port`) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`); none does
+logged, only `host:port`; credentials must be percent-encoded, and a proxy that does not parse cleanly is skipped
+with a warning naming only its position) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`); none does
 yet, so 99acres and Housing/Makaan stay import-only until their fetchers land. A backend that is not installed
 logs a warning and the search runs without the browser. `/api/flats/import` stays as the fallback for any site, whichever fetcher
 is configured. The owner posts the page to

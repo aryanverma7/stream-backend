@@ -35,17 +35,37 @@ class BrowserUnavailable(Exception):
     """flats_browser names a backend whose package is not installed (or cannot do what is asked)."""
 
 
+def _parse(proxy: str):
+    """urlsplit of a well-formed proxy, else None. An unencoded #, / or ? in the credentials moves part of
+    them into host, port, path, query or fragment, where they would be logged."""
+    try:
+        u = urlsplit(proxy if "://" in proxy else "http://" + proxy)
+        u.port  # raises ValueError on a non-numeric port
+    except ValueError:
+        return None
+    return u if u.hostname and u.path in ("", "/") and not u.query and not u.fragment else None
+
+
 def proxy_list(value) -> list[str]:
     if isinstance(value, str):
         value = re.split(r"[\s,]+", value)
-    return [p for p in (value or []) if isinstance(p, str) and p.strip()]
+    out = []
+    for i, p in enumerate(p for p in (value or []) if isinstance(p, str) and p.strip()):
+        if _parse(p) is None:  # only the index: the text may hold a password
+            log.warning("flats: proxy #%d in flats_proxies is not scheme://user:pass@host:port "
+                        "(percent-encode # / ? @ : in the credentials); skipped", i + 1)
+        else:
+            out.append(p)
+    return out
 
 
 def where(proxy: str | None) -> str:
-    """host:port, the only part of a proxy that may be logged."""
+    """host:port, the only part of a proxy that may be logged. Never raises, never echoes the text."""
     if not proxy:
         return "direct"
-    u = urlsplit(proxy if "://" in proxy else "http://" + proxy)
+    u = _parse(proxy)
+    if u is None:
+        return "unreadable proxy"
     return f"{u.hostname}:{u.port}" if u.port else str(u.hostname)
 
 

@@ -250,3 +250,19 @@ async def test_cancelled_camoufox_launch_closes_the_context(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await t
     assert len(exits) == 1
+
+
+async def test_badly_encoded_proxies_are_dropped_without_echo(caplog):
+    caplog.set_level(logging.DEBUG)
+    bad = ["http://carol:zq#xk1@p4.example:8004", "http://carol:zq/xk2@p4.example:8004",
+           "http://carol:zq?xk3@p4.example:8004", "http://carol:zqxk4@:8004", "http://carol:zqxk5@p4.example:x"]
+    assert browser.proxy_list(bad + [P1]) == [P1]
+    assert browser.proxy_list(" , ".join(bad)) == []
+    assert all(browser.where(p) == "unreadable proxy" for p in bad)
+    fake = Fake()
+    async with fetcher(fake, proxies=bad) as b:
+        await b.get("https://a/1", (0, 0))
+    assert fake.launched == [None]
+    for secret in ("carol", "zq", "xk1", "xk2", "xk3", "zqxk4", "zqxk5"):
+        assert secret not in caplog.text
+    assert "#1" in caplog.text and "#5" in caplog.text
