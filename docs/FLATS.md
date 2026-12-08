@@ -168,7 +168,7 @@ Each listing gets a score from evidence instead, and every point is listed under
 **Society** is a score of 4 or more, **likely** 2 or 3, **standalone** below that. The Society
 filter shows "strict" = society only, "likely" = society or likely, "any" = everything.
 
-## For developers (copy of the CLAUDE.md "Flat finder" section)
+## For developers (the source of the CLAUDE.md "Flat finder" section: edit here, then mirror it there)
 
 `flats/` (routes `/api/flats/*` from `flats/flats_api.py`, page `/flats` gets `FLATS_CSP` = `PAGE_CSP` plus `img-src
 https:`). **Access** (`core/auth.py`): admin always. Config `flats_open_login` (bool, default false) adds a third role
