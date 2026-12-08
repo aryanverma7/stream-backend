@@ -334,9 +334,57 @@ async def test_five_login_starts_per_mem_per_hour(client, monkeypatch):
     async def start_login(phone):
         return connectors.step("otp", "code", {"jar": {"phone": phone}})
     monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(start_login=start_login))
-    codes = [(await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
-                                headers=H("aryan"))).status for _ in range(6)]
+    codes = [(await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": f"987654321{i}"},
+                                headers=H("aryan"))).status for i in range(6)]
     assert codes == [200] * 5 + [429]
+
+
+def _fake_start(monkeypatch):
+    async def start_login(phone):
+        return connectors.step("otp", "code", {"jar": {"phone": phone}})
+    monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(start_login=start_login))
+
+
+async def _start(client, user, phone):
+    return (await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": phone},
+                              headers=H(user))).status
+
+
+@pytest.mark.asyncio
+async def test_deleting_and_remaking_the_household_keeps_the_login_count(client, monkeypatch):
+    _fake_start(monkeypatch)
+    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("bob"))
+    assert [await _start(client, "bob", f"98765432{i:02}") for i in range(4)] == [200] * 4
+    assert (await client.delete("/api/flats/mem", headers=H("bob"))).status == 200
+    await client.post("/api/flats/mem", json={"name": "Again"}, headers=H("bob"))
+    assert [await _start(client, "bob", f"98765433{i:02}") for i in range(2)] == [200, 429]
+
+
+@pytest.mark.asyncio
+async def test_one_phone_gets_three_starts_an_hour_across_people(client, monkeypatch):
+    _fake_start(monkeypatch)
+    for u in ("bob", "carol"):
+        await client.post("/api/flats/mem", json={"name": u}, headers=H(u))
+    assert [await _start(client, "bob", "9876543210") for _ in range(2)] == [200, 200]
+    assert [await _start(client, "carol", "9876543210") for _ in range(2)] == [200, 429]
+    assert await _start(client, "carol", "9876543211") == 200  # another number is not held up
+
+
+@pytest.mark.asyncio
+async def test_a_refused_sign_in_stays_paused_after_the_household_is_remade(client):
+    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("bob"))
+    with aioresponses(passthrough=["http://127.0.0.1"]) as m:
+        m.post(re.compile(r".*/otp/send.*"), status=403)
+        assert await _start(client, "bob", "9876543210") == 409
+    await client.delete("/api/flats/mem", headers=H("bob"))
+    await client.post("/api/flats/mem", json={"name": "Again"}, headers=H("bob"))
+    assert await _start(client, "bob", "9876543211") == 429  # nothing mocked: a request would fail the test
+    sites = (await (await client.get("/api/flats/mem/sites", headers=H("bob"))).json())["sites"]
+    assert next(s for s in sites if s["site"] == "nobroker")["status"] == "blocked"
+    assert (await client.post("/api/flats/mem/sites/nobroker/retry", headers=H("bob"))).status == 200
+    with aioresponses(passthrough=["http://127.0.0.1"]) as m:
+        m.post(re.compile(r".*/otp/send.*"), payload={"status": 200})
+        assert await _start(client, "bob", "9876543211") == 200
 
 
 @pytest.mark.asyncio
@@ -344,7 +392,7 @@ async def test_rate_limit_memory_forgets_people_after_an_hour(client, monkeypatc
     t = [1000.0]
     monkeypatch.setattr(mem_api, "clock", lambda: t[0])
     mem_api._reveals.update({f"visitor{i}": deque([1000.0]) for i in range(50)})
-    mem_api._logins.update({-i: deque([1000.0]) for i in range(1, 50)})
+    mem_api._logins.update({("phone", str(i)): deque([1000.0]) for i in range(50)})
     t[0] += 3600
     mid = connected()
     job_with("aryan", L(site_ref={"propertyId": "p1"}))
@@ -353,11 +401,11 @@ async def test_rate_limit_memory_forgets_people_after_an_hour(client, monkeypatc
     assert (await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"},
                               headers=H("aryan"))).status == 200
     assert set(mem_api._reveals) <= {"aryan"}  # the admin is exempt, so nothing of theirs is kept either
-    mem_api._logins[-1] = deque([t[0]])  # someone active this hour stays
+    mem_api._logins[("user", "bob")] = deque([t[0]])  # someone active this hour stays
     monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(
         start_login=lambda phone: asyncio.sleep(0, connectors.step("otp", "code", {}))))
     await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"}, headers=H("aryan"))
-    assert set(mem_api._logins) == {-1, mid}
+    assert set(mem_api._logins) == {("user", "bob"), ("mem", mid), ("phone", "9876543210")}
 
 
 @pytest.mark.asyncio

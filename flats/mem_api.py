@@ -21,9 +21,11 @@ from flats.models import SOURCES, Listing
 
 log = get_logger("flats")
 REVEALS_PER_HOUR = 10
-LOGINS_PER_HOUR = 5
+LOGINS_PER_HOUR = 5        # per household
+LOGINS_PER_USER = 5        # per person (admin exempt): a deleted and remade household starts no fresh count
+LOGINS_PER_PHONE = 3       # per number, across everyone: each start may text that phone an OTP
 _reveals: dict[str, deque] = {}  # username -> reveal times (in memory)
-_logins: dict[int, deque] = {}   # mem id -> login start times
+_logins: dict[tuple, deque] = {}  # ("mem", id) | ("user", name) | ("phone", number) -> login start times
 _revealing: set[int] = set()     # mems with a reveal in flight: one at a time each
 clock = time.monotonic
 
@@ -68,9 +70,21 @@ def _key(mid: int, site: str) -> str:
     return f"mem:{mid}:{site}"
 
 
-def _paused(mid: int, site: str, reason: str) -> int | None:
+def _ukey(user: str, site: str) -> str:
+    """A person's own sign-in backoff: not under mem:<id>:, so deleting the household keeps it."""
+    return f"login:{user}:{site}"
+
+
+def _wait(mid: int, user: str, site: str) -> int | None:
+    waits = [w for w in (blocks.wait(_key(mid, site)), blocks.wait(_ukey(user, site))) if w is not None]
+    return max(waits) if waits else None
+
+
+def _paused(mid: int, site: str, reason: str, user: str | None = None) -> int | None:
     """Record a refusal: an existing site row goes blocked with the reason; returns seconds until it may be tried.
-    Nothing is recorded for a household deleted while the site was answering."""
+    A sign-in's refusal is kept for the person too; nothing else is recorded for a household deleted meanwhile."""
+    if user:
+        blocks.refused(_ukey(user, site), reason)
     if not mem.alive(mid):
         return None
     until = blocks.refused(_key(mid, site), reason)
@@ -171,7 +185,7 @@ async def sites(request, user):
     out = []
     for site in connectors.SITES:
         row = mem.site_row(m["id"], site) or {}
-        wait = blocks.wait(_key(m["id"], site))  # a refused first sign-in has a wait but no row
+        wait = _wait(m["id"], user, site)  # a refused first sign-in has a wait but no row
         out.append({"site": site, "status": row.get("status") or ("blocked" if wait else "signed_out"),
                     "detail": row.get("detail"), "phone_last4": row.get("phone_last4"), "plan": row.get("plan"),
                     "retry_after": wait})
@@ -187,7 +201,7 @@ def _cancelled():
     return _err("This sign-in was cancelled", 409)
 
 
-async def _signed_in(mid: int, site: str, step: dict, last4: str, lid: str) -> dict | None:
+async def _signed_in(mid: int, site: str, step: dict, last4: str, lid: str, user: str) -> dict | None:
     jar = step["state"]["jar"]
     plan = None
     try:
@@ -198,10 +212,11 @@ async def _signed_in(mid: int, site: str, step: dict, last4: str, lid: str) -> d
                             phone_last4=last4):
         return None  # disconnected or household deleted while the site answered: the jar is dropped
     blocks.ok(_key(mid, site))
+    blocks.ok(_ukey(user, site))
     return _step_out(None, step)
 
 
-async def _run_step(mid: int, site: str, coro, lid: str, last4: str, fresh: bool = False):
+async def _run_step(mid: int, site: str, coro, lid: str, last4: str, user: str, fresh: bool = False):
     """One login step. The site's row (and a still-good connection) is untouched until a sign-in succeeds: an
     unfinished login lives only in flat_mem_logins, so a lost network, a wrong code or an abandoned OTP costs
     nothing but that row. The row exists from before the first call, so Disconnect or deleting the household
@@ -211,7 +226,7 @@ async def _run_step(mid: int, site: str, coro, lid: str, last4: str, fresh: bool
     except Refused as e:
         if not mem.login_done(lid):
             return _cancelled()
-        return _err(str(e), 409, retry_after=_paused(mid, site, str(e)))
+        return _err(str(e), 409, retry_after=_paused(mid, site, str(e), user))
     except LoginError as e:
         mem.login_done(lid)
         return _err(str(e), 400)
@@ -220,7 +235,7 @@ async def _run_step(mid: int, site: str, coro, lid: str, last4: str, fresh: bool
             mem.login_done(lid)
         return _err("Could not reach the site; try again", 502)
     if step["ask"] is None:
-        out = await _signed_in(mid, site, step, last4, lid)
+        out = await _signed_in(mid, site, step, last4, lid, user)
         return web.json_response(out) if out else _cancelled()
     if not mem.login_step(lid, {**step["state"], "_last4": last4}):
         return _cancelled()
@@ -233,15 +248,21 @@ async def login_start(request, user):
     phone = connectors.ten_digits((await _body(request)).get("phone"))
     if not phone:
         return _err("Give a 10-digit mobile number", 400)
-    if (wait := blocks.wait(_key(mid, site))) is not None:
+    if (wait := _wait(mid, user, site)) is not None:
         return _err(f"{site} refused the hub lately; try again later", 429, retry_after=wait)
     _prune(_logins)
-    if (wait := _over(_logins.setdefault(mid, deque()), LOGINS_PER_HOUR)) is not None:
-        return _err(f"At most {LOGINS_PER_HOUR} sign-ins an hour; try again later", 429, retry_after=wait)
-    _logins[mid].append(clock())
+    limits = [(("mem", mid), LOGINS_PER_HOUR, f"At most {LOGINS_PER_HOUR} sign-ins an hour"),
+              (("phone", phone), LOGINS_PER_PHONE, f"At most {LOGINS_PER_PHONE} sign-ins an hour for this number")]
+    if not _admin(request):
+        limits.append((("user", user), LOGINS_PER_USER, f"At most {LOGINS_PER_USER} sign-ins an hour"))
+    for k, limit, msg in limits:  # check them all before counting any
+        if (wait := _over(_logins.setdefault(k, deque()), limit)) is not None:
+            return _err(f"{msg}; try again later", 429, retry_after=wait)
+    for k, _, _ in limits:
+        _logins[k].append(clock())
     lid = uuid.uuid4().hex
     mem.login_put(lid, mid, site, {"_busy": True})
-    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid, phone[-4:], fresh=True)
+    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid, phone[-4:], user, fresh=True)
 
 
 @handles
@@ -263,7 +284,7 @@ async def login_continue(request, user):
         if not isinstance(answer, str) or not answer.strip() or len(answer) > 20:
             return _err("Type the code or the picture's text", 400)
         last4 = state.pop("_last4", None)
-        return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid, last4)
+        return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid, last4, user)
     finally:  # a step that neither finished nor moved on leaves the row as it was, ready for another try
         if (now := mem.login_get(lid, mid, site)) is not None and now.get("_busy") == "code":
             mem.login_step(lid, original)
@@ -280,6 +301,7 @@ async def disconnect(request, user):
 async def retry(request, user):
     site, mid = _site(request), _owned(user)
     blocks.clear_wait(_key(mid, site))
+    blocks.clear_wait(_ukey(user, site))
     return web.json_response({"ok": True})
 
 
