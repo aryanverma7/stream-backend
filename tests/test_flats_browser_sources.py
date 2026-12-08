@@ -213,3 +213,32 @@ async def test_browser_unavailable_is_one_sources_error(monkeypatch):
     res = await search.run(q)
     assert res["errors"]["acres99"] == "99acres needs flats_browser" and res["counts"]["found"] == 1
     assert search.blocks.wait("source:acres99") is None  # not a refusal: no backoff
+
+
+# --- failed background answers ----------------------------------------------------------
+
+FAIL = '{"status":"fail","error":{"errorMsg":"Checksum Missing"},"responseStatus":"OK"}'
+
+
+async def test_99acres_cards_survive_failed_and_empty_background_answers():
+    card = (FX / "acres99_card.html").read_text()
+    junk = [FAIL, "", None, b'{"status":"fa']  # the last: an aborted call's partial body
+    fake = Fake([(200, card, junk), (200, LONG, junk)])
+    q = Query(mode="buy", city="Bangalore", areas=["K R Puram"], max_pages=3)
+    async with BrowserFetcher(launch=fake.launch, sleep=_nosleep, proxies=[]) as b:
+        got = await acres99.fetch(q, "K R Puram", None, b)
+    assert [(l.id, l.bhk) for l in got] == [("430996-3", 3), ("430996-4", 4)]
+
+
+async def test_99acres_page_of_only_a_failed_answer_is_empty_not_an_error():
+    fake = Fake([(200, FAIL, [FAIL, "", None])])
+    q = Query(mode="buy", city="Bangalore", areas=["K R Puram"], max_pages=2)
+    async with BrowserFetcher(launch=fake.launch, sleep=_nosleep, proxies=[]) as b:
+        assert await acres99.fetch(q, "K R Puram", None, b) == []
+    assert len(fake.headers) == 1
+
+
+def test_housing_failed_answer_dropped_good_one_kept():
+    page = browser.with_xhr(LONG, [FAIL, (FX / "housing_bulk.json").read_text()])
+    assert page.count('id="hub-xhr"') == 1 and "Checksum" not in page
+    assert len(housing.parse(page, "buy")) == 2

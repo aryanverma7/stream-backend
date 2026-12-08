@@ -405,3 +405,29 @@ async def test_an_empty_browser_page_is_not_cached_but_an_empty_http_page_is():
         async def get(self, url, delay):
             return PAGE
     assert await cached_page(Plain(), url, lambda body: [], (0, 0)) == [] and store.page_get(url) == []
+
+
+def test_no_proxy_credentials_in_fixtures_or_outputs():
+    import re
+    from pathlib import Path
+    from urllib.parse import unquote
+    tests = Path(__file__).parent
+    creds = set()
+    for f in tests.glob("test_flats_browser*.py"):
+        for u, p in re.findall(r"""["'](?:[a-z0-9]+://)?([^\s"':/@]+):([^\s"'@]+)@[^\s"']*:\w+["']""", f.read_text()):
+            creds |= {(u, p), (unquote(u), unquote(p))}
+    assert {("alice", "hunter2"), ("customer-USER-cc-in-sessid-x_1", "pw9.z")} <= creds
+    files = [f for f in (tests / "fixtures").rglob("*") if f.is_file()]
+    files += [f for pat in ("*snapshot*", "*golden*") for d in tests.rglob(pat)
+              for f in ([d] if d.is_file() else d.rglob("*")) if f.is_file()]
+    userinfo = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@:'\"<>]+:[^\s/@'\"<>]+@", re.I)
+    for f in files:
+        raw = f.read_bytes()
+        text = raw.decode("latin-1")
+        assert not userinfo.search(text), f
+        for u, p in creds:
+            assert f"{u}:{p}@" not in text, f
+            # bare names only in text files and from 5 characters: "bob" turns up in any PNG's bytes
+            if b"\0" not in raw:
+                for s in (u, p):
+                    assert len(s) < 5 or s not in text, (f, s)
