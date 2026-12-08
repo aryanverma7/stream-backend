@@ -407,9 +407,40 @@ async def test_an_empty_browser_page_is_not_cached_but_an_empty_http_page_is():
     assert await cached_page(Plain(), url, lambda body: [], (0, 0)) == [] and store.page_get(url) == []
 
 
+import re
+from pathlib import Path
+
+_DATA_EXT = {".json", ".html", ".txt", ".snap", ".ambr", ".golden", ".xml", ".csv"}
+_USERINFO = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@:'\"<>]+:[^\s/@'\"<>]+@", re.I)
+
+
+def _guard_files(root):
+    """tests/fixtures/** plus data-type snapshot/golden files; never code, caches or this file."""
+    def code(f):
+        return f.suffix in (".py", ".pyc") or "__pycache__" in f.parts or f.resolve() == Path(__file__).resolve()
+    files = [f for f in (root / "fixtures").rglob("*") if f.is_file()]
+    files += [f for f in root.rglob("*") if f.is_file() and f.suffix in _DATA_EXT
+              and any("snapshot" in p or "golden" in p for p in f.relative_to(root).parts)]
+    return sorted({f for f in files if not code(f)})
+
+
+def _credential_leaks(files, creds=()):
+    leaks = []
+    for f in files:
+        raw = f.read_bytes()
+        text = raw.decode("latin-1")
+        if _USERINFO.search(text):
+            leaks.append((f, "userinfo"))
+        for u, p in creds:
+            if f"{u}:{p}@" in text:
+                leaks.append((f, f"{u}:{p}@"))
+            # bare names only in text files and from 5 characters: "bob" turns up in any PNG's bytes
+            if b"\0" not in raw:
+                leaks += [(f, s) for s in (u, p) if len(s) >= 5 and s in text]
+    return leaks
+
+
 def test_no_proxy_credentials_in_fixtures_or_outputs():
-    import re
-    from pathlib import Path
     from urllib.parse import unquote
     tests = Path(__file__).parent
     creds = set()
@@ -417,17 +448,18 @@ def test_no_proxy_credentials_in_fixtures_or_outputs():
         for u, p in re.findall(r"""["'](?:[a-z0-9]+://)?([^\s"':/@]+):([^\s"'@]+)@[^\s"']*:\w+["']""", f.read_text()):
             creds |= {(u, p), (unquote(u), unquote(p))}
     assert {("alice", "hunter2"), ("customer-USER-cc-in-sessid-x_1", "pw9.z")} <= creds
-    files = [f for f in (tests / "fixtures").rglob("*") if f.is_file()]
-    files += [f for pat in ("*snapshot*", "*golden*") for d in tests.rglob(pat)
-              for f in ([d] if d.is_file() else d.rglob("*")) if f.is_file()]
-    userinfo = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@:'\"<>]+:[^\s/@'\"<>]+@", re.I)
-    for f in files:
-        raw = f.read_bytes()
-        text = raw.decode("latin-1")
-        assert not userinfo.search(text), f
-        for u, p in creds:
-            assert f"{u}:{p}@" not in text, f
-            # bare names only in text files and from 5 characters: "bob" turns up in any PNG's bytes
-            if b"\0" not in raw:
-                for s in (u, p):
-                    assert len(s) < 5 or s not in text, (f, s)
+    files = _guard_files(tests)
+    assert files and not any(f.suffix in (".py", ".pyc") for f in files)
+    assert _credential_leaks(files, creds) == []
+
+
+def test_credential_guard_catches_planted_fixture_and_ignores_test_modules(tmp_path):
+    planted = "http://plantuser:plantpass@proxy.example:8080"
+    (tmp_path / "fixtures").mkdir()
+    (tmp_path / "fixtures" / "page.html").write_text(f"<a href='{planted}'>")
+    (tmp_path / "test_snapshot_x.py").write_text(f"URL = '{planted}'\n")
+    (tmp_path / "golden").mkdir()
+    (tmp_path / "golden" / "test_golden_y.py").write_text(f"URL = '{planted}'\n")
+    files = _guard_files(tmp_path)
+    assert files == [tmp_path / "fixtures" / "page.html"]
+    assert _credential_leaks(files) == [(files[0], "userinfo")]
