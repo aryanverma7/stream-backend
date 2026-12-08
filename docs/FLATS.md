@@ -216,6 +216,7 @@ travel mode; straight-line prefilter, at most 4 concurrent per provider, one sha
 minutes from the longer provider. Config: `tomtom_api_key`, `google_routes_api_key` (never logged: TomTom's is in
 the URL, Google's in a header, so failures log only the error type and the URL without its query), section
 "Flat finder".
+The TomTom key in the request URL is an accepted risk, owner sign-off 2026-12-08 (TomTom takes it only as a query parameter; HTTPS to TomTom only; failures log the URL without its query).
 **Households and connectors (task 069)**: `flats/connectors/` (one module per site: `NAME`, `start_login(phone)`,
 `continue_login(state, answer)` -> Step `{ask otp|captcha|None, captcha_image, message, state}`, `check(jar)`,
 `reveal(jar, listing)` -> Contact or `RevealError(kind)`; `Refused` = the site refused). `Site` paces 3 s per site,

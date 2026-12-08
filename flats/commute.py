@@ -107,8 +107,9 @@ class Router:
                     "routingPreference": "TRAFFIC_AWARE_OPTIMAL", "departureTime": depart_at(self.day, slot)}
             return GOOGLE_URL, self.http.session.post(GOOGLE_URL, json=body, headers={
                 "X-Goog-Api-Key": self.key, "X-Goog-FieldMask": "routes.duration"})
-        # ponytail: accepted risk. TomTom's Routing API takes the key only as the `key` query parameter (no header
-        # form), so it rides in the URL; failures log only the URL without its query (see _fetch), never the request.
+        # ponytail: accepted risk, owner sign-off 2026-12-08. TomTom's Routing API takes the key only as the `key`
+        # query parameter (no header form), so it rides in the URL, over HTTPS to TomTom only; failures log only the
+        # URL without its query (see _fetch), never the request. Google Routes sends its key in a header.
         url = ROUTE_URL.format(a=a, b=b) + "?" + urlencode(
             {"key": self.key, "departAt": depart_at(self.day, slot), "traffic": "true",
              "travelMode": self.mode, "routeType": "fastest"})
