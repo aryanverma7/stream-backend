@@ -547,7 +547,7 @@ async def test_office_abroad_or_missing_ends_the_search_before_scraping(monkeypa
     with aioresponses() as m:  # any Overpass call would fail: nothing is mocked
         out = await search.run(q)
     assert asked == [] and out["listings"] == [] and calls(m) == 0
-    assert out["errors"] == {"commute": "office Her not found on the map"}
+    assert out["errors"] == {"commute": "office Her not found on the map; try the tech park or area name"}
 
 
 def test_corrupt_cache_row_is_a_miss():
@@ -603,3 +603,15 @@ def test_nearby_required_validation():
 def test_listing_coerces_new_fields_from_stored_rows():
     l = L(geo="moon", approx="yes", nearby=[1], commute="x", nearby_score="3")
     assert (l.geo, l.approx, l.nearby, l.commute, l.nearby_score) == (None, False, None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unknown():
+    store.geocode_put("mahogany, manayata tech park, nagavara, bangalore", None)
+    store.geocode_put("manayata tech park, nagavara, bangalore", None)
+    store.geocode_put("nagavara, bangalore", (13.04, 77.62))
+    assert await search.geocode_office(None, "Mahogany, Manayata Tech Park, Nagavara", "Bangalore") == (13.04, 77.62)
+    store.geocode_put("nowhere, bangalore", None)
+    assert await search.geocode_office(None, "Nowhere", "Bangalore") is None
+    store.geocode_put("far, bangalore", (51.5, -0.12))  # abroad is no hit
+    assert await search.geocode_office(None, "Far", "Bangalore") is None

@@ -40,6 +40,18 @@ async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | Non
     return center
 
 
+async def geocode_office(http: Http, address: str, city: str) -> tuple[float, float] | None:
+    """An office address as typed, else with its leading parts dropped one at a time ("Mahogany, Manayata Tech
+    Park, Nagavara" -> "Manayata Tech Park, Nagavara" -> "Nagavara"): OpenStreetMap often lacks the building but
+    has the park or the area, which is close enough for a commute. At most 3 tries, each cached."""
+    parts = [p.strip() for p in address.split(",") if p.strip()]
+    for i in range(min(len(parts), 3)):
+        hit = await geocode(http, ", ".join(parts[i:]), city)
+        if hit is not None and in_india(*hit):
+            return hit
+    return None
+
+
 def place(l: Listing, centers: dict[str, tuple | None], radius: float) -> bool:
     """Assign the listing to the nearest wanted area within the radius, else by locality name.
     Sites pad thin results with listings from across the city; this drops them."""
@@ -225,12 +237,12 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         if q.commute:
             for o in q.commute["offices"]:
                 try:
-                    hit = await geocode(http, o["address"], q.city)
+                    hit = await geocode_office(http, o["address"], q.city)
                 except Exception as e:
                     log.warning("flats: office geocode failed: %s", type(e).__name__)
                     hit = None
                 if hit is None or not in_india(*hit):
-                    errors["commute"] = f"office {o['label']} not found on the map"
+                    errors["commute"] = f"office {o['label']} not found on the map; try the tech park or area name"
                     # no office, no commute: scraping every area would only return nothing
                     return {"query": vars(q), "errors": errors, "listings": [],
                             "counts": {"found": 0, "in_areas": 0, "shown": 0, "by_source": {}}}
