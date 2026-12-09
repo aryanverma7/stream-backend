@@ -60,7 +60,12 @@ class BadPage(ValueError):
     """A plain message for the owner: the page was read but cannot be used."""
 
 
-_PLACE_TYPES = {"Apartment", "Residence", "House", "SingleFamilyResidence", "Accommodation", "Product"}
+_PLACE_TYPES = {"Apartment", "ApartmentComplex", "Residence", "House", "SingleFamilyResidence", "Accommodation", "Product"}
+_PROJECT_ID = re.compile(r"housing\.com/.*?/page/(\d+)-")  # a Housing project page: /in/buy/projects/page/<id>-<name>
+
+
+def _list(v) -> list:
+    return v if isinstance(v, list) else [v] if v is not None else []
 
 
 def _mode(url: str, page: str) -> str:
@@ -114,7 +119,9 @@ def _num(v) -> int | None:
 def read_ld_json(page: str, url: str, mode: str) -> list[Listing]:
     """Housing.com / Makaan. Best effort: neither site could be fetched to test against, so this
     reads generic schema.org listing data (an Apartment/Residence/House, or an Offer whose
-    itemOffered is one) and keeps whatever has a price or a room count."""
+    itemOffered is one) and keeps whatever has a price or a room count. A Housing search page is a list of
+    blocks, an ItemList (links only) then one ["ApartmentComplex","Product"] per project with an AggregateOffer:
+    one Listing per project, id from its /page/<id>- url, price the low end, no BHK or area (the page has none)."""
     out, seen = [], set()
     for block in _ld_blocks(page):
         try:
@@ -131,16 +138,32 @@ def read_ld_json(page: str, url: str, mode: str) -> list[Listing]:
                     (x["offers"][0] if isinstance(x.get("offers"), list) and x["offers"] and isinstance(x["offers"][0], dict) else {})
             else:
                 continue
-            price, bhk = _num(offer.get("price") or offer.get("lowPrice")), _num(item.get("numberOfRooms") or item.get("numberOfBedrooms"))
+            # an AggregateOffer (a project's price range) has lowPrice/highPrice; its "price" is not the low end
+            price = _num(offer.get("lowPrice") or offer.get("price"))
+            high = _num(offer.get("highPrice"))
+            bhk = _num(item.get("numberOfRooms") or item.get("numberOfBedrooms"))
             if price is None and bhk is None:
                 continue
             link = str(item.get("url") or offer.get("url") or url)
-            lid = link if link != url else hashlib.sha1(json.dumps(item, sort_keys=True).encode()).hexdigest()[:16]
+            page_id = _PROJECT_ID.search(link)
+            lid = page_id.group(1) if page_id else link if link != url else \
+                hashlib.sha1(json.dumps(item, sort_keys=True).encode()).hexdigest()[:16]
             if lid in seen:
                 continue
             seen.add(lid)
             addr = item.get("address") if isinstance(item.get("address"), dict) else {}
             geo = item.get("geo") if isinstance(item.get("geo"), dict) else {}
+            # Housing's project pages give the address as text only (no lat/lon): its first part is the locality
+            # search.locate geocodes the project by
+            text_addr = next((a for a in (item.get("address"), geo.get("address")) if isinstance(a, str) and a.strip()), "")
+            project = "ApartmentComplex" in types
+            builder = ", ".join(n for b in _list(item.get("brand")) if isinstance(b, dict) and (n := str(b.get("name") or "").strip()))
+            sellers = ", ".join(n for s in _list(offer.get("seller")) if isinstance(s, dict) and (n := str(s.get("name") or "").strip()))
+            notes = [str(item.get("description") or "")[:2000],
+                     f"Prices up to ₹{high:,}." if high and price and high > price else "",
+                     f"By {builder}." if builder else "",
+                     f"Possession {p}." if (p := str(item.get("releaseDate") or "").strip()) else "",
+                     f"Sellers: {sellers}." if sellers else ""]
             try:
                 lat, lon = float(geo["latitude"]), float(geo["longitude"])
             except (KeyError, TypeError, ValueError):
@@ -151,9 +174,11 @@ def read_ld_json(page: str, url: str, mode: str) -> list[Listing]:
                 source="housing", id=lid, mode=mode, url=link if link.startswith("https://") else url,
                 title=str(item.get("name") or ""), price=price, bhk=bhk,
                 carpet_sqft=_num(item.get("floorSize")),
-                locality=addr.get("addressLocality") or addr.get("streetAddress"),
+                locality=addr.get("addressLocality") or addr.get("streetAddress") or text_addr.split(",")[0].strip() or None,
+                society_name=(str(item.get("name") or "").strip() or None) if project else None,
+                project_id=lid if project else None, posted_by="builder" if project else None,
                 lat=lat, lon=lon, images=[i for i in image if isinstance(i, str)],
-                description=str(item.get("description") or "")[:2000],
+                description=" ".join(n for n in notes if n),
             ))
     return out
 

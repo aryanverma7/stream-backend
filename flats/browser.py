@@ -22,6 +22,7 @@ import asyncio
 import contextlib
 import importlib.util
 import json
+import logging
 import os
 import random
 import re
@@ -201,6 +202,25 @@ class _Camoufox:
             await self.cm.__aexit__(None, None, None)
 
 
+_NOISE = "localNetworkAccessRequestPolicy"
+
+
+def _not_noise(record: logging.LogRecord) -> bool:
+    """nodriver 0.50 cannot parse a Chrome 128 event carrying localNetworkAccessRequestPolicy and logs a
+    KeyError traceback per event; it carries on regardless. Only that one is dropped, every other record passes."""
+    exc = record.exc_info[1] if record.exc_info else None
+    return not (isinstance(exc, KeyError) and _NOISE in exc.args) and _NOISE not in str(record.msg)
+
+
+def quiet_nodriver() -> None:
+    """Called after nodriver is imported, when its module-level loggers exist (a filter on a parent logger
+    would never see a child's records)."""
+    for name in [n for n in logging.root.manager.loggerDict if n == "nodriver" or n.startswith("nodriver.")]:
+        lg = logging.getLogger(name)
+        if _not_noise not in lg.filters:
+            lg.addFilter(_not_noise)
+
+
 class _Nodriver:
     def __init__(self, browser):
         self.browser = browser
@@ -211,13 +231,14 @@ class _Nodriver:
             import nodriver
         except ImportError:
             raise BrowserUnavailable("flats_browser is nodriver but it is not installed: pip install nodriver") from None
+        quiet_nodriver()
         if proxy and urlsplit(proxy if "://" in proxy else "http://" + proxy).username:
             raise BrowserUnavailable("nodriver cannot use a proxy with a password; use camoufox")
         # ponytail: Chrome takes no proxy geo; en-IN fits Indian exit IPs only. camoufox if that matters.
         # Chrome keeps its own user agent: a forced one would disagree with its version and platform.
         args = [f"--lang={LOCALE}"] + ([f"--proxy-server={_split(proxy)['server']}"] if proxy else [])
         if headless is None:
-            headless = bool(config.get("flats_browser_headless", True))
+            headless = bool(config.get("flats_browser_headless", False))
         return cls(await nodriver.start(headless=headless, browser_args=args))
 
     async def fetch(self, url, headers):  # nodriver exposes no status code: check() reads the page

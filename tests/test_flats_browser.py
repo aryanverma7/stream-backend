@@ -392,12 +392,30 @@ async def test_nodriver_launches_en_in_kolkata_with_chromes_own_user_agent(monke
     assert "--lang=en-IN" in args and "--proxy-server=http://p5.example:8005" in args
     assert not any(a.startswith("--user-agent") for a in args)
     assert ("tz", "Asia/Kolkata") in seen["cdp"]
-    assert seen["start"]["headless"] is True
-    monkeypatch.setitem(config._data, "flats_browser_headless", False)
+    assert seen["start"]["headless"] is False  # default: a window, the sites refuse headless Chrome
+    monkeypatch.setitem(config._data, "flats_browser_headless", True)
     await browser.BACKENDS["nodriver"](None)
-    assert seen["start"]["headless"] is False
-    await browser._Nodriver.launch(None, headless=True)  # the probe's override wins over config
     assert seen["start"]["headless"] is True
+    await browser._Nodriver.launch(None, headless=False)  # the probe's override wins over config
+    assert seen["start"]["headless"] is False
+
+
+def test_nodriver_noise_filter_drops_only_the_unparsable_event(caplog):
+    import logging
+    lg = logging.getLogger("nodriver.core.connection")
+    browser.quiet_nodriver()
+    with caplog.at_level(logging.INFO, logger="nodriver"):
+        try:
+            raise KeyError("localNetworkAccessRequestPolicy")
+        except KeyError:
+            lg.info("KeyError during parsing of json from event", exc_info=True)
+        try:
+            raise KeyError("somethingElse")
+        except KeyError:
+            lg.info("KeyError during parsing of json from event", exc_info=True)
+        lg.warning("websocket closed")
+    assert [r.getMessage() for r in caplog.records] == ["KeyError during parsing of json from event", "websocket closed"]
+    assert caplog.records[0].exc_info[1].args == ("somethingElse",)
 
 
 def test_browser_probe_helpers():

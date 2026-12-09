@@ -1,7 +1,9 @@
 """Housing.com: refuses plain requests (406), so the hub reads it only through the browser fetcher (flats_browser).
 The listings come from the page's own `bulkPropertyDetails` XHR, which the fetcher appends to the page as
-hub-xhr script blocks; a page without them falls back to its ld+json (imports.read_ld_json, also what a page the
-owner imports is read with). A new-launch project becomes one Listing per BHK configuration."""
+hub-xhr script blocks; a page without them (what a real visit in a Chrome window gave, 2026-12-09) falls back to
+its ld+json (imports.read_ld_json, also what a page the owner imports is read with): one Listing per project, price
+the low end of its range, BHK and area unknown. A project from the XHR becomes one Listing per BHK configuration.
+Each project's own page is never visited: a request per project for a BHK list is not worth it."""
 from __future__ import annotations
 
 import json
