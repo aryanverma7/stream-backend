@@ -176,7 +176,7 @@ _ROWS = {
     "discord_live_image_url": (_DL, "text", "Image URL", "Image attached to the post instead of the stream thumbnail."),
     "discord_live_image_file": (_DL, "text", "Image file", "Local image file attached to the post; wins over the URL."),
     "google_routes_api_key": (_FF, "secret", "Google Routes API key", "Key for the flat finder's two-office commute search (driving times with typical traffic). In the Google Cloud console create a project, enable the Routes API, turn on billing (needed even inside the monthly free allowance) and create an API key restricted to the Routes API."),
-    "geoapify_api_key": (_FF, "secret", "Geoapify API key", "Free key from myprojects.geoapify.com (3000 requests a day). Used for the area and office type-ahead when Photon is unreachable; empty means no fallback."),
+    "geoapify_api_key": (_FF, "secret", "Geoapify API key", "Free key from myprojects.geoapify.com (3000 requests a day). Used for the area and office type-ahead when Photon is unreachable; empty means no fallback. Geoapify takes the key only in the URL query (sent over HTTPS, never logged here), so restrict it in the Geoapify console."),
     "flats_open_login": (_FF, "bool", "Open to any GitHub account", "Let anyone sign in with GitHub to use the flat finder (only the flat finder: the dashboard and the editor stay closed to them). Off: only you."),
     "flats_searches_per_hour": (_FF, "number", "Searches per hour per person", "How many searches one signed-in person may start in an hour. You are not limited.", {"min": 1}),
     "flats_route_budget": (_FF, "number", "Route requests per search", "Most route requests one commute search may make; flats past it are left out and the result says how many.", {"min": 1, "max": 2500}),

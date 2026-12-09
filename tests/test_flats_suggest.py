@@ -56,7 +56,7 @@ def test_geoapify_place_keeps_anything():
     assert len(suggest.pick_geoapify(GEO, "place")) == 5
 
 
-def fake_session(calls, photon_ok=True, geo_ok=True):
+def fake_session(calls, photon_ok=True, geo_ok=True, headers=None):
     """A session whose Photon/Geoapify answers can each fail; records every URL asked. A failure's text holds
     the URL, as aiohttp's does."""
     class R:
@@ -71,10 +71,19 @@ def fake_session(calls, photon_ok=True, geo_ok=True):
     class S:
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
-        def get(self, url, headers=None):
+        def get(self, url, headers=None, _seen=headers):
             calls.append(url)
+            if _seen is not None:
+                _seen.append(headers)
             return R(url)
     return S()
+
+
+@pytest.mark.asyncio
+async def test_photon_gets_the_user_agent_and_geoapify_none():
+    calls, headers = [], []
+    await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False, headers=headers), now=1000)
+    assert headers == [{"User-Agent": "flat-finder (personal)"}, None]
 
 
 @pytest.mark.asyncio

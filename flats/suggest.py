@@ -19,6 +19,7 @@ URL = "https://photon.komoot.io/api/"
 GEOAPIFY_URL = "https://api.geoapify.com/v1/geocode/autocomplete"
 GEOAPIFY_AREA_KINDS = {"suburb", "district", "city", "locality", "town", "village", "neighbourhood", "quarter"}
 PHOTON_SKIP_SECONDS = 600
+PHOTON_HEADERS = {"User-Agent": "flat-finder (personal)"}
 photon_skip_until = 0.0  # after a Photon failure, go straight to Geoapify until then
 INDIA_BBOX = "68,6,98,36"
 AREA_KINDS = {"suburb", "neighbourhood", "quarter", "city_district", "locality", "village", "town", "city", "hamlet"}
@@ -68,8 +69,8 @@ def pick_geoapify(features: list, kind: str) -> list[dict]:
     return out[:6]
 
 
-async def _get_json(s, url: str):
-    async with s.get(url) as r:
+async def _get_json(s, url: str, headers: dict | None = None):
+    async with s.get(url, headers=headers) as r:
         r.raise_for_status()
         return json.loads(await r.text())
 
@@ -90,7 +91,7 @@ async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | 
             if now >= photon_skip_until:
                 url = URL + "?" + urlencode({"q": text, "limit": 12, "lang": "en", "bbox": INDIA_BBOX})
                 try:
-                    found = pick((await _get_json(s, url)).get("features", []), kind)
+                    found = pick((await _get_json(s, url, PHOTON_HEADERS)).get("features", []), kind)
                 except Exception as e:
                     log.info("flats: suggest Photon failed (%s), using Geoapify for %d min", type(e).__name__, PHOTON_SKIP_SECONDS // 60)
                     photon_skip_until = now + PHOTON_SKIP_SECONDS
