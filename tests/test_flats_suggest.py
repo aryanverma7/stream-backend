@@ -148,8 +148,8 @@ async def test_google_cap_zero_turns_the_fallback_off():
     assert [c[0] for c in calls] == ["GET"] and not suggest.cache
 
 
-def test_google_cap_default_is_300():
-    assert all(suggest._google_allowed(1000.0) for _ in range(300)) and not suggest._google_allowed(1000.0)
+def test_google_cap_default_is_100():
+    assert all(suggest._google_allowed(1000.0) for _ in range(100)) and not suggest._google_allowed(1000.0)
 
 
 def _google_errors():
