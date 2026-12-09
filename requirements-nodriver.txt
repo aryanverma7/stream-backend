@@ -1,0 +1,4 @@
+# Optional: nodriver, the headless-browser option that runs on the 2012 Mac Mini (config flats_browser = nodriver).
+# It drives an installed Google Chrome (on Catalina the newest is 128). Not part of requirements.txt.
+# Install with: sh scripts/install_browser.sh nodriver
+nodriver==0.50.99  # pinned like requirements.txt; bump on purpose and re-run the install script

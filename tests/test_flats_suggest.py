@@ -97,3 +97,10 @@ def test_browser_status_and_options(monkeypatch):
     assert browser.status() == {"mode": "camoufox", "installed": False} and not browser.usable()
     monkeypatch.setattr(importlib.util, "find_spec", lambda n: object())
     assert browser.usable()
+    # nodriver also needs Chrome on the machine
+    monkeypatch.setattr(config, "_data", {"flats_browser": "nodriver"})
+    monkeypatch.setattr(browser.os.path, "isdir", lambda p: False)
+    monkeypatch.setattr(browser.shutil, "which", lambda n: None)
+    assert browser.status() == {"mode": "nodriver", "installed": False} and not browser.usable()
+    monkeypatch.setattr(browser.os.path, "isdir", lambda p: p == browser.CHROME_APP)
+    assert browser.status() == {"mode": "nodriver", "installed": True} and browser.usable()
