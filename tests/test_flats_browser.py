@@ -634,12 +634,22 @@ async def test_a_url_for_sector_10_is_not_sector_1():
     assert sources.area_url("housing", "Noida", "Sector 1", {}, "rent") is None
 
 
-async def test_a_result_opened_in_a_new_tab_is_found():
+async def test_a_result_opened_in_a_new_tab_is_found_and_old_tabs_are_ignored():
     from types import SimpleNamespace as NS
     from flats import resolve
 
+    closed = []
+
+    class Tab(NS):
+        async def close(self):
+            closed.append(self.tid)
+
+    old = Tab(tid=1, url="https://www.99acres.com/search/property/rent/other-area?city=1")  # the fetcher's own tab
+    home = Tab(tid=2, url="https://www.99acres.com/")
+    new = Tab(tid=3, url="https://www.99acres.com/search/property/rent/x-bangalore?city=22")
+
     class B:
-        tabs = [NS(url="https://www.99acres.com/"), NS(url="https://www.99acres.com/search/property/rent/x-bangalore?city=22")]
+        tabs = [old, home]
 
         async def update_targets(self):
             pass
@@ -651,9 +661,14 @@ async def test_a_result_opened_in_a_new_tab_is_found():
         async def evaluate(self, js):
             return "https://www.99acres.com/"
 
-    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2) == B.tabs[1].url
-    B.tabs = [NS(url="https://www.99acres.com/"), NS(url="https://ads.example/x")]
-    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2) is None
+    known = await resolve._tab_ids(B())
+    assert known == {1, 2}
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, known) is None  # nothing new
+    B.tabs = [old, home, new]
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, known) == new.url
+    assert closed == [3]
+    B.tabs = [old, home, Tab(tid=4, url="https://ads.example/x")]
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, known) is None
 
 
 async def test_the_search_box_is_waited_for():

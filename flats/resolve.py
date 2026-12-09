@@ -212,27 +212,44 @@ async def press_search(tab, cdp) -> str:
     return "pressed Enter"
 
 
-async def _other_tab_url(browser, start: str) -> str | None:
-    """A site that opens its results in a new tab: that tab's URL (same host as the page we started on)."""
+def _tid(t):
+    return getattr(getattr(t, "target", None), "target_id", None) or getattr(t, "tid", None) or id(t)
+
+
+async def _tab_ids(browser) -> set:
+    try:
+        await browser.update_targets()
+        return {_tid(t) for t in browser.tabs}
+    except Exception:
+        return set()
+
+
+async def _other_tab_url(browser, start: str, known: set) -> str | None:
+    """A site that opens its results in a new tab: the URL of a tab that was not open before the click (the
+    fetcher's own tabs never count), on the page's own host. The tab is closed once its URL is read."""
     try:
         await browser.update_targets()
         host = urlsplit(start).netloc
         for t in browser.tabs:
             u = getattr(t, "url", "") or ""
-            if urlsplit(u).netloc == host and urlsplit(u).path.strip("/") and u != start:
+            if _tid(t) not in known and urlsplit(u).netloc == host and urlsplit(u).path.strip("/") and u != start:
+                try:
+                    await t.close()
+                except Exception:
+                    pass
                 return u
     except Exception:
         pass
     return None
 
 
-async def _moved(browser, tab, start: str, seconds: int) -> str | None:
+async def _moved(browser, tab, start: str, seconds: int, known: set = frozenset()) -> str | None:
     for _ in range(seconds):
         await tab.sleep(1)
         now = await tab.evaluate("location.href")
         if now != start and urlsplit(now).path.strip("/"):
             return now
-        if (other := await _other_tab_url(browser, start)) is not None:
+        if (other := await _other_tab_url(browser, start, known)) is not None:
             return other
     return None
 
@@ -278,14 +295,15 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "") -> s
         if i is None:
             raise LookupError(f"no suggestion contains the area ({len(texts)} suggestions)")
         start = await tab.evaluate("location.href")
+        known = await _tab_ids(browser)  # anything opened after this is the site's doing
         if await tab.evaluate(MARK_OPTION_JS % i):
             await (await tab.select("[data-hub-probe-pick]")).click()
         else:
             await (await tab.find(texts[i], best_match=True)).click()
-        url = await _moved(browser, tab, start, 3)
+        url = await _moved(browser, tab, start, 3, known)
         if url is None:  # the suggestion only filled the box: search
             await press_search(tab, cdp)
-            url = await _moved(browser, tab, start, MOVE_WAIT)
+            url = await _moved(browser, tab, start, MOVE_WAIT, known)
         if url is None:
             raise LookupError("the site did not leave the home page")
         if city and not (has_city(texts[i], city) or has_city(url, city)):  # same-named locality in another city
