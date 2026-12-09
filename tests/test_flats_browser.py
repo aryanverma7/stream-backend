@@ -564,7 +564,7 @@ async def test_ensure_area_url_refuses_a_wrong_host_area_or_mode_and_does_not_re
     from flats import sources
     from flats.sources import area_url, ensure_area_url
     for url in ("https://evil.example/rent/horamavu-agara", "https://housing.com/rent/whitefield-x1",
-                "https://housing.com/buy/horamavu-agara-x1"):
+                "https://housing.com/buy/horamavu-agara-x1", "https://housing.com/p/horamavu-agara-x1"):  # last: names no mode
         sources._resolve_failed.clear()
         r = Resolver(url)
         await ensure_area_url(r, "housing", "Bengaluru", "Horamavu Agara", "rent")
