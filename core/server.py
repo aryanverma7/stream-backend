@@ -40,6 +40,7 @@ from editor import share_api
 from editor import transcriber_api
 from editor import uploader_api
 from flats import flats_api, mem_api
+from prep import prep_api
 from core.logger import get_logger
 from stream.widget_hub import widget_hub
 
@@ -163,6 +164,8 @@ def build_app() -> web.Application:
     # The flat finder: admin only, like the rest of /api/.
     flats_api.register_routes(app)
     mem_api.register_routes(app)
+    # The /prep interview roadmap's saved state: admin only (checked in the handlers too).
+    prep_api.register_routes(app)
 
     # Registered LAST, deliberately - confirmed by testing that aiohttp
     # resolves the more specific routes above before falling through to
