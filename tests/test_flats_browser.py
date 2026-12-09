@@ -522,3 +522,113 @@ def test_credential_guard_catches_planted_fixture_and_ignores_test_modules(tmp_p
     files = _guard_files(tmp_path)
     assert files == [tmp_path / "fixtures" / "page.html"]
     assert _credential_leaks(files) == [(files[0], "userinfo")]
+
+
+def test_pick_input_skips_the_property_code_box_and_prefers_the_locality_box():
+    from flats.resolve import inputs_from_html, pick_input
+    page = ('<input placeholder="City Name" type="text"><input placeholder="Search by Property Code" name="PROP_ID" type="text">'
+            '<input placeholder="Enter Locality / Project / Society / Landmark" type="text">')
+    assert pick_input(inputs_from_html(page)) == (2, "placeholder 'Enter Locality / Project / Society / Landmark'")
+    # no locality box yet: the city box hints, the property-code box is never chosen
+    assert pick_input(inputs_from_html(page.split("<input placeholder=\"Enter")[0]))[0] == 0
+    assert pick_input(inputs_from_html('<input placeholder="Search by Property Code" type="text">'))[0] is None
+    housing = '<input type="text" placeholder="Search for locality, landmark, project, or builder">'
+    assert pick_input(inputs_from_html(housing))[0] == 0
+
+
+class Resolver:
+    def __init__(self, answer):
+        self.answer, self.calls = answer, []
+
+    async def resolve(self, site, area, mode, city=""):
+        self.calls.append((site, area, mode))
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return self.answer
+
+
+async def test_ensure_area_url_keeps_what_the_site_gave_and_asks_once():
+    from flats import sources
+    from flats.sources import area_url, ensure_area_url
+    sources._resolve_failed.clear()
+    good = "https://housing.com/rent/flats-for-rent-in-horamavu-agara-horamavu-bengaluru-P1vspalx3c9cl7b81"
+    r = Resolver(good)
+    await ensure_area_url(r, "housing", "Bengaluru", "Horamavu Agara", "rent")
+    await ensure_area_url(r, "housing", "Bangalore", "horamavu agara", "rent")  # same city, same area: cached
+    assert r.calls == [("housing", "Horamavu Agara", "rent")]
+    assert area_url("housing", "Bengaluru", "Horamavu Agara", {"page": 2}, "rent") == good + "?page=2"
+    assert area_url("housing", "Bengaluru", "Horamavu Agara", {}, "buy") is None  # a rent link never serves a buy search
+
+
+async def test_ensure_area_url_refuses_a_wrong_host_area_or_mode_and_does_not_retry_for_an_hour():
+    from flats import sources
+    from flats.sources import area_url, ensure_area_url
+    for url in ("https://evil.example/rent/horamavu-agara", "https://housing.com/rent/whitefield-x1",
+                "https://housing.com/buy/horamavu-agara-x1", "https://housing.com/p/horamavu-agara-x1"):  # last: names no mode
+        sources._resolve_failed.clear()
+        r = Resolver(url)
+        await ensure_area_url(r, "housing", "Bengaluru", "Horamavu Agara", "rent")
+        await ensure_area_url(r, "housing", "Bengaluru", "Horamavu Agara", "rent")
+        assert len(r.calls) == 1 and area_url("housing", "Bengaluru", "Horamavu Agara", {}, "rent") is None
+    sources._resolve_failed.clear()
+    r = Resolver(BrowserUnavailable("camoufox cannot"))  # a lookup that cannot run is logged, never a failed search
+    await ensure_area_url(r, "acres99", "Bengaluru", "Horamavu Agara", "rent")
+    assert r.calls == [("acres99", "Horamavu Agara", "rent")]
+    assert area_url("acres99", "Bengaluru", "Horamavu Agara", {}, "rent") is None
+
+
+async def test_a_backend_that_cannot_look_up_launches_nothing(monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(browser.importlib.util, "find_spec", lambda name: object())  # pretend camoufox is installed
+    async with BrowserFetcher(backend="camoufox", proxies=[], sleep=_nosleep) as b:
+        b.launch = fake.launch
+        with pytest.raises(BrowserUnavailable):
+            await b.resolve("housing", "Horamavu Agara", "rent")
+    assert fake.launched == []
+
+
+async def test_ensure_area_url_lets_a_block_through_and_respects_the_owners_table():
+    from flats import sources
+    from flats.sources import ensure_area_url
+    sources._resolve_failed.clear()
+    with pytest.raises(Blocked):
+        await ensure_area_url(Resolver(Blocked("403")), "acres99", "Bengaluru", "Horamavu Agara", "rent")
+    config._data["flats_area_urls"] = {"bangalore|horamavu-agara": {"acres99": "https://www.99acres.com/x?preference=R"}}
+    r = Resolver("https://www.99acres.com/never")
+    await ensure_area_url(r, "acres99", "Bengaluru", "Horamavu Agara", "rent")
+    assert r.calls == []
+    config._data.pop("flats_area_urls")
+
+
+async def test_browser_fetcher_resolve_needs_a_backend_that_can():
+    fake = Fake()
+    async with fetcher(fake) as b:
+        with pytest.raises(BrowserUnavailable):
+            await b.resolve("housing", "Horamavu Agara", "rent")
+    fake.resolve = Resolver("https://housing.com/rent/x-horamavu-agara").resolve
+    async with fetcher(fake) as b:
+        assert await b.resolve("housing", "Horamavu Agara", "rent") == "https://housing.com/rent/x-horamavu-agara"
+
+
+def test_the_city_and_area_are_whole_words():
+    from flats.resolve import has_city, match_suggestion
+    texts = ["Model Town, Ludhiana", "Model Town, Delhi"]
+    assert match_suggestion(texts, "Model Town", "Delhi") == 1 and match_suggestion(texts, "Model Town") == 0
+    assert has_city("flats-in-horamavu-agara-bangalore", "Bengaluru") and not has_city("x-ludhiana", "Delhi")
+    assert match_suggestion(["Horamavu Agara, Bengaluru"], "Horamavu Agara", "Bangalore") == 0
+    assert not has_city("Sector 1, Greater Noida", "Noida") and has_city("Sector 1, Noida", "Noida")
+    assert not has_city("Vashi, Navi Mumbai", "Mumbai") and has_city("Vashi, Navi Mumbai, Mumbai", "Mumbai")
+    assert has_city("Model Town, New Delhi", "Delhi") and has_city("Colaba, South Mumbai", "Mumbai")
+    assert has_city("noida noida", "Noida") and match_suggestion(["Sector 1, Greater Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1
+    # whole words: Sector 10 is not Sector 1; the plain "Sector 1" beats "Sector 1 Extension"
+    assert match_suggestion(["Sector 10, Noida"], "Sector 1", "Noida") is None
+    assert match_suggestion(["Sector 1 Extension, Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1
+
+
+async def test_a_url_for_sector_10_is_not_sector_1():
+    from flats import sources
+    from flats.sources import ensure_area_url
+    sources._resolve_failed.clear()
+    r = Resolver("https://housing.com/rent/flats-for-rent-in-sector-10-noida-x1")
+    await ensure_area_url(r, "housing", "Noida", "Sector 1", "rent")
+    assert sources.area_url("housing", "Noida", "Sector 1", {}, "rent") is None

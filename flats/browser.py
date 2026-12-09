@@ -260,6 +260,10 @@ class _Nodriver:
                 bodies.append((await tab.send(cdp.network.get_response_body(rid)))[0])
         return None, await tab.get_content(), bodies
 
+    async def resolve(self, site, area, mode, city=""):
+        from flats import resolve
+        return await resolve.resolve(self.browser, site, area, mode, city)
+
     async def close(self):
         self.browser.stop()
 
@@ -303,6 +307,7 @@ class BrowserFetcher:
         if launch is None and importlib.util.find_spec(backend) is None:
             raise BrowserUnavailable(f"flats_browser is {backend} but it is not installed on this machine")
         self.launch = launch or BACKENDS[backend]
+        self.can_resolve = launch is not None or backend == "nodriver"  # only nodriver drives a home page
         self.proxies = proxy_list(config.get("flats_proxies", []) if proxies is None else proxies)
         self.mode = proxy_mode or config.get("flats_proxy_mode", "sticky")
         self.sleep = sleep
@@ -362,3 +367,23 @@ class BrowserFetcher:
                 log.info("flats: blocked via %s, once more via %s", old, where(self._proxy()))
                 await self._close()
                 return await self._once(url, headers)
+
+    async def resolve(self, site: str, area: str, mode: str, city: str = "", delay: tuple[float, float] = (2.0, 4.0)) -> str:
+        """The site's own results URL for the area, found through its home-page search box (nodriver only)."""
+        if not self.can_resolve:
+            raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
+        await self.sleep(random.uniform(*delay))
+        async with self.lock:
+            try:
+                if self.session is None:
+                    log.info("flats: starting browser via %s", where(self._proxy()))
+                    self.session = await self.launch(self._proxy())
+                if not hasattr(self.session, "resolve"):
+                    raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
+                return await self.session.resolve(site, area, mode, city)
+            except asyncio.CancelledError:
+                raise
+            except (Blocked, BrowserUnavailable, LookupError) as e:
+                raise type(e)(redact(str(e), self.proxies)) from None
+            except Exception as e:
+                raise RuntimeError(self._clean(e)) from None
