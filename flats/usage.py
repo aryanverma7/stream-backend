@@ -18,6 +18,7 @@ APIS = ("routes", "places")
 CAP_KEYS = {"routes": "flats_route_per_day", "places": "flats_google_suggest_per_day"}
 CAP_DEFAULTS = {"routes": 300, "places": 100}  # kept small: every request is billed
 KEEP_DAYS = 120
+_notified: set[str] = set()  # dedupe keys this process already queued a DM for
 
 
 def _c():
@@ -113,26 +114,38 @@ def blocked(api: str, now: float | None = None) -> str | None:
 
 def _notify(api: str, why: str, now: float | None) -> None:
     """One Discord DM to the streamer per api per day ("daily") or per month ("monthly"); the outbox's
-    dedupe key makes every later refusal free. Never raises: a broken outbox must not break a search."""
-    day, spent = _day(now), round(spend_view(now)["month_inr"])
+    dedupe key makes a repeat harmless, and `_notified` (this process) skips even its DB work, since a refusal can come
+    once per keystroke. A cap of 0 means "off", never a limit reached, so it sends nothing. Never raises: a broken
+    outbox must not break a search."""
+    if why == "daily" and cap(api) <= 0:
+        return
+    day = _day(now)
+    key = f"google_cap:{api}:{day}" if why == "daily" else f"google_spend:{day[:7]}"
+    if key in _notified:
+        return
+    spent = round(spend_view(now)["month_inr"])
     if why == "daily":
-        key = f"google_cap:{api}:{day}"
         text = (f"Flat finder: the daily Google {NAMES[api]} limit ({cap(api)}) was reached. Estimated spend this "
                 f"month: Rs {spent}. {PAUSED[api]} are paused until tomorrow.")
     else:
-        key = f"google_spend:{day[:7]}"
         text = (f"Flat finder: the estimated Google spend this month (Rs {spent}) reached the limit of "
                 f"Rs {month_limit():g}. Google requests are paused until next month or until the limit is raised.")
     try:
         notify_outbox.ensure_schema()
         notify_outbox.enqueue("streamer", text, key, now)
+        _notified.add(key)  # ponytail: grows by ~2 keys a day per process; prune if the process ever runs for years
     except Exception as e:
         log.warning("flats: Google limit DM not queued (%s)", type(e).__name__)
 
 
-def allow(api: str, now: float | None = None) -> bool:
-    """True when a request may be sent; a "daily"/"monthly" refusal queues the streamer's Discord DM."""
+def refused(api: str, now: float | None = None) -> str | None:
+    """blocked(), and a "daily"/"monthly" refusal queues the streamer's Discord DM."""
     why = blocked(api, now)
     if why in ("daily", "monthly"):
         _notify(api, why, now)
-    return why is None
+    return why
+
+
+def allow(api: str, now: float | None = None) -> bool:
+    """True when a request may be sent (see refused())."""
+    return refused(api, now) is None

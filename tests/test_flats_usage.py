@@ -20,6 +20,7 @@ DAY = 86400
 @pytest.fixture(autouse=True)
 def _setup(tmp_path, monkeypatch):
     db.use_path_for_tests(tmp_path / "usage.db")
+    monkeypatch.setattr(usage, "_notified", set())
     out = tmp_path / "out"
     (out / "_next").mkdir(parents=True)
     (out / "index.html").write_text("<p>hi</p>")
@@ -214,12 +215,48 @@ def test_discord_once_per_month_for_the_spend_limit():
 
 
 def test_enqueue_failure_never_breaks_the_caller(monkeypatch):
-    config._data["flats_route_per_day"] = 0
+    config._data["flats_route_per_day"] = 1
+    usage.add("routes", now=NOON)
 
     def boom(*a, **k):
         raise RuntimeError("outbox down")
     monkeypatch.setattr(usage.notify_outbox, "enqueue", boom)
     assert usage.allow("routes", NOON) is False
+    assert not usage._notified  # a failed enqueue is tried again on the next refusal
+
+
+def test_cap_of_zero_is_off_and_sends_no_dm():
+    config._data["flats_route_per_day"] = 0
+    assert usage.refused("routes", NOON) == "daily" and not db.get().execute(
+        "SELECT 1 FROM sqlite_master WHERE name = 'dm_outbox'").fetchone()  # the outbox was never touched
+
+
+def test_repeat_refusal_skips_the_db_work(monkeypatch):
+    config._data["flats_google_suggest_per_day"] = 1
+    usage.add("places", now=NOON)
+    calls = []
+    monkeypatch.setattr(usage.notify_outbox, "enqueue", lambda *a, **k: calls.append(a[2]))
+    monkeypatch.setattr(usage, "spend_view", lambda now=None, _f=usage.spend_view: calls.append("view") or _f(now))
+    for _ in range(5):
+        assert not usage.allow("places", NOON)
+    assert calls == ["view", "google_cap:places:2026-12-09"]
+
+
+@pytest.mark.asyncio
+async def test_router_checks_usage_once_per_request(monkeypatch):
+    seen = []
+    real = usage.refused
+    monkeypatch.setattr(usage, "refused", lambda api, now=None: seen.append(api) or real(api, now))
+    with aioresponses() as m:
+        m.post(commute.GOOGLE_URL, payload={"routes": [{"duration": "60s"}]}, repeat=True)
+
+        async def nosleep(_):
+            pass
+
+        async with Http(sleep=nosleep) as http:
+            r = commute.Router(http, "k", "car", 150, datetime(2026, 12, 9).date())
+            assert await r.seconds((12.95, 77.60), (12.93, 77.68), "wed0930") == 60
+    assert seen == ["routes"] and usage.today("routes") == 1
 
 
 @pytest.mark.asyncio

@@ -111,16 +111,15 @@ class Router:
             if self.spent[0] >= self.budget:
                 self.stopped = "budget"
                 return None
-            if not usage.allow("routes"):  # stop switch, monthly spend limit or daily cap, over every search
-                self.stopped = usage.blocked("routes") or "daily"
-                return None
             self.spent[0] += 1
             url = ""
             try:
                 for attempt in (0, 1):
                     await self._pace()
-                    if not usage.allow("routes"):  # the cap may fill while this one waited
-                        self.stopped = usage.blocked("routes") or "daily"
+                    # stop switch, monthly spend limit or daily cap, over every search; checked after the wait and
+                    # with no await before usage.add, so nothing can fill the cap in between
+                    if why := usage.refused("routes"):
+                        self.stopped = why
                         if not attempt:
                             self.spent[0] -= 1  # nothing was sent, so no budget spent
                         return None
