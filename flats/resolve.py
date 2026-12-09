@@ -212,13 +212,40 @@ async def press_search(tab, cdp) -> str:
     return "pressed Enter"
 
 
-async def _moved(tab, start: str, seconds: int) -> str | None:
+async def _other_tab_url(browser, start: str) -> str | None:
+    """A site that opens its results in a new tab: that tab's URL (same host as the page we started on)."""
+    try:
+        await browser.update_targets()
+        host = urlsplit(start).netloc
+        for t in browser.tabs:
+            u = getattr(t, "url", "") or ""
+            if urlsplit(u).netloc == host and urlsplit(u).path.strip("/") and u != start:
+                return u
+    except Exception:
+        pass
+    return None
+
+
+async def _moved(browser, tab, start: str, seconds: int) -> str | None:
     for _ in range(seconds):
         await tab.sleep(1)
         now = await tab.evaluate("location.href")
         if now != start and urlsplit(now).path.strip("/"):
             return now
+        if (other := await _other_tab_url(browser, start)) is not None:
+            return other
     return None
+
+
+async def _wait_input(tab, seconds: int = 12):
+    """The search box, waiting for a slow page to draw it."""
+    for n in range(seconds):
+        try:
+            return await _pick_input(tab)
+        except LookupError:
+            if n == seconds - 1:
+                raise
+            await tab.sleep(1)
 
 
 async def resolve(browser, site: str, area: str, mode: str, city: str = "") -> str:
@@ -231,12 +258,16 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "") -> s
     try:
         await tab.send(cdp.emulation.set_timezone_override(TIMEZONE))
         await tab.get(HOME[site])
+        try:
+            await tab.bring_to_front()  # a background tab is throttled and may draw nothing
+        except Exception:
+            pass
         await tab.sleep(4)
         check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
         if await tab.evaluate(TAB_JS % json.dumps(mode)):
             await (await tab.select("[data-hub-probe-tab]")).click()
             await tab.sleep(1)
-        el, _, _ = await _pick_input(tab)
+        el, _, _ = await _wait_input(tab)
         await el.click()
         await _type(el, area, tab)
         await tab.sleep(SUGGEST_WAIT)
@@ -251,10 +282,10 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "") -> s
             await (await tab.select("[data-hub-probe-pick]")).click()
         else:
             await (await tab.find(texts[i], best_match=True)).click()
-        url = await _moved(tab, start, 3)
+        url = await _moved(browser, tab, start, 3)
         if url is None:  # the suggestion only filled the box: search
             await press_search(tab, cdp)
-            url = await _moved(tab, start, MOVE_WAIT)
+            url = await _moved(browser, tab, start, MOVE_WAIT)
         if url is None:
             raise LookupError("the site did not leave the home page")
         if city and not (has_city(texts[i], city) or has_city(url, city)):  # same-named locality in another city

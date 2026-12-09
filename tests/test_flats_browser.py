@@ -632,3 +632,47 @@ async def test_a_url_for_sector_10_is_not_sector_1():
     r = Resolver("https://housing.com/rent/flats-for-rent-in-sector-10-noida-x1")
     await ensure_area_url(r, "housing", "Noida", "Sector 1", "rent")
     assert sources.area_url("housing", "Noida", "Sector 1", {}, "rent") is None
+
+
+async def test_a_result_opened_in_a_new_tab_is_found():
+    from types import SimpleNamespace as NS
+    from flats import resolve
+
+    class B:
+        tabs = [NS(url="https://www.99acres.com/"), NS(url="https://www.99acres.com/search/property/rent/x-bangalore?city=22")]
+
+        async def update_targets(self):
+            pass
+
+    class T:
+        async def sleep(self, s):
+            pass
+
+        async def evaluate(self, js):
+            return "https://www.99acres.com/"
+
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2) == B.tabs[1].url
+    B.tabs = [NS(url="https://www.99acres.com/"), NS(url="https://ads.example/x")]
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2) is None
+
+
+async def test_the_search_box_is_waited_for():
+    from flats import resolve
+    calls = []
+
+    class T:
+        async def sleep(self, s):
+            pass
+
+    async def fake(tab):
+        calls.append(1)
+        if len(calls) < 3:
+            raise LookupError("no visible text input")
+        return "box"
+
+    orig = resolve._pick_input
+    resolve._pick_input = fake
+    try:
+        assert await resolve._wait_input(T()) == "box" and len(calls) == 3
+    finally:
+        resolve._pick_input = orig
