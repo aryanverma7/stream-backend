@@ -429,6 +429,30 @@ def test_browser_probe_helpers():
     assert "Access Denied" in t and "403" in t and len(t.splitlines()) == 3
 
 
+def test_resolve_probe_helpers():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("resolve_probe", Path(__file__).parent.parent / "scripts" / "resolve_probe.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    page = ('<input type="hidden" name="city"><input type="text" style="display: none" placeholder="Search">'
+            '<input type="email" placeholder="area"><input id="x"><input type="search" aria-label="Enter locality">')
+    inputs = probe.inputs_from_html(page)
+    assert len(inputs) == 5 and probe.pick_input(inputs) == (4, "aria 'Enter locality'")
+    assert probe.pick_input(probe.inputs_from_html('<input type="hidden"><input id="q"/>')) == (1, "first visible text input")
+    assert probe.pick_input(probe.inputs_from_html('<input type="checkbox">'))[0] is None
+    box = ('<ul role="listbox"><li><b>Horamavu</b> Agara, Bangalore</li><li>Horamavu,<br>Bengaluru</li>'
+           '<li>Hormavu <ul><li>inner</li></ul> tail</li><div role="option">KR Puram</div></ul>')
+    texts = probe.suggestion_texts(box)
+    assert texts == ["Horamavu Agara, Bangalore", "Horamavu, Bengaluru", "Hormavu inner tail", "inner", "KR Puram"]
+    # the box itself is never an item, like box.querySelectorAll in MARK_OPTION_JS (descendants only)
+    assert probe.suggestion_texts('<div role="option">KR Puram<span role="option">A</span><li>B</li></div>') == ["A", "B"]
+    assert probe.suggestion_texts('<li role="option">KR Puram</li>') == []
+    assert probe.match_suggestion(texts, "horamavu-agara") == 0
+    assert probe.match_suggestion(texts, "kr-puram") == 4
+    assert probe.match_suggestion(texts, "Whitefield") is None and probe.match_suggestion(texts, "") is None
+    assert probe.starred("https://www.99acres.com/api-aggregator/autocomplete?x") and not probe.starred("https://x/a.js")
+
+
 async def test_an_empty_page_is_never_cached_from_either_fetcher():
     from flats import store
     url = "https://housing.com/in/buy/pune/baner-gid/"
