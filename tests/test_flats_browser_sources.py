@@ -45,6 +45,67 @@ def test_urls():
     assert acres99.search_url(r, "Baner", 1).endswith("/rent/baner-pune?preference=R&res_com=R")
 
 
+ACRES_HA = ("https://www.99acres.com/search/property/rent/horamavu-agara-bangalore"
+            "?city=22&locality=11330&preference=R&res_com=R")
+HOUSING_HA = "https://housing.com/rent/flats-for-rent-in-horamavu-agara-horamavu-bengaluru-P1vspalx3c9cl7b81"
+
+
+def test_owner_area_urls_win_over_the_guess(monkeypatch):
+    monkeypatch.setitem(config._data, "flats_area_urls", {
+        "bengaluru|Horamavu Agara": {"acres99": ACRES_HA, "housing": HOUSING_HA}})
+    q = Query(mode="rent", city="Bangalore", areas=["Horamavu Agara"], bhk=[2], price_max=40000)
+    assert acres99.search_url(q, "horamavu agara", 1) == ACRES_HA + "&bedroom_num=2&budget_max=40000"
+    # the link's own preference wins over the hub's (a buy search keeps the owner's R)
+    b = Query(mode="buy", city="Bengaluru", areas=["Horamavu Agara"])
+    assert acres99.search_url(b, "Horamavu Agara", 2) == ACRES_HA + "&page=2"
+    assert housing.search_url(q, "Horamavu Agara", 1) == HOUSING_HA
+    assert housing.search_url(q, "Horamavu Agara", 3) == HOUSING_HA + "?page=3"
+    # another area, or another city, keeps the guess
+    assert housing.search_url(q, "Baner", 1) == "https://housing.com/in/rent/bengaluru/baner-gid/"
+    assert "pune" in acres99.search_url(Query(mode="rent", city="Pune", areas=["x"]), "Horamavu Agara", 1)
+
+
+@pytest.mark.parametrize("bad", [
+    "http://www.99acres.com/x", "https://99acres.com/x", "https://www.99acres.com.evil.in/x",
+    "https://user:pw@www.99acres.com/x", "https://www.99acres.com:8443/x", "https://housing.com/x", 5])
+def test_area_url_off_host_refused_at_use_and_on_save(monkeypatch, bad):
+    from core.config_schema import validate_update
+    from flats.sources import check_area_urls
+    monkeypatch.setitem(config._data, "flats_area_urls", {"bangalore|horamavu-agara": {"acres99": bad}})
+    q = Query(mode="rent", city="Bangalore", areas=["Horamavu Agara"])
+    assert "horamavu-agara-bangalore?preference=R&res_com=R" in acres99.search_url(q, "Horamavu Agara", 1)
+    assert check_area_urls({"bangalore|horamavu-agara": {"acres99": bad}})
+    assert validate_update({"flats_area_urls": {"bangalore|horamavu-agara": {"acres99": bad}}}, {})
+
+
+def test_area_url_table_shape_on_save():
+    from flats.sources import check_area_urls
+    assert check_area_urls({"bangalore|horamavu-agara": {"acres99": ACRES_HA, "housing": HOUSING_HA}}) is None
+    for bad in ([], {"horamavu": {"housing": HOUSING_HA}}, {"a|b": {}}, {"a|b": {"nobroker": HOUSING_HA}},
+                {"a|b": HOUSING_HA}):
+        assert check_area_urls(bad)
+
+
+async def test_empty_plain_page_not_cached_and_logged(caplog):
+    from flats.sources import cached_page
+
+    class Plain:
+        async def get(self, url, delay, headers=None):
+            return "<html><title>We'll be back soon</title></html>"
+    with caplog.at_level("INFO"):
+        assert await cached_page(Plain(), "https://www.magicbricks.com/p?secret=1", lambda b: [], (0, 0)) == []
+    assert store.page_get("https://www.magicbricks.com/p?secret=1") is None
+    line = next(r.getMessage() for r in caplog.records if "0 listings" in r.getMessage())
+    assert "https://www.magicbricks.com/p (" in line and "secret" not in line and "bytes" in line
+    store.page_put("https://old", [])  # an empty row left by an older build is a miss
+    assert await cached_page(Plain(), "https://old", lambda b: [], (0, 0)) == []
+
+
+def test_housing_unreadable_page_is_empty_not_an_error():
+    odd = '<script type="application/ld+json">[{"@type": {"x": 1}, "offers": {"price": 5}}]</script>'
+    assert housing._parse_page(HOUSING_HA, "rent")(odd) == []
+
+
 # --- parsers ---------------------------------------------------------------------------
 
 def test_housing_project_is_one_listing_per_bhk():

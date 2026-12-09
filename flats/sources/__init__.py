@@ -8,9 +8,11 @@ import asyncio
 import random
 import re
 from datetime import datetime, timezone
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import aiohttp
 
+from core.config import config
 from core.logger import get_logger
 from flats import store
 from flats.models import Listing, to_int  # noqa: F401  (parsers import it from here)
@@ -64,12 +66,75 @@ async def cached_page(http: Http, url: str, parse, delay: tuple[float, float]) -
     """A search page's listings, from the cache when fetched in the last few hours. Re-running
     a search with a different filter then costs the sites nothing."""
     hit = store.page_get(url)
-    if hit is not None:
+    if hit:  # an empty page is never cached (a missed XHR, a soft block, a wrong URL); an old empty row is a miss
         return [Listing(**d) for d in hit]
-    listings = parse(await http.get(url, delay=delay))
-    if listings or not getattr(http, "is_browser", False):  # a browser page may just have missed its XHR
+    body = await http.get(url, delay=delay)
+    listings = parse(body)
+    if listings:
         store.page_put(url, [l.to_dict() for l in listings])
+    else:  # the fetch loops stop at the first empty page, so this is once per source and area
+        from flats.browser import _wall  # browser imports this module
+        log.info("flats: 0 listings from %s (%d bytes, wall marker: %s)", url.split("?")[0], len(body), _wall(body))
     return listings
+
+
+# ---------- owner's area URL table (flats_area_urls) ----------
+AREA_URL_HOSTS = {"acres99": "www.99acres.com", "housing": "housing.com"}
+_CITY_SAME = {"bengaluru": "bangalore"}
+
+
+def _city(c: str) -> str:
+    s = slug(c)
+    return _CITY_SAME.get(s, s)
+
+
+def area_url_ok(url, source: str) -> bool:
+    """Only https on the source's own host: no other host, port or credentials."""
+    if not isinstance(url, str) or source not in AREA_URL_HOSTS:
+        return False
+    try:
+        p = urlsplit(url.strip())
+    except ValueError:
+        return False
+    return p.scheme == "https" and p.netloc == AREA_URL_HOSTS[source]  # netloc: no user, password or port
+
+
+def check_area_urls(value) -> str | None:
+    """flats_area_urls' save check: {"<city>|<area>": {"acres99": url, "housing": url}}."""
+    if not isinstance(value, dict):
+        return 'Must be {"bangalore|horamavu-agara": {"acres99": "https://www.99acres.com/...", "housing": "https://housing.com/..."}}'
+    for key, urls in value.items():
+        city, _, area = str(key).partition("|")
+        if not slug(city) or not slug(area):
+            return f'"{key}" must be "<city>|<area>", like "bangalore|horamavu-agara"'
+        if not isinstance(urls, dict) or not urls:
+            return f'"{key}" must map to {{"acres99": url, "housing": url}}'
+        for source, url in urls.items():
+            if source not in AREA_URL_HOSTS:
+                return f'"{key}": unknown site "{source}" (acres99 or housing)'
+            if not area_url_ok(url, source):
+                return f'"{key}" {source}: must be an https://{AREA_URL_HOSTS[source]}/ link'
+    return None
+
+
+def area_url(source: str, city: str, area: str, params: dict) -> str | None:
+    """The owner's URL for this city and area, with `params` added where it lacks them (its own values win).
+    None when there is no entry or it fails area_url_ok."""
+    table = config.get("flats_area_urls") or {}
+    if not isinstance(table, dict):
+        return None
+    for key, urls in table.items():
+        c, _, a = str(key).partition("|")
+        if _city(c) == _city(city) and slug(a) == slug(area) and isinstance(urls, dict):
+            url = urls.get(source)
+            if not area_url_ok(url, source):
+                return None
+            p = urlsplit(url.strip())
+            query = parse_qsl(p.query, keep_blank_values=True)
+            have = {k for k, _ in query}
+            query += [(k, str(v)) for k, v in params.items() if k not in have]
+            return urlunsplit((p.scheme, p.netloc, p.path, urlencode(query), ""))
+    return None
 
 
 # Text -> canonical amenity.

@@ -120,6 +120,12 @@ A saved MagicBricks or SquareYards page can be imported the same way. Housing.co
 best effort: the hub reads the standard listing data in the page, and if a Housing page shows
 "No listings found", that page does not carry it.
 
+If the browser fetcher finds nothing on 99acres or Housing.com for an area you know has flats, the
+hub's guessed address for that area is probably wrong. Open the area's search on the site in your
+own browser, copy the address bar, and add it in Settings > Flat finder > Area links, like
+`{"bangalore|horamavu-agara": {"acres99": "https://www.99acres.com/...", "housing": "https://housing.com/..."}}`.
+Housing.com rent pages are read on a best-effort basis (not yet checked against a real one).
+
 ## Households, site sign-ins and owner contacts
 
 A **household** is one flat hunt shared by a few people (you and a roommate, say): up to
@@ -222,8 +228,20 @@ warning naming only its position; `browser.redact` strips the full URL, the user
 (raw and decoded; under 3 characters only their `user:pass@` form) from every error the fetcher raises, so logs and
 `errors[]` never carry them, only `host:port`) belong to the browser fetcher. A source opts in with `BROWSER = True` (`search.fetcher_for`): `acres99`
 and `housing` (Query.sources may name them, the admin only: anyone else gets a 400 from `POST /api/flats/search`;
-the default stays the three plain ones). An empty parse from the browser fetcher is never cached (a missed XHR must
-not hide the page for the TTL). Given plain `Http` they raise
+the default stays the three plain ones). An empty parse is never cached, from either fetcher (a missed XHR, a soft
+block or a wrong URL must not hide the page for the TTL; an empty row left by an older build is read as a miss), and
+`cached_page` logs it at info: the URL path (no query), the HTML length and whether `browser._wall` matched, once per
+source and area (the fetch loops stop at the first empty page), so the log tells a block from a wrong URL.
+**Owner area URLs** (`flats_area_urls`, Settings > Flat finder, JSON): `{"<city>|<area>": {"acres99": url, "housing":
+url}}`, matched by `sources.slug` (city `bangalore` and `bengaluru` are one). The guessed URLs are wrong for some
+areas (99acres needs `city=`/`locality=` ids, e.g. Horamavu Agara is
+`/search/property/rent/horamavu-agara-bangalore?city=22&locality=11330&preference=R&res_com=R`; Housing's rent pages
+are `/rent/flats-for-rent-in-<area>-<place>-bengaluru-<id>`), so `sources.area_url` is used instead of the guess when
+an entry exists: the hub's own query keys (`page` > 1; for 99acres also `preference`, `res_com`, `bedroom_num`,
+`budget_min`, `budget_max`) are added only where the link lacks them, the link's own values win. Only `https` with
+netloc exactly `www.99acres.com` / `housing.com` (no user, password or port) is accepted, at save
+(`sources.check_area_urls`) and again at use (an entry failing it falls back to the guess). The browser itself may
+still follow a site's own redirect. Given plain `Http` they raise
 `BrowserUnavailable`, which `search.run` records as `errors[name]` without a backoff, and the search goes on.
 Housing (`flats/sources/housing.py`, `/in/{buy|rent}/{city}/{area}-gid/?page=N`, no BHK/price in the URL) reads the
 page's `bulkPropertyDetails` XHR: the fetcher records JSON answers whose URL contains an `XHR_KEYS` entry (camoufox
@@ -240,7 +258,10 @@ price, seller[{name}]}`, `brand[{name}]`. Each becomes one Listing: id the `<id>
 (a higher `highPrice` goes in the description), `society_name`/`project_id` set, `posted_by` builder, `locality` the
 address's first comma part (so `search.locate` geocodes the project), builder/possession/sellers in the description,
 **no BHK and no area** (not on the page; each project's own page is never fetched for them), no `site_ref`. Paging
-is the same `?page=N` loop up to `max_pages`, stopping at the first empty page, which is never cached. 99acres (`flats/sources/acres99.py`,
+is the same `?page=N` loop up to `max_pages`, stopping at the first empty page, which is never cached. **Rent pages
+(`/rent/flats-for-rent-in-...`) are unverified**: their ld+json (likely single listings, not projects) was never
+seen; whatever the generic reader finds is kept, and a page it cannot read is an empty result (logged), never an
+error. 99acres (`flats/sources/acres99.py`,
 `search/property/{buy|rent}/{area}-{city}?preference=S|R&res_com=R&bedroom_num&budget_min&budget_max&page`) reads
 `__initialData__` when present, else the cards (`id="tuple_srp_`, id from `data-custominfo` JSON, one Listing per
 `configs__ccl1`/`ccl2` config, `<id>-<bhk>`). Both fill `site_ref` (imports never do) and stop paging at an empty page

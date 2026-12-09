@@ -429,7 +429,7 @@ def test_browser_probe_helpers():
     assert "Access Denied" in t and "403" in t and len(t.splitlines()) == 3
 
 
-async def test_an_empty_browser_page_is_not_cached_but_an_empty_http_page_is():
+async def test_an_empty_page_is_never_cached_from_either_fetcher():
     from flats import store
     url = "https://housing.com/in/buy/pune/baner-gid/"
     async with fetcher(Fake([(200, PAGE)])) as b:
@@ -439,7 +439,7 @@ async def test_an_empty_browser_page_is_not_cached_but_an_empty_http_page_is():
     class Plain:
         async def get(self, url, delay):
             return PAGE
-    assert await cached_page(Plain(), url, lambda body: [], (0, 0)) == [] and store.page_get(url) == []
+    assert await cached_page(Plain(), url, lambda body: [], (0, 0)) == [] and store.page_get(url) is None
 
 
 import re

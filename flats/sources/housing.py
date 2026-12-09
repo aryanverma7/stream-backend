@@ -11,7 +11,7 @@ import re
 
 from flats.browser import BrowserFetcher, BrowserUnavailable
 from flats.models import Listing, Query
-from flats.sources import cached_page, slug, to_int
+from flats.sources import area_url, cached_page, log, slug, to_int
 
 NAME = "housing"
 BROWSER = True
@@ -127,13 +127,20 @@ def parse(page: str, mode: str) -> list[Listing]:
 def search_url(q: Query, area: str, page: int) -> str:
     kind = "rent" if q.mode == "rent" else "buy"
     city = _CITY.get(q.city.strip().lower(), slug(q.city))
-    return f"{BASE}/in/{kind}/{city}/{slug(area)}-gid/" + (f"?page={page}" if page > 1 else "")
+    return area_url(NAME, q.city, area, {"page": page} if page > 1 else {}) or \
+        f"{BASE}/in/{kind}/{city}/{slug(area)}-gid/" + (f"?page={page}" if page > 1 else "")
 
 
 def _parse_page(url: str, mode: str):
     def read(body: str) -> list[Listing]:
         from flats.imports import read_ld_json  # imports.py imports the sources: read lazily
-        return parse(body, mode) or read_ld_json(body, url, mode)
+        # ponytail: rent pages (/rent/flats-for-rent-in-...) were never seen; a shape this cannot read is an
+        # empty page (cached_page logs it), never an error
+        try:
+            return parse(body, mode) or read_ld_json(body, url, mode)
+        except Exception as e:
+            log.info("flats: housing page %s unreadable (%s)", url.split("?")[0], type(e).__name__)
+            return []
     return read
 
 

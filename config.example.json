@@ -191,5 +191,6 @@
   "flats_browser_headless": false,
   "flats_page_ttl_hours": 6,
   "flats_proxies": "",
-  "flats_proxy_mode": "sticky"
+  "flats_proxy_mode": "sticky",
+  "flats_area_urls": {}
 }
