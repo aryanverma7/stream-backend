@@ -610,7 +610,7 @@ async def test_browser_fetcher_resolve_needs_a_backend_that_can():
         assert await b.resolve("housing", "Horamavu Agara", "rent") == "https://housing.com/rent/x-horamavu-agara"
 
 
-def test_the_city_must_show_in_the_suggestion():
+def test_the_city_and_area_are_whole_words():
     from flats.resolve import has_city, match_suggestion
     texts = ["Model Town, Ludhiana", "Model Town, Delhi"]
     assert match_suggestion(texts, "Model Town", "Delhi") == 1 and match_suggestion(texts, "Model Town") == 0
@@ -618,4 +618,17 @@ def test_the_city_must_show_in_the_suggestion():
     assert match_suggestion(["Horamavu Agara, Bengaluru"], "Horamavu Agara", "Bangalore") == 0
     assert not has_city("Sector 1, Greater Noida", "Noida") and has_city("Sector 1, Noida", "Noida")
     assert not has_city("Vashi, Navi Mumbai", "Mumbai") and has_city("Vashi, Navi Mumbai, Mumbai", "Mumbai")
-    assert match_suggestion(["Sector 1, Greater Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1
+    assert has_city("Model Town, New Delhi", "Delhi") and has_city("Colaba, South Mumbai", "Mumbai")
+    assert has_city("noida noida", "Noida") and match_suggestion(["Sector 1, Greater Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1
+    # whole words: Sector 10 is not Sector 1; the plain "Sector 1" beats "Sector 1 Extension"
+    assert match_suggestion(["Sector 10, Noida"], "Sector 1", "Noida") is None
+    assert match_suggestion(["Sector 1 Extension, Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1
+
+
+async def test_a_url_for_sector_10_is_not_sector_1():
+    from flats import sources
+    from flats.sources import ensure_area_url
+    sources._resolve_failed.clear()
+    r = Resolver("https://housing.com/rent/flats-for-rent-in-sector-10-noida-x1")
+    await ensure_area_url(r, "housing", "Noida", "Sector 1", "rent")
+    assert sources.area_url("housing", "Noida", "Sector 1", {}, "rent") is None

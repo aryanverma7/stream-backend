@@ -104,26 +104,34 @@ def city_words(city: str) -> set[str]:
     return next((g for g in CITY_NAMES if c in g), {c}) if c else set()
 
 
-CITY_PREFIX = {"greater", "navi", "new", "north", "south", "east", "west", "old"}  # "Greater Noida" is not "Noida"
+CITY_PREFIX = {"greater", "navi"}  # "Greater Noida" is not "Noida"
 
 
 def has_city(text: str, city: str) -> bool:
     """The city as a whole word, not as the end of another city's name."""
     t = f" {_norm(text)} "
     for w in city_words(city):
-        for m in re.finditer(f" {re.escape(w)} ", t):
+        for m in re.finditer(f" {re.escape(w)}(?= )", t):
             prev = t[:m.start()].split()[-1:]
             if not prev or prev[0] not in CITY_PREFIX:
                 return True
     return False
 
 
+def has_words(text: str, words: str) -> bool:
+    """`words` (already normalised) as whole words of the text: "sector 1" is not in "sector 10"."""
+    return bool(words) and f" {words} " in f" {_norm(text)} "
+
+
 def match_suggestion(texts: list[str], area: str, city: str = "") -> int | None:
-    """First suggestion whose text contains the area (case, spaces and punctuation ignored); one that also names
-    the city wins over one that does not."""
+    """The suggestion that names the area as whole words, case, spaces and punctuation ignored. Best first: the
+    area is the whole first part of the text and the city shows, then the city shows, then the area is the whole
+    first part, then the first that merely names it."""
     want = _norm(area)
-    hits = [i for i, t in enumerate(texts) if want and want in _norm(t)]
-    return next((i for i in hits if has_city(texts[i], city)), hits[0] if hits else None)
+    hits = [i for i, t in enumerate(texts) if has_words(t, want)]
+    if not hits:
+        return None
+    return max(hits, key=lambda i: (2 * (_norm(texts[i].split(",")[0]) == want) + has_city(texts[i], city), -i))
 
 
 INPUTS_JS = """JSON.stringify(Array.from(document.querySelectorAll('input')).map(e => {
