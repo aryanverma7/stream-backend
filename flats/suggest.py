@@ -1,8 +1,10 @@
 """Type-ahead for the flat finder's area and office boxes: Photon (photon.komoot.io, OpenStreetMap, built for
 search-as-you-type; Nominatim's policy forbids that), India only. Answers are cached a day in memory; any
-failure is an empty list, so the box stays a plain text box."""
+failure is an empty list, so the box stays a plain text box. When Photon fails (the Mac Mini cannot reach it),
+Nominatim answers instead, through the geocoder's 1 request/s limiter, and Photon is skipped for 10 minutes."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from urllib.parse import urlencode
@@ -10,9 +12,13 @@ from urllib.parse import urlencode
 import aiohttp
 
 from core.logger import get_logger
+from flats import search
 
 log = get_logger("flats")
 URL = "https://photon.komoot.io/api/"
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+PHOTON_SKIP_SECONDS = 600
+photon_skip_until = 0.0  # after a Photon failure, go straight to Nominatim until then
 INDIA_BBOX = "68,6,98,36"
 AREA_KINDS = {"suburb", "neighbourhood", "quarter", "city_district", "locality", "village", "town", "city", "hamlet"}
 TTL = 86400
@@ -44,7 +50,31 @@ def pick(features: list, kind: str) -> list[dict]:
     return out[:6]
 
 
+def pick_nominatim(results: list, kind: str) -> list[dict]:
+    """Nominatim jsonv2 results -> the same [{value, label}] as pick; the label is display_name's first 3 parts."""
+    out, seen = [], set()
+    for r in results:
+        if kind == "area" and r.get("category") not in ("place", "boundary") \
+                and r.get("type") not in AREA_KINDS and r.get("addresstype") not in AREA_KINDS:
+            continue
+        parts = [x.strip() for x in (r.get("display_name") or "").split(",") if x.strip()]
+        label = ", ".join(dict.fromkeys(parts[:3]))
+        value = label if kind == "place" else (r.get("name") or (parts[0] if parts else ""))
+        if not value or label.lower() in seen:
+            continue
+        seen.add(label.lower())
+        out.append({"value": value, "label": label})
+    return out[:6]
+
+
+async def _get_json(s, url: str):
+    async with s.get(url, headers=search.NOMINATIM_HEADERS) as r:
+        r.raise_for_status()
+        return json.loads(await r.text())
+
+
 async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | None = None, now: float | None = None) -> list[dict]:
+    global photon_skip_until
     q, city = q.strip()[:80], city.strip()[:60]
     if len(q) < 2 or kind not in ("area", "place"):
         return []
@@ -53,12 +83,20 @@ async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | 
     if (hit := cache.get(key)) and now - hit[0] < TTL:
         return hit[1]
     text = f"{q}, {city}" if city and kind == "area" else q
-    url = URL + "?" + urlencode({"q": text, "limit": 12, "lang": "en", "bbox": INDIA_BBOX})
     try:
-        async with (session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6))) as s:
-            async with s.get(url, headers={"User-Agent": "flat-finder (personal)"}) as r:
-                r.raise_for_status()
-                found = pick(json.loads(await r.text()).get("features", []), kind)
+        async with (session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4))) as s:
+            found = None
+            if now >= photon_skip_until:
+                url = URL + "?" + urlencode({"q": text, "limit": 12, "lang": "en", "bbox": INDIA_BBOX})
+                try:
+                    found = pick((await _get_json(s, url)).get("features", []), kind)
+                except Exception as e:
+                    log.info("flats: suggest Photon failed (%s), using Nominatim for %d min", type(e).__name__, PHOTON_SKIP_SECONDS // 60)
+                    photon_skip_until = now + PHOTON_SKIP_SECONDS
+            if found is None:
+                await asyncio.sleep(search.nominatim_wait())
+                url = NOMINATIM_URL + "?" + urlencode({"format": "jsonv2", "addressdetails": 1, "countrycodes": "in", "limit": 8, "q": text})
+                found = pick_nominatim(await _get_json(s, url), kind)
     except Exception as e:  # never let a hint box break the form
         log.info("flats: suggest failed: %s", type(e).__name__)
         return []

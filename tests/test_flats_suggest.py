@@ -29,6 +29,64 @@ async def test_short_or_bad_input_is_empty_without_a_call():
     assert await suggest.lookup("baner", "Pune", "nope") == []
 
 
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    suggest.cache.clear()
+    monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
+    monkeypatch.setattr(suggest.search, "nominatim_wait", lambda: 0)
+
+
+NOM = [
+    {"category": "place", "type": "suburb", "name": "Baner", "display_name": "Baner, Pune City, Pune, Maharashtra, 411045, India"},
+    {"category": "highway", "type": "residential", "name": "Baner Road", "display_name": "Baner Road, Baner, Pune, Maharashtra, India"},
+]
+
+
+def fake_session(calls, photon_ok=True, nominatim_ok=True):
+    """A session whose Photon/Nominatim answers can each fail; records every URL asked."""
+    class R:
+        def __init__(self, url): self.url = url
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def raise_for_status(self):
+            if not (photon_ok if "photon" in self.url else nominatim_ok):
+                raise TimeoutError()
+        async def text(self): return __import__("json").dumps({"features": F} if "photon" in self.url else NOM)
+
+    class S:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def get(self, url, headers=None):
+            calls.append(url)
+            return R(url)
+    return S()
+
+
+@pytest.mark.asyncio
+async def test_photon_failure_falls_back_to_nominatim_and_skips_photon_for_ten_minutes():
+    calls = []
+    got = await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False), now=1000)
+    assert got == [{"value": "Baner", "label": "Baner, Pune City, Pune"}]
+    assert "photon" in calls[0] and "nominatim" in calls[1] and "format=jsonv2" in calls[1] and "countrycodes=in" in calls[1]
+    calls.clear()
+    await suggest.lookup("Aundh", "Pune", "area", session=fake_session(calls), now=1000 + 599)
+    assert len(calls) == 1 and "nominatim" in calls[0]  # still in the skip window
+    calls.clear()
+    got = await suggest.lookup("Wakad", "Pune", "area", session=fake_session(calls), now=1000 + 600)
+    assert len(calls) == 1 and "photon" in calls[0] and got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}]
+
+
+def test_nominatim_place_keeps_anything():
+    assert [x["value"] for x in suggest.pick_nominatim(NOM, "place")] == ["Baner, Pune City, Pune", "Baner Road, Baner, Pune"]
+
+
+@pytest.mark.asyncio
+async def test_both_failing_is_empty_and_not_cached():
+    calls = []
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, False, False)) == []
+    assert len(calls) == 2 and not suggest.cache
+
+
 @pytest.mark.asyncio
 async def test_failure_is_empty_and_not_cached(monkeypatch):
     suggest.cache.clear()

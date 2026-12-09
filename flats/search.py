@@ -20,20 +20,26 @@ log = get_logger("flats")
 SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards,
            "acres99": acres99, "housing": housing}  # the last two only with flats_browser
 _last_geocode = 0.0  # Nominatim's rule is at most 1 request per second
+NOMINATIM_HEADERS = {"User-Agent": "flat-finder (personal)"}  # Nominatim wants a descriptive User-Agent
+
+
+def nominatim_wait() -> float:
+    """Claim the next Nominatim slot (shared by geocoding and type-ahead); seconds to wait before asking."""
+    global _last_geocode
+    wait = max(1.0 - (time.monotonic() - _last_geocode), 0)
+    _last_geocode = time.monotonic() + wait
+    return wait
 
 
 async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | None:
-    global _last_geocode
     key = f"{area}, {city}".lower()
     if (hit := store.geocode_get(key)) is not None:
         return tuple(hit) if hit else None
-    # OpenStreetMap Nominatim: free, 1 request/s, wants a descriptive User-Agent.
+    # OpenStreetMap Nominatim: free, 1 request/s.
     url = "https://nominatim.openstreetmap.org/search?" + urlencode(
         {"q": f"{area}, {city}, India", "format": "json", "limit": 1, "countrycodes": "in"})
-    wait = 1.0 - (time.monotonic() - _last_geocode)
-    _last_geocode = time.monotonic() + max(wait, 0)
-    body = await http.get(url, delay=(max(wait, 0), max(wait, 0)),
-                          headers={"User-Agent": "flat-finder (personal)"})
+    wait = nominatim_wait()
+    body = await http.get(url, delay=(wait, wait), headers=NOMINATIM_HEADERS)
     res = json.loads(body)
     center = (float(res[0]["lat"]), float(res[0]["lon"])) if res else None
     store.geocode_put(key, center)
