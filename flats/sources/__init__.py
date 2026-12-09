@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import random
 import re
+import time
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -128,27 +129,63 @@ def link_mode(url: str) -> str | None:
     return "rent" if "rent" in segs else "buy" if "buy" in segs else None
 
 
-def area_url(source: str, city: str, area: str, params: dict, mode: str | None = None) -> str | None:
-    """The owner's URL for this city and area, with `params` added where it lacks them (its own values win,
-    except page, which always comes from `params`).
-    None when there is no entry, it fails area_url_ok, or it is a rent link for a buy search (or the reverse):
-    the hub's guess is used then, so a page is never labelled with the wrong mode."""
+def _resolved_key(source: str, city: str, area: str, mode: str) -> str:
+    return f"{source}|{mode}|{_city(city)}|{slug(area)}"
+
+
+def _stored_area_url(source: str, city: str, area: str, mode: str | None) -> str | None:
+    """The owner's table entry, else the URL the site's own search box gave (ensure_area_url)."""
     table = config.get("flats_area_urls") or {}
-    if not isinstance(table, dict):
+    if isinstance(table, dict):
+        for key, urls in table.items():
+            c, _, a = str(key).partition("|")
+            if _city(c) == _city(city) and slug(a) == slug(area) and isinstance(urls, dict) and urls.get(source):
+                return urls[source]  # the owner's word, even a bad one: area_url refuses it, no auto lookup then
+    return store.cache_get("flat_area_urls", _resolved_key(source, city, area, mode or "")) if mode else None
+
+
+def area_url(source: str, city: str, area: str, params: dict, mode: str | None = None) -> str | None:
+    """The owner's URL for this city and area, else the one found by the site's own search box, with `params` added
+    where it lacks them (its own values win, except page, which always comes from `params`).
+    None when there is none, it fails area_url_ok, or it is a rent link for a buy search (or the reverse):
+    the hub's guess is used then, so a page is never labelled with the wrong mode."""
+    url = _stored_area_url(source, city, area, mode)
+    if not area_url_ok(url, source) or (mode and link_mode(url) not in (None, mode)):
         return None
-    for key, urls in table.items():
-        c, _, a = str(key).partition("|")
-        if _city(c) == _city(city) and slug(a) == slug(area) and isinstance(urls, dict):
-            url = urls.get(source)
-            if not area_url_ok(url, source) or (mode and link_mode(url) not in (None, mode)):
-                return None
-            p = urlsplit(url.strip())
-            # the link's own page= is dropped: the hub pages it (page 1 passes no page, as its own URLs do)
-            query = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k != "page"]
-            have = {k for k, _ in query}
-            query += [(k, str(v)) for k, v in params.items() if k not in have]
-            return urlunsplit((p.scheme, p.netloc, p.path, urlencode(query), ""))
-    return None
+    p = urlsplit(url.strip())
+    # the link's own page= is dropped: the hub pages it (page 1 passes no page, as its own URLs do)
+    query = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k != "page"]
+    have = {k for k, _ in query}
+    query += [(k, str(v)) for k, v in params.items() if k not in have]
+    return urlunsplit((p.scheme, p.netloc, p.path, urlencode(query), ""))
+
+
+_resolve_failed: dict[str, float] = {}
+RESOLVE_RETRY_SECONDS = 3600
+
+
+async def ensure_area_url(http, source: str, city: str, area: str, mode: str) -> None:
+    """Find and keep the site's own URL for this area when neither the owner's table nor an earlier search has
+    one. Failure only logs (a wrong or missing URL falls back to the hub's guess) and is not retried for an hour;
+    Blocked goes to the caller as for any page (a browser that cannot do the lookup, like camoufox, just fails it)."""
+    if _stored_area_url(source, city, area, mode):
+        return
+    key = _resolved_key(source, city, area, mode)
+    now = time.monotonic()
+    if now - _resolve_failed.get(key, -RESOLVE_RETRY_SECONDS) < RESOLVE_RETRY_SECONDS:
+        return
+    try:
+        url = await http.resolve(source, area, mode)
+        if not area_url_ok(url, source) or link_mode(url) not in (None, mode) or slug(area) not in url.lower():
+            raise LookupError("the site led somewhere that is not this area")
+    except Blocked:
+        raise
+    except Exception as e:
+        _resolve_failed[key] = now
+        log.info("flats: %s area URL for %r not found (%s: %s)", source, area, type(e).__name__, str(e)[:120])
+        return
+    store.cache_put("flat_area_urls", {key: url})
+    log.info("flats: %s area URL for %r found: %s", source, area, url.split("?")[0])
 
 
 # Text -> canonical amenity.

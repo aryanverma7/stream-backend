@@ -23,9 +23,10 @@ CREATE TABLE IF NOT EXISTS flat_routes (key TEXT PRIMARY KEY, fetched_at REAL, d
 CREATE TABLE IF NOT EXISTS flat_places (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- localities between offices
 CREATE TABLE IF NOT EXISTS flat_imports (username TEXT, source TEXT, id TEXT, mode TEXT, data TEXT,
     imported_at TEXT, PRIMARY KEY (username, source, id));  -- each importer's own copy; nobody else's import touches it
+CREATE TABLE IF NOT EXISTS flat_area_urls (key TEXT PRIMARY KEY, fetched_at REAL, data TEXT);  -- a site's URL for an area, found by its own search box
 CREATE TABLE IF NOT EXISTS flat_image_hash (url TEXT PRIMARY KEY, hash TEXT, fetched_at REAL);  -- hash NULL = failed
 """
-CACHE_TABLES = ("flat_pois", "flat_routes", "flat_places")
+CACHE_TABLES = ("flat_pois", "flat_routes", "flat_places", "flat_area_urls")
 CACHE_MAX_AGE = 30 * 86400
 log = get_logger("flats")
 PAGE_KEEP = 24 * 3600  # or the TTL, when that is longer

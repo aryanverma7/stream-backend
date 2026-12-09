@@ -12,7 +12,7 @@ import re
 
 from flats.browser import BrowserFetcher, BrowserUnavailable
 from flats.models import Listing, Query
-from flats.sources import area_url, cached_page, log, slug, to_int
+from flats.sources import area_url, cached_page, ensure_area_url, log, slug, to_int
 
 NAME = "housing"
 BROWSER = True
@@ -210,6 +210,7 @@ def _parse_page(url: str, mode: str):
 async def fetch(q: Query, area: str, center, http) -> list[Listing]:
     if not isinstance(http, BrowserFetcher):
         raise BrowserUnavailable("Housing.com needs flats_browser (camoufox or nodriver); send its pages by import")
+    await ensure_area_url(http, NAME, q.city, area, q.mode)
     out = []
     for page in range(1, q.max_pages + 1):
         url = search_url(q, area, page)

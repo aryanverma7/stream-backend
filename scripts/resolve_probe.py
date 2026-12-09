@@ -14,161 +14,25 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
-from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from flats import browser  # noqa: E402
+from flats.resolve import (BOX_JS, BUTTON_JS, HOME, INPUTS_JS, KEY_DELAY, MARK_OPTION_JS, SUGGEST_WAIT,  # noqa: E402,F401
+                           TAB_JS, TEXTISH, HINT, _norm, _type, _visible_attr, inputs_from_html, match_suggestion,
+                           pick_input, suggestion_texts)
 
-HOME = {"acres99": "https://www.99acres.com/", "housing": "https://housing.com/"}
-TEXTISH = {"", "text", "search"}
-HINT = re.compile(r"search|locality|city|area", re.I)
 STAR = ("suggest", "autocomplete", "search", "locality", "gql")
 KINDS = ("XHR", "Fetch")
-KEY_DELAY = 0.15
-SUGGEST_WAIT = 4
 SETTLE_SECONDS = 8
-
-
-def _visible_attr(a: dict) -> bool:
-    style = (a.get("style") or "").replace(" ", "").lower()
-    return a.get("type", "").lower() != "hidden" and "hidden" not in a and "display:none" not in style
-
-
-def inputs_from_html(html: str) -> list[dict]:
-    """Every <input> as the picker sees it (the live page gives the same shape, with real visibility)."""
-    found = []
-
-    class P(HTMLParser):
-        def handle_starttag(self, tag, attrs):
-            if tag == "input":
-                a = {k: v or "" for k, v in attrs}
-                found.append({"type": a.get("type", "").lower(), "placeholder": a.get("placeholder", ""),
-                              "aria": a.get("aria-label", ""), "name": a.get("name", ""), "id": a.get("id", ""),
-                              "visible": _visible_attr(a)})
-        handle_startendtag = handle_starttag
-
-    P().feed(html)
-    return found
-
-
-def pick_input(inputs: list[dict]) -> tuple[int | None, str]:
-    """Index of the search box: a visible text input whose placeholder/aria-label/name/id hints at search, else the
-    first visible text input."""
-    ok = [(i, x) for i, x in enumerate(inputs) if x.get("visible") and x.get("type", "") in TEXTISH]
-    for i, x in ok:
-        for k in ("placeholder", "aria", "name", "id"):
-            if HINT.search(x.get(k) or ""):
-                return i, f"{k} {x[k]!r}"
-    if ok:
-        return ok[0][0], "first visible text input"
-    return None, "no visible text input"
-
-
-def suggestion_texts(html: str) -> list[str]:
-    """Text of every <li> and role=option element inside the box's outerHTML, in document order. The box (the first
-    element) itself never counts, matching MARK_OPTION_JS's box.querySelectorAll('li,[role=option]'), which searches
-    descendants only, so index i here is the element the probe clicks."""
-    items: list[list[str]] = []
-    open_: list[list] = []  # [item index, tag, depth of that tag]
-    root = [True]
-
-    class P(HTMLParser):
-        def handle_starttag(self, tag, attrs):
-            for o in open_:
-                if o[1] == tag:
-                    o[2] += 1
-            if root[0]:
-                root[0] = False
-            elif tag == "li" or dict(attrs).get("role") == "option":
-                items.append([])
-                open_.append([len(items) - 1, tag, 0])
-
-        def handle_endtag(self, tag):
-            for o in list(open_):
-                if o[1] == tag:
-                    if o[2] == 0:
-                        open_.remove(o)
-                    else:
-                        o[2] -= 1
-
-        def handle_data(self, data):
-            for o in open_:
-                items[o[0]].append(data)
-
-    P().feed(html)
-    return [" ".join(" ".join(t).split()) for t in items]
-
-
-def _norm(s: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", s.lower()))
-
-
-def match_suggestion(texts: list[str], area: str) -> int | None:
-    """First suggestion whose text contains the area (case, spaces and punctuation ignored)."""
-    want = _norm(area)
-    return next((i for i, t in enumerate(texts) if want and want in _norm(t)), None)
 
 
 def starred(url: str) -> bool:
     u = url.lower()
     return any(k in u for k in STAR)
-
-
-INPUTS_JS = """JSON.stringify(Array.from(document.querySelectorAll('input')).map(e => {
-  const r = e.getBoundingClientRect(), s = getComputedStyle(e);
-  return {type: (e.getAttribute('type') || '').toLowerCase(), placeholder: e.placeholder || '',
-          aria: e.getAttribute('aria-label') || '', name: e.name || '', id: e.id || '',
-          visible: r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'};
-}))"""
-
-BOX_JS = """(() => {
-  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const word = %s;
-  const sel = ['[role=listbox]', '[class*=suggest i],[id*=suggest i],[class*=autocomplete i],[id*=autocomplete i],'
-               + '[class*=typeahead i],[class*=dropdown i]'];
-  for (const s of sel) {
-    const c = Array.from(document.querySelectorAll(s)).filter(vis)
-      .find(e => (e.innerText || '').toLowerCase().includes(word));
-    if (c) { c.setAttribute('data-hub-probe-box', '1'); return c.outerHTML; }
-  }
-  return '';
-})()"""
-
-MARK_OPTION_JS = """(() => {
-  const o = document.querySelector('[data-hub-probe-box]').querySelectorAll('li,[role=option]')[%d];
-  if (!o) return false; o.setAttribute('data-hub-probe-pick', '1'); return true;
-})()"""
-
-TAB_JS = """(() => {
-  const want = %s;
-  const e = Array.from(document.querySelectorAll('a,button,li,span,div,label,[role=tab]')).find(e => {
-    const r = e.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && (e.innerText || '').trim().toLowerCase() === want;
-  });
-  if (!e) return '';
-  e.setAttribute('data-hub-probe-tab', '1'); return e.tagName.toLowerCase() + ' ' + (e.className || '');
-})()"""
-
-BUTTON_JS = """(() => {
-  const e = Array.from(document.querySelectorAll('button,[role=button],input[type=submit],a')).find(e => {
-    const r = e.getBoundingClientRect();
-    const t = (e.innerText || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.value || '');
-    return r.width > 0 && r.height > 0 && /search/i.test(t);
-  });
-  if (!e) return '';
-  e.setAttribute('data-hub-probe-go', '1'); return e.tagName.toLowerCase() + ' ' + (e.innerText || '').trim().slice(0, 40);
-})()"""
-
-
-async def _type(el, text: str, tab) -> None:
-    for ch in text:
-        await el.send_keys(ch)
-        await tab.sleep(KEY_DELAY)
 
 
 async def run(site: str, area: str, city: str, mode: str, out: Path) -> dict:
