@@ -669,6 +669,15 @@ async def test_a_result_opened_in_a_new_tab_is_found_and_old_tabs_are_ignored():
     assert closed == [3]
     B.tabs = [old, home, Tab(tid=4, url="https://ads.example/x")]
     assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, known) is None
+    # no snapshot (it could not be read): no tab is trusted as the result, and none is closed
+    B.tabs = [old, home, new]
+    closed.clear()
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, None) is None and closed == []
+
+    class Broken(B):
+        async def update_targets(self):
+            raise RuntimeError("cdp")
+    assert await resolve._tab_ids(Broken()) is None
 
 
 async def test_the_search_box_is_waited_for():

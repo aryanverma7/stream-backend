@@ -213,15 +213,18 @@ async def press_search(tab, cdp) -> str:
 
 
 def _tid(t):
-    return getattr(getattr(t, "target", None), "target_id", None) or getattr(t, "tid", None) or id(t)
+    """The tab's own CDP target id (None when it has none: such a tab is never trusted as new)."""
+    return getattr(getattr(t, "target", None), "target_id", None) or getattr(t, "tid", None)
 
 
-async def _tab_ids(browser) -> set:
+async def _tab_ids(browser) -> set | None:
+    """The ids of the tabs open now; None when that cannot be read (then no new-tab result is trusted)."""
     try:
         await browser.update_targets()
-        return {_tid(t) for t in browser.tabs}
+        ids = {_tid(t) for t in browser.tabs}
+        return None if None in ids else ids
     except Exception:
-        return set()
+        return None
 
 
 async def _other_tab_url(browser, start: str, known: set) -> str | None:
@@ -232,7 +235,7 @@ async def _other_tab_url(browser, start: str, known: set) -> str | None:
         host = urlsplit(start).netloc
         for t in browser.tabs:
             u = getattr(t, "url", "") or ""
-            if _tid(t) not in known and urlsplit(u).netloc == host and urlsplit(u).path.strip("/") and u != start:
+            if _tid(t) is not None and _tid(t) not in known and urlsplit(u).netloc == host and urlsplit(u).path.strip("/") and u != start:
                 try:
                     await t.close()
                 except Exception:
@@ -243,13 +246,13 @@ async def _other_tab_url(browser, start: str, known: set) -> str | None:
     return None
 
 
-async def _moved(browser, tab, start: str, seconds: int, known: set = frozenset()) -> str | None:
+async def _moved(browser, tab, start: str, seconds: int, known: set | None) -> str | None:
     for _ in range(seconds):
         await tab.sleep(1)
         now = await tab.evaluate("location.href")
         if now != start and urlsplit(now).path.strip("/"):
             return now
-        if (other := await _other_tab_url(browser, start, known)) is not None:
+        if known is not None and (other := await _other_tab_url(browser, start, known)) is not None:
             return other
     return None
 
