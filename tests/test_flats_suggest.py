@@ -1,4 +1,6 @@
 """Type-ahead: Photon (then Google Places Autocomplete) answers are narrowed to Indian localities (areas) or any place (offices); failures are empty."""
+import time
+
 import pytest
 
 from core import auth, db, server
@@ -36,6 +38,9 @@ KEY = "sekret-google-key-123"
 def _fresh(monkeypatch):
     suggest.cache.clear()
     monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
+    monkeypatch.setattr(suggest, "google_day", "")
+    monkeypatch.setattr(suggest, "google_used", 0)
+    monkeypatch.setattr(suggest, "google_cap_logged", "")
     monkeypatch.setattr(config, "_data", {"google_routes_api_key": KEY})
 
 
@@ -113,6 +118,38 @@ async def test_no_key_gives_empty_without_asking_or_caching(key):
     calls = []
     assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
     assert [c[0] for c in calls] == ["GET"] and not suggest.cache
+
+
+@pytest.mark.asyncio
+async def test_google_daily_cap_counts_requests_not_cache_hits_and_resets_next_day(caplog):
+    config._data["flats_google_suggest_per_day"] = 2
+    noon = time.mktime((2026, 12, 9, 12, 0, 0, 0, 0, -1))
+    calls = []
+    for q in ("Baner", "Aundh"):
+        assert await suggest.lookup(q, "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon)
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon)  # cache hit
+    assert [c[0] for c in calls].count("POST") == 2 and suggest.google_used == 2
+    calls.clear()
+    caplog.set_level("INFO")
+    for q in ("Wakad", "Hinjewadi"):  # cap reached: nothing asked, nothing cached
+        assert await suggest.lookup(q, "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon + 60) == []
+    assert "POST" not in [c[0] for c in calls] and ("area", "pune", "wakad") not in suggest.cache
+    assert sum("daily cap" in r.getMessage() for r in caplog.records) == 1
+    calls.clear()
+    got = await suggest.lookup("Wakad", "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon + 86400)
+    assert got and [c[0] for c in calls].count("POST") == 1 and suggest.google_used == 1
+
+
+@pytest.mark.asyncio
+async def test_google_cap_zero_turns_the_fallback_off():
+    config._data["flats_google_suggest_per_day"] = 0
+    calls = []
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
+    assert [c[0] for c in calls] == ["GET"] and not suggest.cache
+
+
+def test_google_cap_default_is_300():
+    assert all(suggest._google_allowed(1000.0) for _ in range(300)) and not suggest._google_allowed(1000.0)
 
 
 def _google_errors():
