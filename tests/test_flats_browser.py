@@ -392,6 +392,23 @@ async def test_nodriver_launches_en_in_kolkata_with_chromes_own_user_agent(monke
     assert "--lang=en-IN" in args and "--proxy-server=http://p5.example:8005" in args
     assert not any(a.startswith("--user-agent") for a in args)
     assert ("tz", "Asia/Kolkata") in seen["cdp"]
+    assert seen["start"]["headless"] is True
+    monkeypatch.setitem(config._data, "flats_browser_headless", False)
+    await browser.BACKENDS["nodriver"](None)
+    assert seen["start"]["headless"] is False
+    await browser._Nodriver.launch(None, headless=True)  # the probe's override wins over config
+    assert seen["start"]["headless"] is True
+
+
+def test_browser_probe_helpers():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("browser_probe", Path(__file__).parent.parent / "scripts" / "browser_probe.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    assert str(probe.default_out("https://www.99acres.com/x?y=1", 0)).startswith("probe-www.99acres.com-")
+    t = probe.table([{"mode": "headless", "status": 403, "html": 900, "blocked": True, "xhr": 2, "wanted": 1,
+                      "title": "Access Denied"}, {"mode": "window", "error": "boom"}])
+    assert "Access Denied" in t and "403" in t and len(t.splitlines()) == 3
 
 
 async def test_an_empty_browser_page_is_not_cached_but_an_empty_http_page_is():

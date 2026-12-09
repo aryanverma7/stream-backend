@@ -181,6 +181,7 @@
   "flats_others_routes_per_day": 0,
   "flats_mem_max_members": 4,
   "flats_browser": "off",
+  "flats_browser_headless": true,
   "flats_page_ttl_hours": 6,
   "flats_proxies": "",
   "flats_proxy_mode": "sticky"
