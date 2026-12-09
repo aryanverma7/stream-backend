@@ -148,7 +148,6 @@ BUTTON_JS = """(() => {
 })()"""
 
 
-
 async def _type(el, text: str, tab) -> None:
     for ch in text:
         await el.send_keys(ch)
@@ -196,7 +195,7 @@ async def resolve(browser, site: str, area: str, mode: str) -> str:
     from nodriver import cdp
     from flats.browser import TIMEZONE
 
-    tab = await browser.get("about:blank")
+    tab = await browser.get("about:blank", new_tab=True)
     try:
         await tab.send(cdp.emulation.set_timezone_override(TIMEZONE))
         await tab.get(HOME[site])

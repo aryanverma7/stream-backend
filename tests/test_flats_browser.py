@@ -571,8 +571,20 @@ async def test_ensure_area_url_refuses_a_wrong_host_area_or_mode_and_does_not_re
         await ensure_area_url(r, "housing", "Bengaluru", "Horamavu Agara", "rent")
         assert len(r.calls) == 1 and area_url("housing", "Bengaluru", "Horamavu Agara", {}, "rent") is None
     sources._resolve_failed.clear()
-    r = Resolver(BrowserUnavailable("camoufox cannot"))  # a lookup that cannot run is not a failed search
+    r = Resolver(BrowserUnavailable("camoufox cannot"))  # a lookup that cannot run is logged, never a failed search
     await ensure_area_url(r, "acres99", "Bengaluru", "Horamavu Agara", "rent")
+    assert r.calls == [("acres99", "Horamavu Agara", "rent")]
+    assert area_url("acres99", "Bengaluru", "Horamavu Agara", {}, "rent") is None
+
+
+async def test_a_backend_that_cannot_look_up_launches_nothing(monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(browser.importlib.util, "find_spec", lambda name: object())  # pretend camoufox is installed
+    async with BrowserFetcher(backend="camoufox", proxies=[], sleep=_nosleep) as b:
+        b.launch = fake.launch
+        with pytest.raises(BrowserUnavailable):
+            await b.resolve("housing", "Horamavu Agara", "rent")
+    assert fake.launched == []
 
 
 async def test_ensure_area_url_lets_a_block_through_and_respects_the_owners_table():

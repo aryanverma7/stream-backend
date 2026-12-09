@@ -307,6 +307,7 @@ class BrowserFetcher:
         if launch is None and importlib.util.find_spec(backend) is None:
             raise BrowserUnavailable(f"flats_browser is {backend} but it is not installed on this machine")
         self.launch = launch or BACKENDS[backend]
+        self.can_resolve = launch is not None or backend == "nodriver"  # only nodriver drives a home page
         self.proxies = proxy_list(config.get("flats_proxies", []) if proxies is None else proxies)
         self.mode = proxy_mode or config.get("flats_proxy_mode", "sticky")
         self.sleep = sleep
@@ -372,6 +373,8 @@ class BrowserFetcher:
         await self.sleep(random.uniform(*delay))
         async with self.lock:
             try:
+                if not self.can_resolve:
+                    raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
                 if self.session is None:
                     log.info("flats: starting browser via %s", where(self._proxy()))
                     self.session = await self.launch(self._proxy())
