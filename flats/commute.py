@@ -111,13 +111,18 @@ class Router:
             if self.spent[0] >= self.budget:
                 self.stopped = "budget"
                 return None
+            if not usage.allow("routes"):  # the owner's daily cap (flats_route_per_day), over every search
+                self.stopped = "daily"
+                return None
             self.spent[0] += 1
             url = ""
             try:
                 for attempt in (0, 1):
                     await self._pace()
-                    if not usage.allow("routes"):  # the owner's daily cap (flats_route_per_day), over every search
+                    if not usage.allow("routes"):  # the cap may fill while this one waited
                         self.stopped = "daily"
+                        if not attempt:
+                            self.spent[0] -= 1  # nothing was sent, so no budget spent
                         return None
                     usage.add("routes")  # every billed request, a retry after 429 included
                     url, req = self._request(a, b, slot)

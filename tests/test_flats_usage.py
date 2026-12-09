@@ -74,6 +74,7 @@ async def test_router_refuses_past_the_daily_cap_without_a_request():
             kept = await commute.route_all([r], [flat], offices, {"max_ttt_min": 90, "max_gap_min": 30}, errors)
         assert not m.requests
     assert kept == [] and r.stopped == "daily"
+    assert r.spent == [0]  # a refused route spends none of the per-search budget
     assert errors["commute"] == "daily route limit reached (Flat finder settings): 1 flats left out"
 
 
