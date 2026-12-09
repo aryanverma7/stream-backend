@@ -180,6 +180,7 @@ _ROWS = {
     "flats_searches_per_hour": (_FF, "number", "Searches per hour per person", "How many searches one signed-in person may start in an hour. You are not limited.", {"min": 1}),
     "flats_route_budget": (_FF, "number", "Route requests per search", "Most route requests one commute search may make; flats past it are left out and the result says how many. Each route request is a billed Google call; the default is 150.", {"min": 1, "max": 2500}),
     "flats_google_suggest_per_day": (_FF, "number", "Google type-ahead requests per day", "Most Google Places Autocomplete requests the area and office type-ahead may make in one day (local time), shared by everyone, when Photon is unreachable; each one is billed. Past it the boxes show no suggestions until tomorrow. The default 100 keeps the bill small. 0 turns the Google fallback off.", {"min": 0}),
+    "flats_route_per_day": (_FF, "number", "Route requests per day", "Most Google route requests all commute searches together may make in one day (local time); each one is billed. Past it, flats are left out of commute searches until tomorrow and the result says so. The default is 300. 0 turns commute search off.", {"min": 0}),
     "flats_others_routes_per_day": (_FF, "number", "Route requests per day for others", "Route requests everyone but you may spend on commute searches in one day, shared between them. 0 = only you can search by commute.", {"min": 0}),
     "flats_mem_max_members": (_FF, "number", "People per household", "Most people (owner included) in one flat-hunt household. Every member uses the owner's site sign-ins. At most 6.", {"min": 1, "max": 6}),
     "flats_browser": (_FF, "text", "Browser for blocked sites", "off: plain requests only. camoufox or nodriver: sources built for it (99acres and Housing.com) are fetched with that headless browser, which must be installed on this machine separately (it is not part of the normal install; if it is missing, searches run without it). Cached pages never start it.", {"choices": ["off", "camoufox", "nodriver"]}),
@@ -289,7 +290,7 @@ _RULES = {
         "roulette_vote_cost_increment", "roulette_shield_reserve_creds", "roulette_ability_reserve_creds",
         "roulette_pistol_round_max_creds", "roulette_pistol_reserved_creds", "spotify_request_cost",
         "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds",
-        "flats_others_routes_per_day", "flats_google_suggest_per_day")},
+        "flats_others_routes_per_day", "flats_google_suggest_per_day", "flats_route_per_day")},
     **{k: _INT1 for k in (
         "roulette_trigger_cost", "ocr_workers", "spotify_max_track_seconds", "spotify_queue_preview_count",
         "break_default_minutes", "flats_route_budget", "flats_searches_per_hour", "flats_mem_max_members", "bet_min_stake", "bet_max_stake", "bet_viewer_open_min_stake", "dare_cost")},

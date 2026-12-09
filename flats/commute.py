@@ -12,7 +12,7 @@ from time import monotonic
 
 from core.config import config
 from core.logger import get_logger
-from flats import nearby, store
+from flats import nearby, store, usage
 from flats.models import Listing, _is_num, km
 
 log = get_logger("flats")
@@ -74,7 +74,7 @@ class Router:
         self.sem = asyncio.Semaphore(CONCURRENCY)
         self.memo: dict[str, asyncio.Task] = {}
         self.next_at = 0.0  # monotonic time the next request may start
-        self.stopped: str | None = None  # "budget" | "429" | "key"
+        self.stopped: str | None = None  # "budget" | "daily" | "429" | "key"
 
     @property
     def calls(self) -> int:
@@ -116,6 +116,10 @@ class Router:
             try:
                 for attempt in (0, 1):
                     await self._pace()
+                    if not usage.allow("routes"):  # the owner's daily cap (flats_route_per_day), over every search
+                        self.stopped = "daily"
+                        return None
+                    usage.add("routes")  # every billed request, a retry after 429 included
                     url, req = self._request(a, b, slot)
                     async with req as r:
                         status = r.status
@@ -203,6 +207,7 @@ async def route_all(routers: list[Router], listings: list[Listing], offices: lis
     skipped = routed.count(False)
     why = list(dict.fromkeys(  # one line per reason, in provider order
         f"route limit of {r.budget} requests reached" if r.stopped == "budget"
+        else "daily route limit reached (Flat finder settings)" if r.stopped == "daily"
         else f"{NAMES[r.provider]} refused more requests (daily limit?)" if r.stopped == "429"
         else f"{NAMES[r.provider]} refused the key; check it in Settings" for r in routers if r.stopped))
     if skipped:

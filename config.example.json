@@ -176,6 +176,7 @@
   "google_routes_api_key": "",
   "flats_google_suggest_per_day": 100,
   "flats_route_budget": 150,
+  "flats_route_per_day": 300,
   "flats_open_login": false,
   "flats_searches_per_hour": 6,
   "flats_others_routes_per_day": 0,

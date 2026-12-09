@@ -18,7 +18,7 @@ from aiohttp import web
 from core import auth, db
 from core.config import config
 from core.logger import get_logger
-from flats import alerts, blocks, browser, commute, household, imports, search, store, suggest
+from flats import alerts, blocks, browser, commute, household, imports, search, store, suggest, usage
 from flats.models import AMENITIES, FURNISHING, IMPORTED, NEARBY, SCRAPED, TRAVEL_MODES, Query
 
 log = get_logger("flats")
@@ -288,7 +288,42 @@ async def admin_clear_wait(request):
     return web.json_response({"name": name, "wait_seconds": blocks.wait(f"source:{name}")})
 
 
+GOOGLE_NOTE = ("Counts requests this server sent, not Google's billing; "
+               "set a hard daily quota in Google Cloud Console too.")
+GOOGLE_MAX = 100000
+
+
+def _google_view() -> dict:
+    return {**{api: {"today": usage.today(api), "month": usage.month(api), "cap_day": usage.cap(api)}
+               for api in usage.APIS}, "note": GOOGLE_NOTE}
+
+
+async def admin_google(request):
+    if (no := _admin(request)) is not None:
+        return no
+    return web.json_response(_google_view())
+
+
+async def admin_google_put(request):
+    if (no := _admin(request)) is not None:
+        return no
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        body = None
+    vals = [body.get(k) if isinstance(body, dict) else None for k in ("routes_per_day", "places_per_day")]
+    if not all(type(v) is int and 0 <= v <= GOOGLE_MAX for v in vals):
+        return web.json_response({"error": f"send routes_per_day and places_per_day, whole numbers 0 to {GOOGLE_MAX}"},
+                                 status=400)
+    config.set(usage.CAP_KEYS["routes"], vals[0])
+    config.set(usage.CAP_KEYS["places"], vals[1])
+    config.save()
+    return web.json_response(_google_view())
+
+
 def register_routes(app: web.Application) -> None:
+    app.router.add_get("/api/flats/admin/google", admin_google)
+    app.router.add_put("/api/flats/admin/google", admin_google_put)
     app.router.add_get("/api/flats/admin/health", admin_health)
     app.router.add_post("/api/flats/admin/alerts/ack", admin_ack)
     app.router.add_delete("/api/flats/admin/alerts", admin_clear)
