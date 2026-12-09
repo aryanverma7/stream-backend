@@ -616,3 +616,6 @@ def test_the_city_must_show_in_the_suggestion():
     assert match_suggestion(texts, "Model Town", "Delhi") == 1 and match_suggestion(texts, "Model Town") == 0
     assert has_city("flats-in-horamavu-agara-bangalore", "Bengaluru") and not has_city("x-ludhiana", "Delhi")
     assert match_suggestion(["Horamavu Agara, Bengaluru"], "Horamavu Agara", "Bangalore") == 0
+    assert not has_city("Sector 1, Greater Noida", "Noida") and has_city("Sector 1, Noida", "Noida")
+    assert not has_city("Vashi, Navi Mumbai", "Mumbai") and has_city("Vashi, Navi Mumbai, Mumbai", "Mumbai")
+    assert match_suggestion(["Sector 1, Greater Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1

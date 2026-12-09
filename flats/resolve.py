@@ -104,9 +104,18 @@ def city_words(city: str) -> set[str]:
     return next((g for g in CITY_NAMES if c in g), {c}) if c else set()
 
 
+CITY_PREFIX = {"greater", "navi", "new", "north", "south", "east", "west", "old"}  # "Greater Noida" is not "Noida"
+
+
 def has_city(text: str, city: str) -> bool:
-    t = _norm(text)
-    return any(w in t for w in city_words(city))
+    """The city as a whole word, not as the end of another city's name."""
+    t = f" {_norm(text)} "
+    for w in city_words(city):
+        for m in re.finditer(f" {re.escape(w)} ", t):
+            prev = t[:m.start()].split()[-1:]
+            if not prev or prev[0] not in CITY_PREFIX:
+                return True
+    return False
 
 
 def match_suggestion(texts: list[str], area: str, city: str = "") -> int | None:
