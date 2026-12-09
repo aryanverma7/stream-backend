@@ -1,4 +1,4 @@
-"""Type-ahead: Photon answers are narrowed to Indian localities (areas) or any place (offices); failures are empty."""
+"""Type-ahead: Photon (then Geoapify) answers are narrowed to Indian localities (areas) or any place (offices); failures are empty."""
 import pytest
 
 from core import auth, db, server
@@ -29,59 +29,44 @@ async def test_short_or_bad_input_is_empty_without_a_call():
     assert await suggest.lookup("baner", "Pune", "nope") == []
 
 
+KEY = "sekret-geo-key-123"
+
+
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     suggest.cache.clear()
     monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
-    monkeypatch.setattr(suggest.search, "nominatim_wait", lambda max_wait=None: 0)
+    monkeypatch.setattr(config, "_data", {"geoapify_api_key": KEY})
 
 
-NOM = [
-    {"category": "place", "type": "suburb", "name": "Baner", "display_name": "Baner, Pune City, Pune, Maharashtra, 411045, India"},
-    {"category": "highway", "type": "residential", "name": "Baner Road", "display_name": "Baner Road, Baner, Pune, Maharashtra, India"},
-]
-BOUNDARIES = [
-    {"category": "boundary", "type": "administrative", "addresstype": "state", "name": "Maharashtra", "display_name": "Maharashtra, India"},
-    {"category": "boundary", "type": "postal_code", "addresstype": "postcode", "name": "411045", "display_name": "411045, Pune, Maharashtra, India"},
-    {"category": "boundary", "type": "administrative", "addresstype": "suburb", "name": "Aundh", "display_name": "Aundh, Pune, Maharashtra, India"},
+GEO = [
+    {"properties": {"result_type": "suburb", "name": "Baner", "formatted": "Baner, Pune City, Pune, Maharashtra, 411045, India"}},
+    {"properties": {"result_type": "street", "name": "Baner Road", "formatted": "Baner Road, Baner, Pune, Maharashtra, India"}},
+    {"properties": {"result_type": "state", "name": "Maharashtra", "formatted": "Maharashtra, India"}},
+    {"properties": {"result_type": "postcode", "name": "411045", "formatted": "411045, Pune, Maharashtra, India"}},
+    {"properties": {"result_type": "amenity", "name": "Cafe", "formatted": "Cafe, Baner, Pune, India"}},
 ]
 
 
-def test_nominatim_area_drops_states_and_postcodes():
-    assert suggest.pick_nominatim(BOUNDARIES, "area") == [{"value": "Aundh", "label": "Aundh, Pune, Maharashtra"}]
+def test_geoapify_area_keeps_localities_only():
+    assert suggest.pick_geoapify(GEO, "area") == [{"value": "Baner", "label": "Baner, Pune City, Pune"}]
 
 
-def test_nominatim_wait_does_not_claim_a_far_slot(monkeypatch):
-    monkeypatch.undo()  # the real limiter
-    clock = [100.0]
-    monkeypatch.setattr(suggest.search.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(suggest.search, "_last_geocode", 0.0)
-    assert suggest.search.nominatim_wait(max_wait=2) == 0
-    assert suggest.search.nominatim_wait(max_wait=2) == 1
-    assert suggest.search.nominatim_wait(max_wait=2) == 2
-    assert suggest.search.nominatim_wait(max_wait=2) is None  # 3 s out: refused, nothing claimed
-    assert suggest.search._last_geocode == 102.0
-    assert suggest.search.nominatim_wait() == 3  # geocoding still gets the next slot
+def test_geoapify_place_keeps_anything():
+    assert len(suggest.pick_geoapify(GEO, "place")) == 5
 
 
-@pytest.mark.asyncio
-async def test_busy_nominatim_gives_empty_without_asking_or_caching(monkeypatch):
-    monkeypatch.setattr(suggest.search, "nominatim_wait", lambda max_wait=None: None)
-    calls = []
-    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
-    assert len(calls) == 1 and "photon" in calls[0] and not suggest.cache
-
-
-def fake_session(calls, photon_ok=True, nominatim_ok=True):
-    """A session whose Photon/Nominatim answers can each fail; records every URL asked."""
+def fake_session(calls, photon_ok=True, geo_ok=True):
+    """A session whose Photon/Geoapify answers can each fail; records every URL asked. A failure's text holds
+    the URL, as aiohttp's does."""
     class R:
         def __init__(self, url): self.url = url
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
         def raise_for_status(self):
-            if not (photon_ok if "photon" in self.url else nominatim_ok):
-                raise TimeoutError()
-        async def text(self): return __import__("json").dumps({"features": F} if "photon" in self.url else NOM)
+            if not (photon_ok if "photon" in self.url else geo_ok):
+                raise TimeoutError(f"timed out: {self.url}")
+        async def text(self): return __import__("json").dumps({"features": F if "photon" in self.url else GEO})
 
     class S:
         async def __aenter__(self): return self
@@ -93,28 +78,35 @@ def fake_session(calls, photon_ok=True, nominatim_ok=True):
 
 
 @pytest.mark.asyncio
-async def test_photon_failure_falls_back_to_nominatim_and_skips_photon_for_ten_minutes():
+async def test_photon_failure_falls_back_to_geoapify_and_skips_photon_for_ten_minutes():
     calls = []
     got = await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False), now=1000)
     assert got == [{"value": "Baner", "label": "Baner, Pune City, Pune"}]
-    assert "photon" in calls[0] and "nominatim" in calls[1] and "format=jsonv2" in calls[1] and "countrycodes=in" in calls[1]
+    assert "photon" in calls[0] and calls[1].startswith(suggest.GEOAPIFY_URL + "?")
+    assert "filter=countrycode%3Ain" in calls[1] and "limit=8" in calls[1] and f"apiKey={KEY}" in calls[1]
     calls.clear()
     await suggest.lookup("Aundh", "Pune", "area", session=fake_session(calls), now=1000 + 599)
-    assert len(calls) == 1 and "nominatim" in calls[0]  # still in the skip window
+    assert len(calls) == 1 and "geoapify" in calls[0]  # still in the skip window
     calls.clear()
     got = await suggest.lookup("Wakad", "Pune", "area", session=fake_session(calls), now=1000 + 600)
     assert len(calls) == 1 and "photon" in calls[0] and got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}]
 
 
-def test_nominatim_place_keeps_anything():
-    assert [x["value"] for x in suggest.pick_nominatim(NOM, "place")] == ["Baner, Pune City, Pune", "Baner Road, Baner, Pune"]
+@pytest.mark.asyncio
+async def test_no_key_gives_empty_without_asking_or_caching():
+    config._data["geoapify_api_key"] = " "
+    calls = []
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
+    assert len(calls) == 1 and "photon" in calls[0] and not suggest.cache
 
 
 @pytest.mark.asyncio
-async def test_both_failing_is_empty_and_not_cached():
+async def test_both_failing_is_empty_uncached_and_key_never_logged(caplog):
     calls = []
-    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, False, False)) == []
+    with caplog.at_level("DEBUG"):
+        assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, False, False)) == []
     assert len(calls) == 2 and not suggest.cache
+    assert caplog.records and KEY not in caplog.text and "geoapify.com" not in caplog.text
 
 
 @pytest.mark.asyncio
