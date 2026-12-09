@@ -22,8 +22,10 @@ import asyncio
 import contextlib
 import importlib.util
 import json
+import os
 import random
 import re
+import shutil
 from urllib.parse import unquote, urlsplit
 
 from core.config import config
@@ -246,10 +248,22 @@ def enabled() -> bool:
     return config.get("flats_browser", "off") in BACKENDS
 
 
+CHROME_APP = "/Applications/Google Chrome.app"
+
+
+def chrome_found() -> bool:
+    """nodriver drives an installed Chrome; the same places scripts/install_browser.sh checks."""
+    return os.path.isdir(CHROME_APP) or any(shutil.which(n) for n in ("google-chrome", "google-chrome-stable"))
+
+
 def status() -> dict:
-    """What Scraper Health shows: the configured backend and whether its package is importable here (None = off)."""
+    """What Scraper Health shows: the configured backend and whether it can run here (None = off).
+    Installed = its package is importable, and for nodriver also Chrome is found."""
     mode = config.get("flats_browser", "off")
-    return {"mode": mode, "installed": importlib.util.find_spec(mode) is not None if mode in BACKENDS else None}
+    if mode not in BACKENDS:
+        return {"mode": mode, "installed": None}
+    ok = importlib.util.find_spec(mode) is not None and (mode != "nodriver" or chrome_found())
+    return {"mode": mode, "installed": ok}
 
 
 def usable() -> bool:
