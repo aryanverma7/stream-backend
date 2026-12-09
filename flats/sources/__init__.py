@@ -129,7 +129,8 @@ def link_mode(url: str) -> str | None:
 
 
 def area_url(source: str, city: str, area: str, params: dict, mode: str | None = None) -> str | None:
-    """The owner's URL for this city and area, with `params` added where it lacks them (its own values win).
+    """The owner's URL for this city and area, with `params` added where it lacks them (its own values win,
+    except page, which always comes from `params`).
     None when there is no entry, it fails area_url_ok, or it is a rent link for a buy search (or the reverse):
     the hub's guess is used then, so a page is never labelled with the wrong mode."""
     table = config.get("flats_area_urls") or {}
@@ -142,7 +143,8 @@ def area_url(source: str, city: str, area: str, params: dict, mode: str | None =
             if not area_url_ok(url, source) or (mode and link_mode(url) not in (None, mode)):
                 return None
             p = urlsplit(url.strip())
-            query = parse_qsl(p.query, keep_blank_values=True)
+            # the link's own page= is dropped: the hub pages it (page 1 passes no page, as its own URLs do)
+            query = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k != "page"]
             have = {k for k, _ in query}
             query += [(k, str(v)) for k, v in params.items() if k not in have]
             return urlunsplit((p.scheme, p.netloc, p.path, urlencode(query), ""))

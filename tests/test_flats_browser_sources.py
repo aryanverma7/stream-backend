@@ -189,6 +189,18 @@ def test_area_url_kind_must_match_the_search(monkeypatch):
         "https://housing.com/in/rent/bengaluru/horamavu-gid/"
 
 
+def test_area_url_own_page_is_replaced_by_the_hubs(monkeypatch):
+    acres = "https://www.99acres.com/search/property/rent/horamavu-bangalore?preference=R&page=2"
+    hous = "https://housing.com/in/rent/bengaluru/horamavu-gid/?page=2"
+    monkeypatch.setitem(config._data, "flats_area_urls", {"bangalore|horamavu": {"acres99": acres, "housing": hous}})
+    q = Query(mode="rent", city="Bangalore", areas=["Horamavu"])
+    assert housing.search_url(q, "Horamavu", 1) == "https://housing.com/in/rent/bengaluru/horamavu-gid/"
+    assert housing.search_url(q, "Horamavu", 3) == "https://housing.com/in/rent/bengaluru/horamavu-gid/?page=3"
+    u1, u3 = acres99.search_url(q, "Horamavu", 1), acres99.search_url(q, "Horamavu", 3)
+    assert "page=" not in u1 and "preference=R" in u1
+    assert u3.count("page=") == 1 and "page=3" in u3
+
+
 def test_housing_rent_card_urls_must_be_housing_https_and_odd_blocks_are_skipped():
     blocks = json.loads((FX / "housing_rent_ld.json").read_text())
     card = blocks[1]
