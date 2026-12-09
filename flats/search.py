@@ -181,9 +181,9 @@ def near_enough(l: Listing, need: list[str]) -> bool:
 
 def route_budget() -> int:
     try:
-        return max(1, int(config.get("flats_route_budget", 1200)))
+        return max(1, int(config.get("flats_route_budget", 150)))
     except (TypeError, ValueError):
-        return 1200
+        return 150
 
 
 def browser_fetcher():
