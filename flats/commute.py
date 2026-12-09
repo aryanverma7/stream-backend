@@ -74,7 +74,7 @@ class Router:
         self.sem = asyncio.Semaphore(CONCURRENCY)
         self.memo: dict[str, asyncio.Task] = {}
         self.next_at = 0.0  # monotonic time the next request may start
-        self.stopped: str | None = None  # "budget" | "daily" | "429" | "key"
+        self.stopped: str | None = None  # "budget" | "daily" | "monthly" | "stopped" | "429" | "key"
 
     @property
     def calls(self) -> int:
@@ -111,8 +111,8 @@ class Router:
             if self.spent[0] >= self.budget:
                 self.stopped = "budget"
                 return None
-            if not usage.allow("routes"):  # the owner's daily cap (flats_route_per_day), over every search
-                self.stopped = "daily"
+            if not usage.allow("routes"):  # stop switch, monthly spend limit or daily cap, over every search
+                self.stopped = usage.blocked("routes") or "daily"
                 return None
             self.spent[0] += 1
             url = ""
@@ -120,7 +120,7 @@ class Router:
                 for attempt in (0, 1):
                     await self._pace()
                     if not usage.allow("routes"):  # the cap may fill while this one waited
-                        self.stopped = "daily"
+                        self.stopped = usage.blocked("routes") or "daily"
                         if not attempt:
                             self.spent[0] -= 1  # nothing was sent, so no budget spent
                         return None
@@ -213,6 +213,8 @@ async def route_all(routers: list[Router], listings: list[Listing], offices: lis
     why = list(dict.fromkeys(  # one line per reason, in provider order
         f"route limit of {r.budget} requests reached" if r.stopped == "budget"
         else "daily route limit reached (Flat finder settings)" if r.stopped == "daily"
+        else "monthly Google spend limit reached (Flat finder settings)" if r.stopped == "monthly"
+        else "Google requests are switched off (Flat finder settings)" if r.stopped == "stopped"
         else f"{NAMES[r.provider]} refused more requests (daily limit?)" if r.stopped == "429"
         else f"{NAMES[r.provider]} refused the key; check it in Settings" for r in routers if r.stopped))
     if skipped:

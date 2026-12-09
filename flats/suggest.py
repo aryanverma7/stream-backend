@@ -89,13 +89,17 @@ async def _google(s, text: str, kind: str, api_key: str) -> list[dict]:
 
 def _google_allowed(now: float) -> bool:
     """Count one billed Google request against flats_google_suggest_per_day (local day, every user, kept in app.db).
-    False (no request) once the cap is reached or when it is 0."""
+    False (no request) once the cap is reached, when it is 0, past the monthly spend limit or with Google stopped."""
     global google_cap_logged
     if not usage.allow("places", now):
         day = time.strftime("%Y-%m-%d", time.localtime(now))
-        if usage.cap("places") > 0 and google_cap_logged != day:
+        why = usage.blocked("places", now)
+        if (why != "daily" or usage.cap("places") > 0) and google_cap_logged != day:
             google_cap_logged = day
-            log.info("flats: suggest Google daily cap (%d) reached, no fallback until tomorrow", usage.cap("places"))
+            if why == "daily":
+                log.info("flats: suggest Google daily cap (%d) reached, no fallback until tomorrow", usage.cap("places"))
+            else:
+                log.info("flats: suggest Google fallback refused (%s)", why)
         return False
     usage.add("places", now=now)
     return True

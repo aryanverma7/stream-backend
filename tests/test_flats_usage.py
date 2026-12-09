@@ -115,8 +115,12 @@ async def test_google_routes_are_admin_only(client):
     assert (await client.get("/api/flats/admin/google")).status in (401, 302)
     usage.add("routes", 7)
     body = await (await client.get("/api/flats/admin/google", headers=H("aryan"))).json()
-    assert body["routes"] == {"today": 7, "month": 7, "cap_day": 300}
-    assert body["places"] == {"today": 0, "month": 0, "cap_day": 100} and "Cloud Console" in body["note"]
+    assert body["routes"] == {"today": 7, "month": 7, "cap_day": 300, "month_free_left": 4993}
+    assert body["places"] == {"today": 0, "month": 0, "cap_day": 100, "month_free_left": 10000}
+    assert "Cloud Console" in body["note"] and "not Google's billing" in body["note"]
+    assert body["enabled"] is True and body["blocked"] == {"routes": None, "places": None}
+    assert body["spend"] == {"today_inr": 0, "month_inr": 0, "routes_month_inr": 0, "places_month_inr": 0,
+                             "month_limit_inr": 500}
 
 
 @pytest.mark.asyncio
@@ -139,3 +143,130 @@ async def test_google_put_saves_both_caps(client, monkeypatch):
     body = await r.json()
     assert r.status == 200 and body["routes"]["cap_day"] == 0 and body["places"]["cap_day"] == 100000
     assert saved[-1]["flats_route_per_day"] == 0 and saved[-1]["flats_google_suggest_per_day"] == 100000
+    assert len(saved) == 1 and "google_spend_limit_month_inr" not in saved[-1] and "flats_google_enabled" not in saved[-1]
+
+
+# 087-2: rupee estimate, monthly limit, stop switch, Discord.
+
+def _outbox():
+    return [tuple(r) for r in db.get().execute("SELECT recipient_role, dedupe_key, content FROM dm_outbox ORDER BY id")]
+
+
+def test_estimate_free_allowance_and_zero_price():
+    assert usage.estimate("routes", 5000) == 0 and usage.estimate("routes", 6000) == 880
+    assert usage.estimate("places", 12000) == 500
+    config._data["google_free_routes_per_month"] = 0
+    config._data["google_price_routes_per_1000_inr"] = 0
+    assert usage.estimate("routes", 9999) == 0
+
+
+def test_spend_view_today_vs_month():
+    config._data["google_free_routes_per_month"] = 1000
+    usage.add("routes", 1500, now=NOON - DAY)  # yesterday: 500 past the free 1000
+    usage.add("routes", 1000, now=NOON)
+    usage.add("places", 10500, now=NOON)
+    usage.add("routes", 9999, now=NOON - 30 * DAY)  # last month: not counted
+    s = usage.spend_view(NOON)
+    assert s["routes_month_inr"] == 1320 and s["places_month_inr"] == 125
+    assert s["today_inr"] == 880 + 125 and s["month_inr"] == 1445 and s["month_limit_inr"] == 500
+
+
+def test_blocked_precedence():
+    assert usage.blocked("routes", NOON) is None
+    config._data["flats_route_per_day"] = 1
+    usage.add("routes", now=NOON)
+    assert usage.blocked("routes", NOON) == "daily" and usage.blocked("places", NOON) is None
+    config._data["google_free_places_per_month"] = 0
+    usage.add("places", 2, now=NOON)  # Rs 0.50 of type-ahead
+    config._data["google_spend_limit_month_inr"] = 0.5
+    assert usage.blocked("routes", NOON) == "monthly" and usage.blocked("places", NOON) == "monthly"
+    config._data["google_spend_limit_month_inr"] = 0  # 0 = no limit
+    assert usage.blocked("places", NOON) is None
+    config._data["flats_google_enabled"] = False
+    assert usage.blocked("routes", NOON) == "stopped" and not usage.allow("places", NOON)
+
+
+def test_discord_once_per_day_per_api_and_never_for_stopped():
+    config._data["flats_route_per_day"] = 1
+    config._data["flats_google_suggest_per_day"] = 1
+    usage.add("routes", now=NOON)
+    usage.add("places", now=NOON)
+    for _ in range(3):
+        assert not usage.allow("routes", NOON) and not usage.allow("places", NOON)
+    rows = _outbox()
+    assert [r[:2] for r in rows] == [("streamer", "google_cap:routes:2026-12-09"),
+                                     ("streamer", "google_cap:places:2026-12-09")]
+    assert rows[0][2] == ("Flat finder: the daily Google routes limit (1) was reached. Estimated spend this month: "
+                          "Rs 0. Commute searches are paused until tomorrow.")
+    usage.add("routes", now=NOON + DAY)
+    assert not usage.allow("routes", NOON + DAY) and len(_outbox()) == 3  # a new day, a new DM
+    config._data["flats_google_enabled"] = False
+    assert not usage.allow("routes", NOON + 2 * DAY) and len(_outbox()) == 3
+
+
+def test_discord_once_per_month_for_the_spend_limit():
+    config._data["google_free_routes_per_month"] = 0
+    config._data["google_spend_limit_month_inr"] = 1
+    usage.add("routes", 2, now=NOON)  # Rs 1.76
+    assert not usage.allow("routes", NOON) and not usage.allow("places", NOON + DAY)
+    rows = _outbox()
+    assert [r[1] for r in rows] == ["google_spend:2026-12"] and "(Rs 2)" in rows[0][2] and "of Rs 1." in rows[0][2]
+
+
+def test_enqueue_failure_never_breaks_the_caller(monkeypatch):
+    config._data["flats_route_per_day"] = 0
+
+    def boom(*a, **k):
+        raise RuntimeError("outbox down")
+    monkeypatch.setattr(usage.notify_outbox, "enqueue", boom)
+    assert usage.allow("routes", NOON) is False
+
+
+@pytest.mark.asyncio
+async def test_stop_switch_refuses_routes_with_no_request():
+    config._data["flats_google_enabled"] = False
+    offices = [{"label": "Me", "lat": 12.95, "lon": 77.64}, {"label": "Her", "lat": 12.93, "lon": 77.68}]
+    flat = Listing(source="nobroker", id="1", url="https://x", mode="rent", price=30000, bhk=2, lat=12.94, lon=77.66)
+    with aioresponses() as m:
+        m.post(commute.GOOGLE_URL, payload={"routes": [{"duration": "1800s"}]}, repeat=True)
+
+        async def nosleep(_):
+            pass
+
+        async with Http(sleep=nosleep) as http:
+            r = commute.Router(http, "k", "car", 150, datetime(2026, 12, 9).date())
+            errors = {}
+            await commute.route_all([r], [flat], offices, {"max_ttt_min": 90, "max_gap_min": 30}, errors)
+        assert not m.requests
+    assert r.stopped == "stopped" and usage.today("routes") == 0
+    assert errors["commute"] == "Google requests are switched off (Flat finder settings): 1 flats left out"
+    assert not db.get().execute("SELECT name FROM sqlite_master WHERE name='dm_outbox'").fetchone()
+
+
+def test_stop_switch_refuses_places_with_no_count():
+    from flats import suggest
+    config._data["flats_google_enabled"] = False
+    assert suggest._google_allowed(NOON) is False and usage.today("places", NOON) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [{"month_limit_inr": -1}, {"month_limit_inr": 10000001}, {"month_limit_inr": "5"},
+                                 {"month_limit_inr": True}, {"enabled": 1}, {"enabled": "false"}])
+async def test_google_put_validates_optional_fields(client, bad):
+    r = await client.put("/api/flats/admin/google", json={"routes_per_day": 5, "places_per_day": 5, **bad},
+                         headers=H("aryan"))
+    assert r.status == 400 and "flats_route_per_day" not in config._data
+
+
+@pytest.mark.asyncio
+async def test_google_put_saves_limit_and_stop_switch(client, monkeypatch):
+    saved = []
+    monkeypatch.setattr(config, "save", lambda: saved.append(dict(config._data)))
+    r = await client.put("/api/flats/admin/google", json={"routes_per_day": 5, "places_per_day": 5,
+                                                          "month_limit_inr": 250.5, "enabled": False},
+                         headers=H("aryan"))
+    body = await r.json()
+    assert r.status == 200 and len(saved) == 1
+    assert saved[0]["google_spend_limit_month_inr"] == 250.5 and saved[0]["flats_google_enabled"] is False
+    assert body["enabled"] is False and body["spend"]["month_limit_inr"] == 250.5
+    assert body["blocked"] == {"routes": "stopped", "places": "stopped"}

@@ -288,14 +288,17 @@ async def admin_clear_wait(request):
     return web.json_response({"name": name, "wait_seconds": blocks.wait(f"source:{name}")})
 
 
-GOOGLE_NOTE = ("Counts requests this server sent, not Google's billing; "
+GOOGLE_NOTE = ("Estimates from this server's request counts, not Google's billing; "
                "set a hard daily quota in Google Cloud Console too.")
 GOOGLE_MAX = 100000
+GOOGLE_LIMIT_MAX = 10000000
 
 
 def _google_view() -> dict:
-    return {**{api: {"today": usage.today(api), "month": usage.month(api), "cap_day": usage.cap(api)}
-               for api in usage.APIS}, "note": GOOGLE_NOTE}
+    return {**{api: {"today": usage.today(api), "month": usage.month(api), "cap_day": usage.cap(api),
+                     "month_free_left": max(0, usage.free(api) - usage.month(api))} for api in usage.APIS},
+            "enabled": usage.enabled(), "spend": usage.spend_view(),
+            "blocked": {api: usage.blocked(api) for api in usage.APIS}, "note": GOOGLE_NOTE}
 
 
 async def admin_google(request):
@@ -311,12 +314,22 @@ async def admin_google_put(request):
         body = await request.json()
     except (ValueError, RecursionError):
         body = None
-    vals = [body.get(k) if isinstance(body, dict) else None for k in ("routes_per_day", "places_per_day")]
-    if not all(type(v) is int and 0 <= v <= GOOGLE_MAX for v in vals):
-        return web.json_response({"error": f"send routes_per_day and places_per_day, whole numbers 0 to {GOOGLE_MAX}"},
+    if not isinstance(body, dict):
+        body = {}
+    vals = [body.get(k) for k in ("routes_per_day", "places_per_day")]
+    limit, on = body.get("month_limit_inr"), body.get("enabled")
+    if not (all(type(v) is int and 0 <= v <= GOOGLE_MAX for v in vals)
+            and (limit is None or (type(limit) in (int, float) and 0 <= limit <= GOOGLE_LIMIT_MAX))
+            and (on is None or type(on) is bool)):
+        return web.json_response({"error": f"send routes_per_day and places_per_day, whole numbers 0 to {GOOGLE_MAX}; "
+                                           f"optional month_limit_inr 0 to {GOOGLE_LIMIT_MAX} and enabled true/false"},
                                  status=400)
     config.set(usage.CAP_KEYS["routes"], vals[0])
     config.set(usage.CAP_KEYS["places"], vals[1])
+    if limit is not None:
+        config.set(usage.LIMIT_KEY, limit)
+    if on is not None:
+        config.set(usage.ENABLED_KEY, on)
     config.save()
     return web.json_response(_google_view())
 
