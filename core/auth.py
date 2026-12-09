@@ -363,7 +363,7 @@ async def auth_middleware(request: web.Request, handler):
         # session should smoothly redirect into the login flow rather than
         # show a bare 401 - someone who just did the hidden gesture is
         # expecting to land somewhere, not read an error.
-        if any(path_matches(request.path, p) for p in ("/admin", "/editor", "/flats")):
+        if any(path_matches(request.path, p) for p in ("/admin", "/editor", "/flats", "/prep")):
             raise web.HTTPFound(f"/auth/login?{urlencode({'next': request.path_qs})}")
 
         # An /api/ caller gets JSON, because it is code that will call
