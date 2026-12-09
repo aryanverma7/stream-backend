@@ -6,6 +6,7 @@ the low end of its range, BHK and area unknown. A project from the XHR becomes o
 Each project's own page is never visited: a request per project for a BHK list is not worth it."""
 from __future__ import annotations
 
+import html as htmllib
 import json
 import re
 
@@ -67,8 +68,58 @@ def _per_sqft(x: dict) -> float | None:
     return to_int(x.get("price")) / area if area and to_int(x.get("price")) else None
 
 
+_RENT_URL = re.compile(r"housing\.com/rent/(\d+)-(?:(\d+)-sqft-)?(?:(\d+)-bhk-)?")
+
+
+def _https(v) -> str | None:
+    return v if isinstance(v, str) and v.startswith("https://") else None
+
+
+def _rent_ld(page: str, mode: str) -> list[Listing]:
+    """A rent search page's ld+json (seen 2026-12-09, Horamavu): one Product/Apartment block per card whose url is
+    /rent/<id>-<sqft>-sqft-<n>-bhk-apartment-on-rent-in-<locality>-bengaluru; ItemList/Breadcrumb/FAQ are skipped."""
+    from flats.imports import _ld_blocks, _types, _walk  # imports.py imports the sources: read lazily
+    out, seen = [], set()
+    for block in _ld_blocks(page):
+        try:
+            doc = json.loads(htmllib.unescape(block.strip()))
+        except ValueError:
+            continue
+        for x in _walk(doc):
+            m = _RENT_URL.search(str(x.get("url") or ""))
+            if not m or not _types(x) & {"Product", "Apartment"} or m.group(1) in seen:
+                continue
+            lid = m.group(1)
+            seen.add(lid)
+            offer = x.get("offers") if isinstance(x.get("offers"), dict) else {}
+            seller = next((s for s in offer.get("seller") or [] if isinstance(s, dict)), {}) \
+                if isinstance(offer.get("seller"), list) else offer.get("seller") if isinstance(offer.get("seller"), dict) else {}
+            geo = x.get("geo") if isinstance(x.get("geo"), dict) else {}
+            try:
+                lat, lon = float(geo["latitude"]), float(geo["longitude"])
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180) or lat == lon == 0:
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                lat = lon = None
+            name = str(seller.get("name") or "").strip()
+            seller_url = str(seller.get("url") or "")
+            out.append(Listing(
+                source=NAME, id=lid, mode=mode, url=str(x["url"]), title=str(x.get("name") or ""),
+                price=to_int(offer.get("price")), bhk=to_int(m.group(3)), builtup_sqft=to_int(m.group(2)),
+                locality=str(x.get("address") or "").split(",")[0].strip() or None, lat=lat, lon=lon,
+                images=list(dict.fromkeys(u for u in (_https(x.get("photo")), _https(x.get("image"))) if u)),
+                # never guess owner: only a RealEstateAgent seller is known to be an agent
+                posted_by="agent" if "RealEstateAgent" in _types(seller) else None,
+                description=f"Posted by {name}." if name else "",
+                site_ref={"listing_id": lid, "url": str(x["url"]),
+                          **({"seller_url": BASE + seller_url if seller_url.startswith("/") else seller_url}
+                             if seller_url else {})},
+            ))
+    return out
+
+
 def parse(page: str, mode: str) -> list[Listing]:
-    out = []
+    out = _rent_ld(page, mode)
     for x in _items(page):
         lid = str(x.get("listingId") or "")
         if not lid:
@@ -134,8 +185,7 @@ def search_url(q: Query, area: str, page: int) -> str:
 def _parse_page(url: str, mode: str):
     def read(body: str) -> list[Listing]:
         from flats.imports import read_ld_json  # imports.py imports the sources: read lazily
-        # ponytail: rent pages (/rent/flats-for-rent-in-...) were never seen; a shape this cannot read is an
-        # empty page (cached_page logs it), never an error
+        # a shape this cannot read is an empty page (cached_page logs it, never caches it), never an error
         try:
             return parse(body, mode) or read_ld_json(body, url, mode)
         except Exception as e:

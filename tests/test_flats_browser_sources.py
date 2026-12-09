@@ -174,6 +174,22 @@ def test_housing_real_ld_json_is_one_listing_per_project():
     assert housing._parse_page(url, "buy")(housing_ld_page(json.loads((FX / "housing_ld.json").read_text())[:1])) == []
 
 
+def test_housing_rent_page_is_one_listing_per_card():
+    blocks = json.loads((FX / "housing_rent_ld.json").read_text())
+    a, b = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(blocks))
+    assert (a.id, a.mode, a.price, a.bhk, a.builtup_sqft, a.locality, a.lat, a.lon, a.posted_by) == (
+        "21635204", "rent", 27000, 2, 1180, "Horamavu Agara", 13.040811, 77.654256, "agent")
+    assert a.title == "2 BHK Flat for rent in Horamavu" and a.description == "Posted by Ali."
+    assert a.images == ["https://is1-2.housingcdn.com/01c16c28/a1b2/v0/medium/2_bhk_apartment-for-rent-hennur.jpg"]
+    assert a.site_ref == {"listing_id": "21635204", "url": blocks[1]["url"],
+                          "seller_url": "https://housing.com/buy-property-by-ali-aid-51263400-in-bengaluru"}
+    # string @type, string price, bad geo, http photo dropped, a Person seller is not guessed to be an owner
+    assert (b.id, b.price, b.bhk, b.lat, b.lon, b.images, b.posted_by) == ("21700311", 14000, 1, None, None, [], None)
+    assert b.site_ref == {"listing_id": "21700311", "url": blocks[2]["url"]}
+    # only the ItemList, breadcrumbs and FAQ: nothing, so paging stops there
+    assert housing._parse_page(HOUSING_HA, "rent")(housing_ld_page([blocks[0], blocks[3], blocks[4]])) == []
+
+
 async def test_housing_ld_json_pages_until_an_empty_page():
     second = json.loads((FX / "housing_ld.json").read_text())
     for x in second[1:]:

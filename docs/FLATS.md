@@ -124,7 +124,9 @@ If the browser fetcher finds nothing on 99acres or Housing.com for an area you k
 hub's guessed address for that area is probably wrong. Open the area's search on the site in your
 own browser, copy the address bar, and add it in Settings > Flat finder > Area links, like
 `{"bangalore|horamavu-agara": {"acres99": "https://www.99acres.com/...", "housing": "https://housing.com/..."}}`.
-Housing.com rent pages are read on a best-effort basis (not yet checked against a real one).
+Housing.com rent pages are read from the page's own listing data, checked against one real page
+(Horamavu, 2026-12-09): each card gives its rent, BHK, size, map position, photo and the agent's name.
+Showing the owner's or agent's phone number for Housing is not built yet.
 
 ## Households, site sign-ins and owner contacts
 
@@ -258,10 +260,15 @@ price, seller[{name}]}`, `brand[{name}]`. Each becomes one Listing: id the `<id>
 (a higher `highPrice` goes in the description), `society_name`/`project_id` set, `posted_by` builder, `locality` the
 address's first comma part (so `search.locate` geocodes the project), builder/possession/sellers in the description,
 **no BHK and no area** (not on the page; each project's own page is never fetched for them), no `site_ref`. Paging
-is the same `?page=N` loop up to `max_pages`, stopping at the first empty page, which is never cached. **Rent pages
-(`/rent/flats-for-rent-in-...`) are unverified**: their ld+json (likely single listings, not projects) was never
-seen; whatever the generic reader finds is kept, and a page it cannot read is an empty result (logged), never an
-error. 99acres (`flats/sources/acres99.py`,
+is the same `?page=N` loop up to `max_pages`, stopping at the first empty page, which is never cached. **Rent pages** (`/rent/flats-for-rent-in-...`, verified
+from one real visible-window page, Horamavu, 2026-12-09, no XHR) are read by `housing._rent_ld` first: the ld+json
+list is an `ItemList` (links only) then one block per card (30 per page), `@type` `["Product","Apartment"]` (list or
+string), `url` `/rent/<id>-<sqft>-sqft-<n>-bhk-apartment-on-rent-in-<locality>-bengaluru`, `name`, `address` text,
+`photo`/`image`, `geo.latitude`/`longitude` as strings, `offers` `{price, seller[{@type, name, url}]}`. One Listing per
+block whose url matches: id/sqft/BHK from the url, rent `offers.price`, coords (bad values dropped), https images,
+`posted_by` agent only for a `RealEstateAgent` seller (never guessed owner), seller name in the description, locality
+the address's first part, `site_ref {listing_id, url, seller_url}` for a later contact reveal (not built).
+ItemList/Breadcrumb/FAQ blocks are skipped; a page with no card is empty, never cached, and ends paging. 99acres (`flats/sources/acres99.py`,
 `search/property/{buy|rent}/{area}-{city}?preference=S|R&res_com=R&bedroom_num&budget_min&budget_max&page`) reads
 `__initialData__` when present, else the cards (`id="tuple_srp_`, id from `data-custominfo` JSON, one Listing per
 `configs__ccl1`/`ccl2` config, `<id>-<bhk>`). Both fill `site_ref` (imports never do) and stop paging at an empty page
