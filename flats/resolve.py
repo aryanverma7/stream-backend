@@ -193,13 +193,14 @@ async def resolve(browser, site: str, area: str, mode: str) -> str:
     """Open the site's home page in a new tab, choose Rent/Buy, type the area, click the suggestion that names it
     and return the URL the site moves to. Raises LookupError when a step finds nothing; cookies are never read."""
     from nodriver import cdp
-    from flats.browser import TIMEZONE
+    from flats.browser import TIMEZONE, check
 
     tab = await browser.get("about:blank", new_tab=True)
     try:
         await tab.send(cdp.emulation.set_timezone_override(TIMEZONE))
         await tab.get(HOME[site])
         await tab.sleep(4)
+        check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
         if await tab.evaluate(TAB_JS % json.dumps(mode)):
             await (await tab.select("[data-hub-probe-tab]")).click()
             await tab.sleep(1)

@@ -370,11 +370,11 @@ class BrowserFetcher:
 
     async def resolve(self, site: str, area: str, mode: str, delay: tuple[float, float] = (2.0, 4.0)) -> str:
         """The site's own results URL for the area, found through its home-page search box (nodriver only)."""
+        if not self.can_resolve:
+            raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
         await self.sleep(random.uniform(*delay))
         async with self.lock:
             try:
-                if not self.can_resolve:
-                    raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
                 if self.session is None:
                     log.info("flats: starting browser via %s", where(self._proxy()))
                     self.session = await self.launch(self._proxy())
