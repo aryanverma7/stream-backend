@@ -33,13 +33,43 @@ async def test_short_or_bad_input_is_empty_without_a_call():
 def _fresh(monkeypatch):
     suggest.cache.clear()
     monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
-    monkeypatch.setattr(suggest.search, "nominatim_wait", lambda: 0)
+    monkeypatch.setattr(suggest.search, "nominatim_wait", lambda max_wait=None: 0)
 
 
 NOM = [
     {"category": "place", "type": "suburb", "name": "Baner", "display_name": "Baner, Pune City, Pune, Maharashtra, 411045, India"},
     {"category": "highway", "type": "residential", "name": "Baner Road", "display_name": "Baner Road, Baner, Pune, Maharashtra, India"},
 ]
+BOUNDARIES = [
+    {"category": "boundary", "type": "administrative", "addresstype": "state", "name": "Maharashtra", "display_name": "Maharashtra, India"},
+    {"category": "boundary", "type": "postal_code", "addresstype": "postcode", "name": "411045", "display_name": "411045, Pune, Maharashtra, India"},
+    {"category": "boundary", "type": "administrative", "addresstype": "suburb", "name": "Aundh", "display_name": "Aundh, Pune, Maharashtra, India"},
+]
+
+
+def test_nominatim_area_drops_states_and_postcodes():
+    assert suggest.pick_nominatim(BOUNDARIES, "area") == [{"value": "Aundh", "label": "Aundh, Pune, Maharashtra"}]
+
+
+def test_nominatim_wait_does_not_claim_a_far_slot(monkeypatch):
+    monkeypatch.undo()  # the real limiter
+    clock = [100.0]
+    monkeypatch.setattr(suggest.search.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(suggest.search, "_last_geocode", 0.0)
+    assert suggest.search.nominatim_wait(max_wait=2) == 0
+    assert suggest.search.nominatim_wait(max_wait=2) == 1
+    assert suggest.search.nominatim_wait(max_wait=2) == 2
+    assert suggest.search.nominatim_wait(max_wait=2) is None  # 3 s out: refused, nothing claimed
+    assert suggest.search._last_geocode == 102.0
+    assert suggest.search.nominatim_wait() == 3  # geocoding still gets the next slot
+
+
+@pytest.mark.asyncio
+async def test_busy_nominatim_gives_empty_without_asking_or_caching(monkeypatch):
+    monkeypatch.setattr(suggest.search, "nominatim_wait", lambda max_wait=None: None)
+    calls = []
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
+    assert len(calls) == 1 and "photon" in calls[0] and not suggest.cache
 
 
 def fake_session(calls, photon_ok=True, nominatim_ok=True):

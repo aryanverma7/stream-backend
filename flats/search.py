@@ -23,10 +23,13 @@ _last_geocode = 0.0  # Nominatim's rule is at most 1 request per second
 NOMINATIM_HEADERS = {"User-Agent": "flat-finder (personal)"}  # Nominatim wants a descriptive User-Agent
 
 
-def nominatim_wait() -> float:
-    """Claim the next Nominatim slot (shared by geocoding and type-ahead); seconds to wait before asking."""
+def nominatim_wait(max_wait: float | None = None) -> float | None:
+    """Claim the next Nominatim slot (shared by geocoding and type-ahead); seconds to wait before asking.
+    With max_wait, a slot further out than that is not claimed and None comes back."""
     global _last_geocode
     wait = max(1.0 - (time.monotonic() - _last_geocode), 0)
+    if max_wait is not None and wait > max_wait:
+        return None
     _last_geocode = time.monotonic() + wait
     return wait
 
