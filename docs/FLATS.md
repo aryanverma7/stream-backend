@@ -90,8 +90,8 @@ localities between them, searches those (and any areas you gave), and keeps flat
 of you have a short commute of about the same length. Defaults: at most 60 minutes each, at
 most 10 minutes apart, by car (or motorcycle).
 
-Each person's time is the average of the drive in (leaving 09:00 and 10:00) and the drive back
-(leaving 16:30 and 17:30) on the coming Wednesday, with typical traffic for those hours from
+Each person's time is the average of the drive in (leaving 09:30) and the drive back
+(leaving 16:30) on the coming Wednesday, with typical traffic for those hours from
 Google.
 Flats are sorted by the longer of the two commutes. A commute search takes a few minutes.
 
@@ -266,8 +266,8 @@ stored; society lookups capped at 40 uncached ones per search (a cached position
 inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` (provider
 Google Routes, `POST
 routes.googleapis.com/directions/v2:computeRoutes`, `X-Goog-Api-Key` + `X-Goog-FieldMask: routes.duration`,
-`TRAFFIC_AWARE_OPTIMAL`, RFC3339 `departureTime`, `DRIVE`/`TWO_WHEELER`, 10/s), next Wednesday (IST), 4 calls per
-person per flat, cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
+`TRAFFIC_AWARE_OPTIMAL`, RFC3339 `departureTime`, `DRIVE`/`TWO_WHEELER`, 10/s), next Wednesday (IST), 2 calls per
+person per flat (login 09:30, logout 16:30), cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
 travel mode; straight-line prefilter, at most 4 concurrent, one shared per-search cap
 `flats_route_budget` (default 150); a 429 gets one retry after 2 s, a second 429 or a 401/403 stops it. Each person in
 `commute.people` has `by_provider {google}` (an object, so the page can show more providers later) and top-level

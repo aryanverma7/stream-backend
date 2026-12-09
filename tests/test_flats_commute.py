@@ -162,8 +162,8 @@ async def test_a_blocked_nominatim_stops_society_lookups_for_the_search(monkeypa
 def test_next_wednesday():
     ist = commute.IST
     assert str(commute.next_wednesday(datetime(2026, 12, 7, 15, 0, tzinfo=ist))) == "2026-12-09"   # Monday
-    assert str(commute.next_wednesday(datetime(2026, 12, 9, 8, 59, tzinfo=ist))) == "2026-12-09"   # Wed, early
-    assert str(commute.next_wednesday(datetime(2026, 12, 9, 9, 0, tzinfo=ist))) == "2026-12-16"
+    assert str(commute.next_wednesday(datetime(2026, 12, 9, 9, 29, tzinfo=ist))) == "2026-12-09"   # Wed, early
+    assert str(commute.next_wednesday(datetime(2026, 12, 9, 9, 30, tzinfo=ist))) == "2026-12-16"
     assert str(commute.next_wednesday(datetime(2026, 12, 9, 17, 30, tzinfo=ist))) == "2026-12-16"  # Wed, late
     assert str(commute.next_wednesday(datetime(2026, 12, 10, 1, 0, tzinfo=ist))) == "2026-12-16"   # Thursday
     # 22:00 UTC Tuesday is already 03:30 Wednesday in Bangalore
@@ -185,8 +185,7 @@ class FakeRouter:
 
 
 def _times(lat, login, logout):
-    return {(lat, "wed0900"): login[0] * 60, (lat, "wed1000"): login[1] * 60,
-            (lat, "wed1630"): logout[0] * 60, (lat, "wed1730"): logout[1] * 60}
+    return {(lat, "wed0930"): login * 60, (lat, "wed1630"): logout * 60}
 
 
 OFFICES = [{"label": "Me", "lat": 12.0, "lon": 77.0}, {"label": "Her", "lat": 12.0, "lon": 77.0}]
@@ -194,8 +193,8 @@ C = {"max_ttt_min": 60, "max_gap_min": 15}
 
 
 @pytest.mark.asyncio
-async def test_ttt_is_the_average_of_two_login_and_two_logout_slots():
-    r = FakeRouter(_times(1.0, (30, 40), (50, 60)))
+async def test_ttt_is_the_average_of_one_login_and_one_logout_reading():
+    r = FakeRouter(_times(1.0, 35, 55))
     assert await commute.person(r, (1.0, 0), (0, 0)) == (35, 55)
     s = commute.summary(["Me", "Her"], [{"google": (35, 55)}, {"google": (20, 30)}])
     tt = {"login_min": 35, "logout_min": 55, "ttt_min": 45}
@@ -208,7 +207,7 @@ async def test_ttt_is_the_average_of_two_login_and_two_logout_slots():
 @pytest.mark.asyncio
 async def test_route_all_keeps_short_and_equal_commutes():
     # both offices share coordinates here, so each flat's two people get the same times
-    table = {**_times(11.0, (40, 40), (40, 40)), **_times(12.0, (70, 70), (70, 70))}
+    table = {**_times(11.0, 40, 40), **_times(12.0, 70, 70)}
     r = FakeRouter(table)
     ok, slow, unrouted = L(id="a", lat=11.0), L(id="b", lat=12.0), L(id="c", lat=13.0)
     errors = {}
@@ -219,7 +218,7 @@ async def test_route_all_keeps_short_and_equal_commutes():
 
 @pytest.mark.asyncio
 async def test_a_stop_after_every_flat_routed_is_no_error():
-    r = FakeRouter(_times(11.0, (40, 40), (40, 40)))
+    r = FakeRouter(_times(11.0, 40, 40))
     r.stopped, r.budget = "budget", 8
     errors = {}
     assert len(await commute.route_all([r], [L(lat=11.0)], OFFICES, C, errors)) == 1
@@ -228,7 +227,7 @@ async def test_a_stop_after_every_flat_routed_is_no_error():
 
 @pytest.mark.asyncio
 async def test_a_stop_that_leaves_flats_unrouted_says_how_many():
-    r = FakeRouter(_times(11.0, (40, 40), (40, 40)))
+    r = FakeRouter(_times(11.0, 40, 40))
     r.stopped, r.budget = "budget", 8
     errors = {}
     await commute.route_all([r], [L(id="a", lat=11.0), L(id="b", lat=13.0)], OFFICES, C, errors)
@@ -278,13 +277,13 @@ async def test_router_shares_keys_between_nearby_flats_and_caches_them():
         async with Http(sleep=_nosleep) as http:
             r = commute.Router(http, "k3y", "car", 1200, datetime(2026, 12, 9).date())
             kept = await commute.route_all([r], [a, b], offices, C, {})
-            assert len(kept) == 2 and calls(m) == 8 and r.calls == 8
+            assert len(kept) == 2 and calls(m) == 4 and r.calls == 4  # 2 people x (login + logout)
             body = next(iter(m.requests.values()))[0].kwargs["json"]
             assert body["travelMode"] == "DRIVE" and body["departureTime"].startswith("2026-12-09T")
             r2 = commute.Router(http, "k3y", "car", 1200, datetime(2026, 12, 9).date())
             await commute.route_all([r2], [L(id="c", lat=12.9402, lon=77.66)], offices, C, {})
-        assert calls(m) == 8 and r2.calls == 0  # all from flat_routes
-    assert store.cache_get("flat_routes", f"google|{commute.point((12.9401, 77.6601))}|12.950,77.640|wed0900|car") == 1800
+        assert calls(m) == 4 and r2.calls == 0  # all from flat_routes
+    assert store.cache_get("flat_routes", f"google|{commute.point((12.9401, 77.6601))}|12.950,77.640|wed0930|car") == 1800
 
 
 @pytest.mark.asyncio
@@ -294,11 +293,11 @@ async def test_budget_cap_stops_routing_and_says_how_many_were_skipped():
     with aioresponses() as m:
         m.post(GOOG, payload=ROUTE, repeat=True)
         async with Http(sleep=_nosleep) as http:
-            r = commute.Router(http, "k", "car", 8, datetime(2026, 12, 9).date())
+            r = commute.Router(http, "k", "car", 4, datetime(2026, 12, 9).date())
             errors = {}
             kept = await commute.route_all([r], ls, offices, C, errors)
-    assert calls(m) == 8 and kept == [ls[0]]
-    assert errors["commute"] == "route limit of 8 requests reached: 2 flats left out"
+    assert calls(m) == 4 and kept == [ls[0]]
+    assert errors["commute"] == "route limit of 4 requests reached: 2 flats left out"
 
 
 @pytest.mark.asyncio
@@ -329,7 +328,7 @@ async def test_router_paces_to_ten_a_second_and_retries_a_429_once(monkeypatch):
         m.post(GOOG, payload=ROUTE, repeat=True)
         async with Http(sleep=sleep) as http:
             r = commute.Router(http, "k", "car", 1200, datetime(2026, 12, 9).date())
-            got = [await r.seconds((12.95, 77.60 + i * 0.01), (12.93, 77.68), "wed0900") for i in range(4)]
+            got = [await r.seconds((12.95, 77.60 + i * 0.01), (12.93, 77.68), "wed0930") for i in range(4)]
     assert got == [1800] * 4 and r.stopped is None and calls(m) == 5
     # the 2 s backoff already spaces the retry; each later request waits its tenth of a second
     assert slept == pytest.approx([commute.RETRY_429_SECONDS, 0.1, 0.1, 0.1])
@@ -391,7 +390,7 @@ async def test_the_google_key_never_reaches_the_log(caplog):
         async with Http(sleep=_nosleep) as http:
             r = commute.Router(http, secret, "car", 1200, DAY, "google")
             for lon in (77.60, 77.62, 77.64):
-                assert await r.seconds((12.95, lon), (12.93, 77.68), "wed0900") is None
+                assert await r.seconds((12.95, lon), (12.93, 77.68), "wed0930") is None
     assert caplog.records and secret not in caplog.text
     assert "Google route failed: ClientConnectionError from " + commute.GOOGLE_URL in caplog.text
 

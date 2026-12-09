@@ -89,8 +89,8 @@ async def test_router_counts_every_billed_request():
 
         async with Http(sleep=nosleep) as http:
             r = commute.Router(http, "k", "car", 150, datetime(2026, 12, 9).date())
-            assert await r.seconds((12.95, 77.60), (12.93, 77.68), "wed0900") == 60
-            assert await r.seconds((12.95, 77.60), (12.93, 77.68), "wed0900") == 60  # memo, no request
+            assert await r.seconds((12.95, 77.60), (12.93, 77.68), "wed0930") == 60
+            assert await r.seconds((12.95, 77.60), (12.93, 77.68), "wed0930") == 60  # memo, no request
     assert usage.today("routes") == 2  # the 429 and its retry
 
 
