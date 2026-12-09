@@ -444,6 +444,9 @@ def test_resolve_probe_helpers():
            '<li>Hormavu <ul><li>inner</li></ul> tail</li><div role="option">KR Puram</div></ul>')
     texts = probe.suggestion_texts(box)
     assert texts == ["Horamavu Agara, Bangalore", "Horamavu, Bengaluru", "Hormavu inner tail", "inner", "KR Puram"]
+    # the box itself is never an item, like box.querySelectorAll in MARK_OPTION_JS (descendants only)
+    assert probe.suggestion_texts('<div role="option">KR Puram<span role="option">A</span><li>B</li></div>') == ["A", "B"]
+    assert probe.suggestion_texts('<li role="option">KR Puram</li>') == []
     assert probe.match_suggestion(texts, "horamavu-agara") == 0
     assert probe.match_suggestion(texts, "kr-puram") == 4
     assert probe.match_suggestion(texts, "Whitefield") is None and probe.match_suggestion(texts, "") is None

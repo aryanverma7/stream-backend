@@ -70,16 +70,21 @@ def pick_input(inputs: list[dict]) -> tuple[int | None, str]:
 
 
 def suggestion_texts(html: str) -> list[str]:
-    """Text of every <li> and role=option element, in document order (querySelectorAll('li,[role=option]') order)."""
+    """Text of every <li> and role=option element inside the box's outerHTML, in document order. The box (the first
+    element) itself never counts, matching MARK_OPTION_JS's box.querySelectorAll('li,[role=option]'), which searches
+    descendants only, so index i here is the element the probe clicks."""
     items: list[list[str]] = []
     open_: list[list] = []  # [item index, tag, depth of that tag]
+    root = [True]
 
     class P(HTMLParser):
         def handle_starttag(self, tag, attrs):
             for o in open_:
                 if o[1] == tag:
                     o[2] += 1
-            if tag == "li" or dict(attrs).get("role") == "option":
+            if root[0]:
+                root[0] = False
+            elif tag == "li" or dict(attrs).get("role") == "option":
                 items.append([])
                 open_.append([len(items) - 1, tag, 0])
 
