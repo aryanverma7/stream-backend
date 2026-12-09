@@ -206,7 +206,7 @@ class _Nodriver:
         self.browser = browser
 
     @classmethod
-    async def launch(cls, proxy):
+    async def launch(cls, proxy, headless: bool | None = None):
         try:
             import nodriver
         except ImportError:
@@ -216,7 +216,9 @@ class _Nodriver:
         # ponytail: Chrome takes no proxy geo; en-IN fits Indian exit IPs only. camoufox if that matters.
         # Chrome keeps its own user agent: a forced one would disagree with its version and platform.
         args = [f"--lang={LOCALE}"] + ([f"--proxy-server={_split(proxy)['server']}"] if proxy else [])
-        return cls(await nodriver.start(headless=True, browser_args=args))
+        if headless is None:
+            headless = bool(config.get("flats_browser_headless", True))
+        return cls(await nodriver.start(headless=headless, browser_args=args))
 
     async def fetch(self, url, headers):  # nodriver exposes no status code: check() reads the page
         ids, tab = [], None
