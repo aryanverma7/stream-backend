@@ -124,6 +124,8 @@ If the browser fetcher finds nothing on 99acres or Housing.com for an area you k
 hub's guessed address for that area is probably wrong. Open the area's search on the site in your
 own browser, copy the address bar, and add it in Settings > Flat finder > Area links, like
 `{"bangalore|horamavu-agara": {"acres99": "https://www.99acres.com/...", "housing": "https://housing.com/..."}}`.
+A link is used only for its own kind of search: a rent link is skipped on a buy search (and the
+reverse), and the hub's guess is used there instead.
 Housing.com rent pages are read from the page's own listing data, checked against one real page
 (Horamavu, 2026-12-09): each card gives its rent, BHK, size, map position, photo and the agent's name.
 Showing the owner's or agent's phone number for Housing is not built yet.
@@ -240,7 +242,8 @@ areas (99acres needs `city=`/`locality=` ids, e.g. Horamavu Agara is
 `/search/property/rent/horamavu-agara-bangalore?city=22&locality=11330&preference=R&res_com=R`; Housing's rent pages
 are `/rent/flats-for-rent-in-<area>-<place>-bengaluru-<id>`), so `sources.area_url` is used instead of the guess when
 an entry exists: the hub's own query keys (`page` > 1; for 99acres also `preference`, `res_com`, `bedroom_num`,
-`budget_min`, `budget_max`) are added only where the link lacks them, the link's own values win. Only `https` with
+`budget_min`, `budget_max`) are added only where the link lacks them, the link's own values win. A link whose kind disagrees with `q.mode` (`sources.link_mode`: 99acres `preference=R|S` first, else a `rent`/`buy`
+path segment; a link saying neither is used) is skipped and the guess used, so a buy search never gets rent pages. Only `https` with
 netloc exactly `www.99acres.com` / `housing.com` (no user, password or port) is accepted, at save
 (`sources.check_area_urls`) and again at use (an entry failing it falls back to the guess). The browser itself may
 still follow a site's own redirect. Given plain `Http` they raise

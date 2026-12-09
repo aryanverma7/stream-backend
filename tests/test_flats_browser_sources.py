@@ -55,9 +55,11 @@ def test_owner_area_urls_win_over_the_guess(monkeypatch):
         "bengaluru|Horamavu Agara": {"acres99": ACRES_HA, "housing": HOUSING_HA}})
     q = Query(mode="rent", city="Bangalore", areas=["Horamavu Agara"], bhk=[2], price_max=40000)
     assert acres99.search_url(q, "horamavu agara", 1) == ACRES_HA + "&bedroom_num=2&budget_max=40000"
-    # the link's own preference wins over the hub's (a buy search keeps the owner's R)
+    # a rent link is never used for a buy search: the guess, labelled buy, is used instead
     b = Query(mode="buy", city="Bengaluru", areas=["Horamavu Agara"])
-    assert acres99.search_url(b, "Horamavu Agara", 2) == ACRES_HA + "&page=2"
+    assert "preference=S" in acres99.search_url(b, "Horamavu Agara", 2)
+    assert "locality=" not in acres99.search_url(b, "Horamavu Agara", 2)
+    assert housing.search_url(b, "Horamavu Agara", 1) == "https://housing.com/in/buy/bengaluru/horamavu-agara-gid/"
     assert housing.search_url(q, "Horamavu Agara", 1) == HOUSING_HA
     assert housing.search_url(q, "Horamavu Agara", 3) == HOUSING_HA + "?page=3"
     # another area, or another city, keeps the guess
@@ -172,6 +174,35 @@ def test_housing_real_ld_json_is_one_listing_per_project():
     one = json.loads((FX / "housing_ld.json").read_text())[1] | {"@type": "ApartmentComplex"}
     assert [l.id for l in housing._parse_page(url, "buy")(housing_ld_page(one))] == ["327771"]
     assert housing._parse_page(url, "buy")(housing_ld_page(json.loads((FX / "housing_ld.json").read_text())[:1])) == []
+
+
+def test_area_url_kind_must_match_the_search(monkeypatch):
+    from flats.sources import link_mode
+    assert [link_mode(u) for u in (ACRES_HA, HOUSING_HA, "https://www.99acres.com/search/property/buy/x?preference=S",
+                                   "https://www.99acres.com/search/property/rent/x?preference=S",
+                                   "https://housing.com/in/buy/bengaluru/x-gid/", "https://housing.com/page/1")] == [
+        "rent", "rent", "buy", "buy", "buy", None]
+    buy_link = "https://housing.com/in/buy/bengaluru/horamavu-gid/"
+    monkeypatch.setitem(config._data, "flats_area_urls", {"bangalore|horamavu": {"housing": buy_link}})
+    assert housing.search_url(Query(mode="buy", city="Bangalore", areas=["Horamavu"]), "Horamavu", 1) == buy_link
+    assert housing.search_url(Query(mode="rent", city="Bangalore", areas=["Horamavu"]), "Horamavu", 1) == \
+        "https://housing.com/in/rent/bengaluru/horamavu-gid/"
+
+
+def test_housing_rent_card_urls_must_be_housing_https_and_odd_blocks_are_skipped():
+    blocks = json.loads((FX / "housing_rent_ld.json").read_text())
+    card = blocks[1]
+    bad_url = card | {"url": "javascript:alert(1)//housing.com/rent/1-500-sqft-1-bhk-x"}
+    http_url = card | {"url": "http://housing.com/rent/2-500-sqft-1-bhk-x"}
+    off_seller = card | {"url": "https://housing.com/rent/3-x", "offers": card["offers"] | {
+        "seller": [{"@type": "RealEstateAgent", "name": "X", "url": "//evil.example/a"}]}}
+    js_seller = card | {"url": "https://housing.com/rent/4-x", "offers": card["offers"] | {
+        "seller": [{"@type": "RealEstateAgent", "url": "javascript:alert(1)"}]}}
+    odd = card | {"@type": {"weird": 1}, "url": "https://housing.com/rent/5-x"}
+    ls = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page([bad_url, http_url, off_seller, odd, js_seller, card]))
+    assert [l.id for l in ls] == ["3", "4", "21635204"]
+    assert "seller_url" not in ls[0].site_ref and "seller_url" not in ls[1].site_ref
+    assert ls[2].site_ref["seller_url"].startswith("https://housing.com/")
 
 
 def test_housing_rent_page_is_one_listing_per_card():

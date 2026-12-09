@@ -195,7 +195,7 @@ def search_url(q: Query, area: str, page: int) -> str:
         params["budget_max"] = q.price_max
     if page > 1:
         params["page"] = page
-    return area_url(NAME, q.city, area, params) or \
+    return area_url(NAME, q.city, area, params, q.mode) or \
         f"{BASE}search/property/{kind}/{slug(area)}-{slug(q.city)}?" + urlencode(params)
 
 
