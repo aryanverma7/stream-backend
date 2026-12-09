@@ -1,8 +1,9 @@
 """Type-ahead for the flat finder's area and office boxes: Photon (photon.komoot.io, OpenStreetMap, built for
 search-as-you-type; Nominatim's policy forbids that), India only. Answers are cached a day in memory; any
 failure is an empty list, so the box stays a plain text box. When Photon fails (the Mac Mini cannot reach it),
-Geoapify autocomplete answers instead (config geoapify_api_key; empty = no fallback) and Photon is skipped for
-10 minutes. Geoapify's key travels in the URL, so neither URL nor exception text is ever logged."""
+Google Places Autocomplete (New) answers instead with config google_routes_api_key (needs Places API (New) on that
+key's project; empty = no fallback) and Photon is skipped for 10 minutes. The key travels only in the
+X-Goog-Api-Key header, never in a URL; failures log only the exception type, never a body, header or message."""
 from __future__ import annotations
 
 import json
@@ -16,11 +17,12 @@ from core.logger import get_logger
 
 log = get_logger("flats")
 URL = "https://photon.komoot.io/api/"
-GEOAPIFY_URL = "https://api.geoapify.com/v1/geocode/autocomplete"
-GEOAPIFY_AREA_KINDS = {"suburb", "district", "city", "locality", "town", "village", "neighbourhood", "quarter"}
+GOOGLE_URL = "https://places.googleapis.com/v1/places:autocomplete"
+GOOGLE_FIELD_MASK = "suggestions.placePrediction.text.text,suggestions.placePrediction.placeId"
+GOOGLE_AREA_TYPES = ["sublocality", "neighborhood", "locality"]
 PHOTON_SKIP_SECONDS = 600
 PHOTON_HEADERS = {"User-Agent": "flat-finder (personal)"}
-photon_skip_until = 0.0  # after a Photon failure, go straight to Geoapify until then
+photon_skip_until = 0.0  # after a Photon failure, go straight to Google until then
 INDIA_BBOX = "68,6,98,36"
 AREA_KINDS = {"suburb", "neighbourhood", "quarter", "city_district", "locality", "village", "town", "city", "hamlet"}
 TTL = 86400
@@ -52,20 +54,18 @@ def pick(features: list, kind: str) -> list[dict]:
     return out[:6]
 
 
-def pick_geoapify(features: list, kind: str) -> list[dict]:
-    """Geoapify autocomplete features -> the same [{value, label}] as pick; the label is formatted's first 3 parts."""
+def pick_google(suggestions: list, kind: str) -> list[dict]:
+    """Places Autocomplete suggestions -> [{value, label}]: label = text's first 3 comma parts; an area's value is
+    the first part, a place's the label. Google already narrowed areas by type."""
     out, seen = [], set()
-    for f in features:
-        p = f.get("properties") or {}
-        if kind == "area" and p.get("result_type") not in GEOAPIFY_AREA_KINDS:
-            continue
-        parts = [x.strip() for x in (p.get("formatted") or "").split(",") if x.strip()]
-        label = ", ".join(dict.fromkeys(parts[:3]))
-        value = label if kind == "place" else (p.get("name") or (parts[0] if parts else ""))
-        if not value or label.lower() in seen:
+    for sg in suggestions:
+        text = ((sg.get("placePrediction") or {}).get("text") or {}).get("text") or ""
+        parts = [x.strip() for x in text.split(",") if x.strip()]
+        label = ", ".join(parts[:3])
+        if not label or label.lower() in seen:
             continue
         seen.add(label.lower())
-        out.append({"value": value, "label": label})
+        out.append({"value": parts[0] if kind == "area" else label, "label": label})
     return out[:6]
 
 
@@ -73,6 +73,16 @@ async def _get_json(s, url: str, headers: dict | None = None):
     async with s.get(url, headers=headers) as r:
         r.raise_for_status()
         return json.loads(await r.text())
+
+
+async def _google(s, text: str, kind: str, api_key: str) -> list[dict]:
+    body = {"input": text, "includedRegionCodes": ["in"], "languageCode": "en"}
+    if kind == "area":
+        body["includedPrimaryTypes"] = GOOGLE_AREA_TYPES
+    headers = {"X-Goog-Api-Key": api_key, "X-Goog-FieldMask": GOOGLE_FIELD_MASK}
+    async with s.post(GOOGLE_URL, json=body, headers=headers) as r:
+        r.raise_for_status()
+        return pick_google(json.loads(await r.text()).get("suggestions") or [], kind)
 
 
 async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | None = None, now: float | None = None) -> list[dict]:
@@ -93,15 +103,13 @@ async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | 
                 try:
                     found = pick((await _get_json(s, url, PHOTON_HEADERS)).get("features", []), kind)
                 except Exception as e:
-                    log.info("flats: suggest Photon failed (%s), using Geoapify for %d min", type(e).__name__, PHOTON_SKIP_SECONDS // 60)
+                    log.info("flats: suggest Photon failed (%s), using Google for %d min", type(e).__name__, PHOTON_SKIP_SECONDS // 60)
                     photon_skip_until = now + PHOTON_SKIP_SECONDS
             if found is None:
-                if not (api_key := (config.get("geoapify_api_key") or "").strip()):
+                if not (api_key := (config.get("google_routes_api_key") or "").strip()):
                     return []  # no fallback configured; not cached
-                url = GEOAPIFY_URL + "?" + urlencode({"text": f"{q}, {city}" if city else q, "filter": "countrycode:in",
-                                                      "limit": 8, "lang": "en", "apiKey": api_key})
-                found = pick_geoapify((await _get_json(s, url)).get("features", []), kind)
-    except Exception as e:  # never let a hint box break the form; the type only (a URL may carry the key)
+                found = await _google(s, text, kind, api_key)
+    except Exception as e:  # never let a hint box break the form; the type only (never a body, header or message)
         log.info("flats: suggest failed: %s", type(e).__name__)
         return []
     if len(cache) >= MAX_CACHE:

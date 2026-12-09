@@ -1,4 +1,4 @@
-"""Type-ahead: Photon (then Geoapify) answers are narrowed to Indian localities (areas) or any place (offices); failures are empty."""
+"""Type-ahead: Photon (then Google Places Autocomplete) answers are narrowed to Indian localities (areas) or any place (offices); failures are empty."""
 import pytest
 
 from core import auth, db, server
@@ -29,145 +29,143 @@ async def test_short_or_bad_input_is_empty_without_a_call():
     assert await suggest.lookup("baner", "Pune", "nope") == []
 
 
-KEY = "sekret-geo-key-123"
+KEY = "sekret-google-key-123"
 
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     suggest.cache.clear()
     monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
-    monkeypatch.setattr(config, "_data", {"geoapify_api_key": KEY})
+    monkeypatch.setattr(config, "_data", {"google_routes_api_key": KEY})
 
 
-GEO = [
-    {"properties": {"result_type": "suburb", "name": "Baner", "formatted": "Baner, Pune City, Pune, Maharashtra, 411045, India"}},
-    {"properties": {"result_type": "street", "name": "Baner Road", "formatted": "Baner Road, Baner, Pune, Maharashtra, India"}},
-    {"properties": {"result_type": "state", "name": "Maharashtra", "formatted": "Maharashtra, India"}},
-    {"properties": {"result_type": "postcode", "name": "411045", "formatted": "411045, Pune, Maharashtra, India"}},
-    {"properties": {"result_type": "amenity", "name": "Cafe", "formatted": "Cafe, Baner, Pune, India"}},
-]
+def _sg(text):
+    return {"placePrediction": {"placeId": "x", "text": {"text": text}}}
 
 
-def test_geoapify_area_keeps_localities_only():
-    assert suggest.pick_geoapify(GEO, "area") == [{"value": "Baner", "label": "Baner, Pune City, Pune"}]
+G = [_sg("Baner, Pune, Maharashtra, India"), _sg("Baner Road, Baner, Pune, Maharashtra, India"), _sg("Baner, Pune, Maharashtra"), {}]
 
 
-def test_geoapify_place_keeps_anything():
-    assert len(suggest.pick_geoapify(GEO, "place")) == 5
+def test_google_area_value_is_first_part_place_value_is_label():
+    assert suggest.pick_google(G, "area") == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"},
+                                              {"value": "Baner Road", "label": "Baner Road, Baner, Pune"}]
+    assert suggest.pick_google(G, "place") == [{"value": "Baner, Pune, Maharashtra", "label": "Baner, Pune, Maharashtra"},
+                                               {"value": "Baner Road, Baner, Pune", "label": "Baner Road, Baner, Pune"}]
 
 
-def fake_session(calls, photon_ok=True, geo_ok=True, headers=None):
-    """A session whose Photon/Geoapify answers can each fail; records every URL asked. A failure's text holds
-    the URL, as aiohttp's does."""
+def fake_session(calls, photon_ok=True, google_ok=True):
+    """Photon via GET, Google via POST; each can fail. Records (method, url, headers, json) per call. A failure's
+    text holds the URL and headers, as a careless log line would."""
     class R:
-        def __init__(self, url): self.url = url
+        def __init__(self, call): self.call = call
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
         def raise_for_status(self):
-            if not (photon_ok if "photon" in self.url else geo_ok):
-                raise TimeoutError(f"timed out: {self.url}")
-        async def text(self): return __import__("json").dumps({"features": F if "photon" in self.url else GEO})
+            if not (photon_ok if self.call[0] == "GET" else google_ok):
+                raise TimeoutError(f"timed out: {self.call[1]} {self.call[2]}")
+        async def text(self):
+            return __import__("json").dumps({"features": F} if self.call[0] == "GET" else {"suggestions": G})
 
     class S:
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
-        def get(self, url, headers=None, _seen=headers):
-            calls.append(url)
-            if _seen is not None:
-                _seen.append(headers)
-            return R(url)
+        def get(self, url, headers=None):
+            calls.append(("GET", url, headers, None))
+            return R(calls[-1])
+        def post(self, url, json=None, headers=None):
+            calls.append(("POST", url, headers, json))
+            return R(calls[-1])
     return S()
 
 
 @pytest.mark.asyncio
-async def test_photon_gets_the_user_agent_and_geoapify_none():
-    calls, headers = [], []
-    await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False, headers=headers), now=1000)
-    assert headers == [{"User-Agent": "flat-finder (personal)"}, None]
-
-
-@pytest.mark.asyncio
-async def test_photon_failure_falls_back_to_geoapify_and_skips_photon_for_ten_minutes():
+async def test_photon_failure_uses_google_with_key_in_header_only_and_skips_photon_for_ten_minutes():
     calls = []
     got = await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False), now=1000)
-    assert got == [{"value": "Baner", "label": "Baner, Pune City, Pune"}]
-    assert "photon" in calls[0] and calls[1].startswith(suggest.GEOAPIFY_URL + "?")
-    assert "filter=countrycode%3Ain" in calls[1] and "limit=8" in calls[1] and f"apiKey={KEY}" in calls[1]
+    assert got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}, {"value": "Baner Road", "label": "Baner Road, Baner, Pune"}]
+    assert calls[0][0] == "GET" and "photon" in calls[0][1] and calls[0][2] == {"User-Agent": "flat-finder (personal)"}
+    method, url, headers, body = calls[1]
+    assert method == "POST" and url == "https://places.googleapis.com/v1/places:autocomplete" and KEY not in url
+    assert headers == {"X-Goog-Api-Key": KEY,
+                       "X-Goog-FieldMask": "suggestions.placePrediction.text.text,suggestions.placePrediction.placeId"}
+    assert body == {"input": "Baner, Pune", "includedRegionCodes": ["in"], "languageCode": "en",
+                    "includedPrimaryTypes": ["sublocality", "neighborhood", "locality"]}
     calls.clear()
     await suggest.lookup("Aundh", "Pune", "area", session=fake_session(calls), now=1000 + 599)
-    assert len(calls) == 1 and "geoapify" in calls[0]  # still in the skip window
+    assert [c[0] for c in calls] == ["POST"]  # still in the skip window
     calls.clear()
     got = await suggest.lookup("Wakad", "Pune", "area", session=fake_session(calls), now=1000 + 600)
-    assert len(calls) == 1 and "photon" in calls[0] and got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}]
+    assert [c[0] for c in calls] == ["GET"] and got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}]
 
 
 @pytest.mark.asyncio
-async def test_no_key_gives_empty_without_asking_or_caching():
-    config._data["geoapify_api_key"] = " "
+async def test_google_place_body_has_no_city_and_no_types():
+    calls = []
+    got = await suggest.lookup("Baner Road", "Pune", "place", session=fake_session(calls, photon_ok=False))
+    assert calls[1][3] == {"input": "Baner Road", "includedRegionCodes": ["in"], "languageCode": "en"}
+    assert got[0] == {"value": "Baner, Pune, Maharashtra", "label": "Baner, Pune, Maharashtra"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["", "  "])
+async def test_no_key_gives_empty_without_asking_or_caching(key):
+    config._data["google_routes_api_key"] = key
     calls = []
     assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
-    assert len(calls) == 1 and "photon" in calls[0] and not suggest.cache
+    assert [c[0] for c in calls] == ["GET"] and not suggest.cache
 
 
-@pytest.mark.asyncio
-async def test_both_failing_is_empty_uncached_and_key_never_logged(caplog):
-    calls = []
-    with caplog.at_level("DEBUG"):
-        assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, False, False)) == []
-    assert len(calls) == 2 and not suggest.cache
-    assert caplog.records and KEY not in caplog.text and "geoapify.com" not in caplog.text
-
-
-def _geo_errors():
-    """Geoapify failures whose own text would carry the key if anyone logged it."""
+def _google_errors():
+    """Google failures whose own text would carry the key if anyone logged it."""
     import types
     import aiohttp
     from multidict import CIMultiDict, CIMultiDictProxy
     from yarl import URL
-    url = URL(f"{suggest.GEOAPIFY_URL}?text=Baner&apiKey={KEY}")
-    info = aiohttp.RequestInfo(url, "GET", CIMultiDictProxy(CIMultiDict()), url)
-    key = types.SimpleNamespace(host=f"apiKey={KEY}.geoapify.com", port=443, ssl=True)
+    url = URL(suggest.GOOGLE_URL)
+    info = aiohttp.RequestInfo(url, "POST", CIMultiDictProxy(CIMultiDict({"X-Goog-Api-Key": KEY})), url)
+    conn = types.SimpleNamespace(host=f"{KEY}.places.googleapis.com", port=443, ssl=True)
     return {
-        "response": aiohttp.ClientResponseError(info, (), status=401, message=f"bad apiKey={KEY}"),
-        "connector": aiohttp.ClientConnectorError(key, OSError(111, f"refused apiKey={KEY}")),
-        "timeout": TimeoutError(f"timed out: {url}"),
+        "401": aiohttp.ClientResponseError(info, (), status=401, message=f"API key not valid: {KEY}"),
+        "connector": aiohttp.ClientConnectorError(conn, OSError(111, f"refused X-Goog-Api-Key={KEY}")),
+        "timeout": TimeoutError(f"timed out: {url} X-Goog-Api-Key={KEY}"),
         "bad_json": None,  # answered 200 with a body that is not JSON
     }
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("how", ["response", "connector", "timeout", "bad_json"])
-async def test_geoapify_failures_never_leak_the_key(how, caplog, tmp_path):
+@pytest.mark.parametrize("how", ["401", "connector", "timeout", "bad_json"])
+async def test_google_failures_never_leak_the_key(how, caplog, tmp_path):
     from flats import alerts
     db.use_path_for_tests(tmp_path / "suggest.db")
-    err = _geo_errors()[how]
+    err = _google_errors()[how]
 
     class R:
-        def __init__(self, url): self.url = url
+        def __init__(self, photon): self.photon = photon
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
         def raise_for_status(self):
-            if "photon" in self.url:
-                raise TimeoutError(f"timed out: {self.url}")
+            if self.photon:
+                raise TimeoutError("photon timed out")
             if err is not None:
                 raise err
-        async def text(self): return f"<html>apiKey={KEY} oops</html>"
+        async def text(self): return f"<html>X-Goog-Api-Key: {KEY} oops</html>"
 
     class S:
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
-        def get(self, url, headers=None): return R(url)
+        def get(self, url, headers=None): return R(True)
+        def post(self, url, json=None, headers=None): return R(False)
 
     with caplog.at_level("DEBUG"):
         assert await suggest.lookup("Baner", "Pune", "area", session=S()) == []
-    assert caplog.records
+    assert caplog.records and not suggest.cache
     for rec in caplog.records:
         text = rec.getMessage()
-        assert KEY not in text and "apiKey" not in text and rec.exc_info is None
+        assert KEY not in text and "X-Goog-Api-Key" not in text and rec.exc_info is None
         assert not any(isinstance(a, BaseException) for a in (rec.args or ()))
         if err is not None:
             assert str(err) not in text
-    assert all(KEY not in a["message"] and "apiKey" not in a["message"] for a in alerts.recent())
+    assert all(KEY not in a["message"] for a in alerts.recent())
 
 
 @pytest.mark.asyncio
