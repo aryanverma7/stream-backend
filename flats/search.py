@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import time
 from datetime import datetime
 from urllib.parse import urlencode
@@ -40,15 +41,24 @@ async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | Non
     return center
 
 
-async def geocode_office(http: Http, address: str, city: str) -> tuple[float, float] | None:
-    """An office address as typed, else with its leading parts dropped one at a time ("Mahogany, Manayata Tech
-    Park, Nagavara" -> "Manayata Tech Park, Nagavara" -> "Nagavara"): OpenStreetMap often lacks the building but
-    has the park or the area, which is close enough for a commute. At most 3 tries, each cached."""
+async def geocode_office(http: Http, address: str, city: str) -> tuple[tuple[float, float], str] | None:
+    """(position, the text that found it) for an office address as typed, else with its leading parts dropped one at
+    a time ("Mahogany, Manayata Tech Park, Nagavara" -> "Manayata Tech Park, Nagavara" -> "Nagavara"), else its
+    last part: OpenStreetMap often lacks the building but has the park or the area, which is close enough for a
+    commute. A fallback that is only the city (or India) is never used, since that is the city centre. At most 4
+    tries, each cached."""
+    from flats.resolve import city_words
     parts = [p.strip() for p in address.split(",") if p.strip()]
-    for i in range(min(len(parts), 3)):
-        hit = await geocode(http, ", ".join(parts[i:]), city)
+    tries = [", ".join(parts[i:]) for i in range(min(len(parts), 3))]
+    if len(parts) > 3:
+        tries.append(parts[-1])
+    bare = city_words(city) | {"india"}
+    for n, text in enumerate(tries):
+        if n and re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() in bare:
+            continue
+        hit = await geocode(http, text, city)
         if hit is not None and in_india(*hit):
-            return hit
+            return hit, text
     return None
 
 
@@ -237,15 +247,18 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         if q.commute:
             for o in q.commute["offices"]:
                 try:
-                    hit = await geocode_office(http, o["address"], q.city)
+                    got = await geocode_office(http, o["address"], q.city)
                 except Exception as e:
                     log.warning("flats: office geocode failed: %s", type(e).__name__)
-                    hit = None
-                if hit is None or not in_india(*hit):
+                    got = None
+                if got is None:
                     errors["commute"] = f"office {o['label']} not found on the map; try the tech park or area name"
                     # no office, no commute: scraping every area would only return nothing
                     return {"query": vars(q), "errors": errors, "listings": [],
                             "counts": {"found": 0, "in_areas": 0, "shown": 0, "by_source": {}}}
+                hit, used = got
+                if used != o["address"]:
+                    errors[f"office {o['label']}"] = f"exact address not found; placed at \"{used}\""
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
             o1, o2 = [(o["lat"], o["lon"]) for o in offices]
             progress("localities between the offices")

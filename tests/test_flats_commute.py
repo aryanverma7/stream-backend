@@ -610,8 +610,20 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
     store.geocode_put("mahogany, manayata tech park, nagavara, bangalore", None)
     store.geocode_put("manayata tech park, nagavara, bangalore", None)
     store.geocode_put("nagavara, bangalore", (13.04, 77.62))
-    assert await search.geocode_office(None, "Mahogany, Manayata Tech Park, Nagavara", "Bangalore") == (13.04, 77.62)
+    assert await search.geocode_office(None, "Mahogany, Manayata Tech Park, Nagavara", "Bangalore") == \
+        ((13.04, 77.62), "Nagavara")
+    assert await search.geocode_office(None, "Nagavara", "Bangalore") == ((13.04, 77.62), "Nagavara")
     store.geocode_put("nowhere, bangalore", None)
     assert await search.geocode_office(None, "Nowhere", "Bangalore") is None
     store.geocode_put("far, bangalore", (51.5, -0.12))  # abroad is no hit
     assert await search.geocode_office(None, "Far", "Bangalore") is None
+    # a fallback that is only the city is the city centre, never an office
+    store.geocode_put("mahogany tower, bangalore", None)
+    store.geocode_put("bangalore, bangalore", (12.97, 77.59))
+    store.geocode_put("bengaluru, bangalore", (12.97, 77.59))
+    assert await search.geocode_office(None, "Mahogany Tower, Bangalore", "Bangalore") is None
+    # a long address still tries its last part
+    for t in ("a, b, c, d, park, bangalore", "b, c, d, park, bangalore", "c, d, park, bangalore"):
+        store.geocode_put(t, None)
+    store.geocode_put("park, bangalore", (13.0, 77.6))
+    assert await search.geocode_office(None, "a, b, c, d, park", "Bangalore") == ((13.0, 77.6), "park")
