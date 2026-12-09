@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from flats.browser import BrowserFetcher, BrowserUnavailable
 from flats.models import Listing, Query
-from flats.sources import cached_page, iso_from_ms, slug, to_int
+from flats.sources import area_url, cached_page, iso_from_ms, slug, to_int
 from flats.sources.squareyards import _text
 
 NAME = "acres99"
@@ -195,7 +195,8 @@ def search_url(q: Query, area: str, page: int) -> str:
         params["budget_max"] = q.price_max
     if page > 1:
         params["page"] = page
-    return f"{BASE}search/property/{kind}/{slug(area)}-{slug(q.city)}?" + urlencode(params)
+    return area_url(NAME, q.city, area, params, q.mode) or \
+        f"{BASE}search/property/{kind}/{slug(area)}-{slug(q.city)}?" + urlencode(params)
 
 
 async def fetch(q: Query, area: str, center, http) -> list[Listing]:

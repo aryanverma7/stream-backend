@@ -193,6 +193,7 @@ _ROWS = {
     "flats_browser_headless": (_FF, "bool", "Hide the browser window", "Off (default): nodriver opens a visible Chrome window on the Mac Mini, which needs a logged-in desktop; Housing.com (406) and 99acres (403) refuse headless Chrome. On: Chrome runs without a window."),
     "flats_page_ttl_hours": (_FF, "number", "Keep fetched pages", "A search page fetched within this many hours is read from the hub's own copy instead of asking the site again.", {"unit": "hours", "min": 0, "max": 168}),
     "flats_proxies": (_FF, "secret", "Browser proxies", "Proxies for the browser, separated by commas or spaces, like http://user:pass@host:port; or one rotating endpoint. Pick an Indian exit with your proxy provider (most take the country in the user name); the browser speaks en-IN in Asia/Kolkata. Percent-encode the user and password (# as %23, / as %2F, ? as %3F, @ as %40, : as %3A); a proxy that does not read cleanly is skipped. Empty: no proxy. Only host:port is ever logged."),
+    "flats_area_urls": (_FF, "json", "Area links for 99acres and Housing.com", "Your own search page for an area, used instead of the hub's guess (99acres needs its city and locality ids, Housing.com its own page id). Key \"<city>|<area>\" as typed in a search (bangalore and bengaluru are the same city), value {\"acres99\": \"https://www.99acres.com/...\", \"housing\": \"https://housing.com/...\"}. Open the area on the site and copy the address bar. Only https links on www.99acres.com and housing.com are accepted. The hub adds the page number, and rent/buy, BHK and budget where your 99acres link has none. A link is used only for searches of its own kind: a rent link (99acres preference=R or /rent/ in the address, Housing /rent/) is skipped on a buy search and the reverse, and the hub's guess is used instead."),
     "flats_proxy_mode": (_FF, "text", "Proxy rotation", "sticky: one proxy for a whole search. retry: switch to the next proxy once after a site refuses.", {"choices": ["sticky", "retry"]}),
     "discord_live_youtube_wait_seconds": (_DL, "number", "YouTube wait", "How long to wait for a YouTube broadcast before posting.", {"unit": "seconds", "min": 0}),
 }
@@ -436,6 +437,11 @@ def _check_video_ids(value, data):
     return f"{bad[0]!r} is not a YouTube video: paste the link or the 11 characters after v=" if bad else None
 
 
+def _check_area_urls(value, data):
+    from flats.sources import check_area_urls
+    return check_area_urls(value)
+
+
 def _check_discord_id(value, data):
     return DISCORD_ID_HELP if clean_discord_id(value) is None else None
 
@@ -451,6 +457,7 @@ _CHECKS = {
     "bet_viewer_presets": _check_viewer_presets,
     "gta_ocr_keywords": _check_ocr_keywords,
     "youtube_video_ids": _check_video_ids,
+    "flats_area_urls": _check_area_urls,
     **{k: _check_discord_id for k in DISCORD_ID_KEYS},
 }
 

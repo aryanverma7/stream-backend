@@ -294,7 +294,6 @@ def usable() -> bool:
 
 
 class BrowserFetcher:
-    is_browser = True  # cached_page never caches an empty browser page
 
     def __init__(self, backend: str | None = None, proxies=None, proxy_mode: str | None = None,
                  sleep=asyncio.sleep, launch=None):

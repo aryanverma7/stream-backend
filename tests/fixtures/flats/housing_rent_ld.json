@@ -1,0 +1,25 @@
+[
+  {"@context": "https://schema.org", "@type": "ItemList", "numberOfItems": 64, "itemListElement": [
+    {"@type": "ListItem", "position": 1, "url": "https://housing.com/rent/21635204-1180-sqft-2-bhk-apartment-on-rent-in-hennur-bengaluru"},
+    {"@type": "ListItem", "position": 2, "url": "https://housing.com/rent/21700311-650-sqft-1-bhk-apartment-on-rent-in-horamavu-bengaluru"}]},
+  {"@context": "https://schema.org", "@type": ["Product", "Apartment"], "name": "2 BHK Flat for rent in Horamavu",
+   "url": "https://housing.com/rent/21635204-1180-sqft-2-bhk-apartment-on-rent-in-hennur-bengaluru",
+   "address": "Horamavu Agara, Horamavu",
+   "containedInPlace": {"@type": "Place", "name": "Horamavu", "containedInPlace": {"@type": "Place", "name": "Bengaluru"}},
+   "photo": "https://is1-2.housingcdn.com/01c16c28/a1b2/v0/medium/2_bhk_apartment-for-rent-hennur.jpg",
+   "image": "https://is1-2.housingcdn.com/01c16c28/a1b2/v0/medium/2_bhk_apartment-for-rent-hennur.jpg",
+   "geo": {"@type": "GeoCoordinates", "address": "Rajjanna Layout Sj Homes", "latitude": "13.040811", "longitude": "77.654256"},
+   "offers": {"priceCurrency": "INR", "price": 27000, "@type": "Offer",
+              "url": "https://housing.com/rent/21635204-1180-sqft-2-bhk-apartment-on-rent-in-hennur-bengaluru",
+              "seller": [{"@type": "RealEstateAgent", "name": "Ali", "url": "/buy-property-by-ali-aid-51263400-in-bengaluru",
+                          "image": "https://is1-2.housingcdn.com/agent/ali.jpg"}]}},
+  {"@context": "https://schema.org", "@type": "Apartment", "name": "1 BHK Flat for rent in Horamavu",
+   "url": "https://housing.com/rent/21700311-650-sqft-1-bhk-apartment-on-rent-in-horamavu-bengaluru",
+   "address": "Horamavu",
+   "photo": "http://insecure.example/x.jpg",
+   "geo": {"@type": "GeoCoordinates", "latitude": "not a number", "longitude": ""},
+   "offers": {"priceCurrency": "INR", "price": "14000", "@type": "Offer", "seller": [{"@type": "Person", "name": "Ravi"}]}},
+  {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+    {"@type": "ListItem", "position": 1, "name": "Rent", "item": "https://housing.com/rent/"}]},
+  {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": []}
+]
