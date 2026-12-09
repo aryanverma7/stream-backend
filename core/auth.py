@@ -318,6 +318,7 @@ OPEN_PATHS = (
     "/api/uploader",  # the gaming-PC VOD uploader, same X-Agent-Secret check, same reason
     "/api/transcriber",  # the gaming-PC transcriber, same X-Agent-Secret check, same reason
     "/privacy", "/terms",  # Google's OAuth consent screen links these; they must open logged out
+    "/prep", "/api/prep",  # the prep page is public and read-only for visitors; prep_api.put_state is admin only
     "/s",          # a share link's guest page; its token is in the URL fragment, never sent here
     "/api/desk",   # the desk panel's bet/dare buttons: X-Desk-Key checked in minigames_api, same reason as /desk
     "/desk",       # the iPad desk panel: Safari 10 cannot do the GitHub login; it shows public chat and PC temperatures
@@ -363,7 +364,7 @@ async def auth_middleware(request: web.Request, handler):
         # session should smoothly redirect into the login flow rather than
         # show a bare 401 - someone who just did the hidden gesture is
         # expecting to land somewhere, not read an error.
-        if any(path_matches(request.path, p) for p in ("/admin", "/editor", "/flats", "/prep")):
+        if any(path_matches(request.path, p) for p in ("/admin", "/editor", "/flats")):
             raise web.HTTPFound(f"/auth/login?{urlencode({'next': request.path_qs})}")
 
         # An /api/ caller gets JSON, because it is code that will call

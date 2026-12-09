@@ -214,10 +214,9 @@ class TestMiddleware:
         assert "next=" in caught.value.location
 
     @pytest.mark.asyncio
-    async def test_a_session_less_prep_visit_redirects_into_the_login_flow(self):
-        with pytest.raises(web.HTTPFound) as caught:
-            await auth.auth_middleware(request_for("/prep"), passthrough)
-        assert caught.value.location.startswith("/auth/login?")
+    async def test_the_prep_page_and_its_read_route_open_without_a_session(self):
+        for path in ("/prep", "/api/prep"):
+            assert (await auth.auth_middleware(request_for(path), passthrough)).text == "handler ran"
 
     @pytest.mark.asyncio
     async def test_an_api_call_gets_a_plain_401_rather_than_a_redirect(self):

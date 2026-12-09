@@ -1,6 +1,7 @@
-"""Storage for the /prep interview-roadmap page: one opaque JSON object the site owns, admin only.
+"""Storage for the /prep interview-roadmap page: one opaque JSON object the site owns. Anyone may read it
+(the page is public, view only); only the admin may write.
 
-GET /api/prep -> {rev, data}. PUT /api/prep {rev, data} -> {rev}, or 409 {error, rev, data} when another
+GET /api/prep -> {rev, data, canEdit} (canEdit: the caller is the admin). PUT /api/prep {rev, data} -> {rev}, or 409 {error, rev, data} when another
 device saved first (rev is not the stored one).
 """
 from __future__ import annotations
@@ -34,10 +35,9 @@ def _read(conn) -> tuple[int, dict]:
 
 
 async def get_state(request):
-    if (r := _admin(request)) is not None:
-        return r
+    s = auth.session_for(request)
     rev, data = _read(_c())
-    return web.json_response({"rev": rev, "data": data})
+    return web.json_response({"rev": rev, "data": data, "canEdit": bool(s and s["role"] == "admin")})
 
 
 async def put_state(request):
