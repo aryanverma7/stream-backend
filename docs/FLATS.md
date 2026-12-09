@@ -257,7 +257,7 @@ travel mode; straight-line prefilter, at most 4 concurrent, one shared per-searc
 `flats_route_budget`; a 429 gets one retry after 2 s, a second 429 or a 401/403 stops it. Each person in
 `commute.people` has `by_provider {google}` (an object, so the page can show more providers later) and top-level
 minutes from Google. Config: `google_routes_api_key` (sent in a header, never logged: failures log only the error
-type and the URL), section "Flat finder". TomTom was dropped 2026-12-08 (its key could only travel in the URL).
+type and the URL), section "Flat finder". TomTom was dropped 2026-12-08 (its key could only travel in the URL). Owner decision 2026-12-09: the one exception is geoapify_api_key (type-ahead fallback, flats/suggest.py), which must travel as apiKey= in the query string because Geoapify's autocomplete accepts no header; the URL and raw error text are never logged, put in errors[] or alerts, and the key should be restricted in the Geoapify console.
 **Households and connectors (task 069)**: `flats/connectors/` (one module per site: `NAME`, `start_login(phone)`,
 `continue_login(state, answer)` -> Step `{ask otp|captcha|None, captcha_image, message, state}`, `check(jar)`,
 `reveal(jar, listing)` -> Contact or `RevealError(kind)`; `Refused` = the site refused). `Site` paces 3 s per site,

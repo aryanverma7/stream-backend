@@ -118,6 +118,58 @@ async def test_both_failing_is_empty_uncached_and_key_never_logged(caplog):
     assert caplog.records and KEY not in caplog.text and "geoapify.com" not in caplog.text
 
 
+def _geo_errors():
+    """Geoapify failures whose own text would carry the key if anyone logged it."""
+    import types
+    import aiohttp
+    from multidict import CIMultiDict, CIMultiDictProxy
+    from yarl import URL
+    url = URL(f"{suggest.GEOAPIFY_URL}?text=Baner&apiKey={KEY}")
+    info = aiohttp.RequestInfo(url, "GET", CIMultiDictProxy(CIMultiDict()), url)
+    key = types.SimpleNamespace(host=f"apiKey={KEY}.geoapify.com", port=443, ssl=True)
+    return {
+        "response": aiohttp.ClientResponseError(info, (), status=401, message=f"bad apiKey={KEY}"),
+        "connector": aiohttp.ClientConnectorError(key, OSError(111, f"refused apiKey={KEY}")),
+        "timeout": TimeoutError(f"timed out: {url}"),
+        "bad_json": None,  # answered 200 with a body that is not JSON
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["response", "connector", "timeout", "bad_json"])
+async def test_geoapify_failures_never_leak_the_key(how, caplog, tmp_path):
+    from flats import alerts
+    db.use_path_for_tests(tmp_path / "suggest.db")
+    err = _geo_errors()[how]
+
+    class R:
+        def __init__(self, url): self.url = url
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def raise_for_status(self):
+            if "photon" in self.url:
+                raise TimeoutError(f"timed out: {self.url}")
+            if err is not None:
+                raise err
+        async def text(self): return f"<html>apiKey={KEY} oops</html>"
+
+    class S:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def get(self, url, headers=None): return R(url)
+
+    with caplog.at_level("DEBUG"):
+        assert await suggest.lookup("Baner", "Pune", "area", session=S()) == []
+    assert caplog.records
+    for rec in caplog.records:
+        text = rec.getMessage()
+        assert KEY not in text and "apiKey" not in text and rec.exc_info is None
+        assert not any(isinstance(a, BaseException) for a in (rec.args or ()))
+        if err is not None:
+            assert str(err) not in text
+    assert all(KEY not in a["message"] and "apiKey" not in a["message"] for a in alerts.recent())
+
+
 @pytest.mark.asyncio
 async def test_failure_is_empty_and_not_cached(monkeypatch):
     suggest.cache.clear()
