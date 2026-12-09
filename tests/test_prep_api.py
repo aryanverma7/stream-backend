@@ -33,10 +33,10 @@ def H(user):
 async def test_empty_then_round_trip_then_stale_rev(client):
     h = H("aryan")
     r = await client.get("/api/prep", headers=h)
-    assert r.status == 200 and await r.json() == {"rev": 0, "data": {}}
+    assert r.status == 200 and await r.json() == {"rev": 0, "data": {}, "canEdit": True}
     r = await client.put("/api/prep", json={"rev": 0, "data": {"done": [1, 2]}}, headers=h)
     assert r.status == 200 and await r.json() == {"rev": 1}
-    assert await (await client.get("/api/prep", headers=h)).json() == {"rev": 1, "data": {"done": [1, 2]}}
+    assert await (await client.get("/api/prep", headers=h)).json() == {"rev": 1, "data": {"done": [1, 2]}, "canEdit": True}
     r = await client.put("/api/prep", json={"rev": 0, "data": {"other": True}}, headers=h)
     assert r.status == 409
     body = await r.json()
@@ -57,9 +57,13 @@ async def test_bad_shape_and_size_are_400(client):
 
 
 @pytest.mark.asyncio
-async def test_non_admin_refused(client):
+async def test_anyone_reads_only_the_admin_writes(client):
+    assert await (await client.put("/api/prep", json={"rev": 0, "data": {"done": [1]}}, headers=H("aryan"))).json() == {"rev": 1}
+    for h in ({}, H("cutguy"), H("stranger")):
+        r = await client.get("/api/prep", headers=h)
+        assert r.status == 200 and await r.json() == {"rev": 1, "data": {"done": [1]}, "canEdit": False}
+    assert (await (await client.get("/api/prep", headers=H("aryan"))).json())["canEdit"] is True
     for user in ("cutguy", "stranger"):
-        h = H(user)
-        assert (await client.get("/api/prep", headers=h)).status == 403
-        assert (await client.put("/api/prep", json={"rev": 0, "data": {}}, headers=h)).status == 403
-    assert (await client.get("/api/prep")).status == 401
+        assert (await client.put("/api/prep", json={"rev": 1, "data": {}}, headers=H(user))).status == 403
+    assert (await client.put("/api/prep", json={"rev": 1, "data": {}})).status == 401
+    assert (await client.get("/prep")).status != 401  # the page itself needs no sign-in
