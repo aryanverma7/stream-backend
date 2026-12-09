@@ -1,0 +1,25 @@
+[
+  {"@context": "https://schema.org", "@type": "ItemList", "numberOfItems": 1132, "itemListElement": [
+    {"@type": "ListItem", "position": 1, "url": "https://housing.com/in/buy/projects/page/327771-sobha-neopolis-by-sobha-ltd-in-panathur"},
+    {"@type": "ListItem", "position": 2, "url": "https://housing.com/in/buy/projects/page/281945-prestige-city-by-prestige-group-in-kr-puram"}]},
+  {"@context": "https://schema.org", "@type": ["ApartmentComplex", "Product"],
+   "url": "https://housing.com/in/buy/projects/page/327771-sobha-neopolis-by-sobha-ltd-in-panathur",
+   "name": "Sobha Neopolis", "description": "2, 3, 4 BHK Apartments in Panathur.", "releaseDate": "Dec, 2027",
+   "image": "https://is1-3.housingcdn.com/4f2250e8/abc/v0/fs/sobha_neopolis.jpg",
+   "geo": {"@type": "GeoCoordinates", "address": "Panathur, Bangalore East, Bengaluru"},
+   "address": "Panathur, Bangalore East, Bengaluru",
+   "offers": {"@type": "AggregateOffer", "priceCurrency": "INR", "lowPrice": 15400000, "highPrice": 41200000,
+              "price": 41200000, "seller": [{"@type": "Organization", "name": "Sobha Ltd"}]},
+   "brand": [{"@type": "Brand", "name": "Sobha Ltd"}],
+   "amenityFeature": [{"@type": "LocationFeatureSpecification", "name": "Gymnasium", "value": true}]},
+  {"@context": "https://schema.org", "@type": ["ApartmentComplex", "Product"],
+   "url": "https://housing.com/in/buy/projects/page/281945-prestige-city-by-prestige-group-in-kr-puram",
+   "name": "Prestige City", "description": "Apartments in K R Puram.", "releaseDate": "Jun, 2026",
+   "image": "https://is1-3.housingcdn.com/4f2250e8/def/v0/fs/prestige_city.jpg",
+   "geo": {"@type": "GeoCoordinates", "address": "K R Puram, Bangalore East, Bengaluru"},
+   "address": "K R Puram, Bangalore East, Bengaluru",
+   "offers": {"@type": "AggregateOffer", "priceCurrency": "INR", "lowPrice": 9800000, "highPrice": 9800000,
+              "price": 9800000, "seller": [{"@type": "Organization", "name": "Prestige Group"}]},
+   "brand": [{"@type": "Brand", "name": "Prestige Group"}],
+   "amenityFeature": []}
+]

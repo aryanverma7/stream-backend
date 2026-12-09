@@ -89,6 +89,43 @@ def test_housing_page_without_xhr_falls_back_to_ld_json():
     assert housing._parse_page(url, "rent")(LONG) == []
 
 
+def housing_ld_page(blocks=None):
+    blocks = json.loads((FX / "housing_ld.json").read_text()) if blocks is None else blocks
+    return f'<html><script type="application/ld+json">{json.dumps(blocks)}</script>{LONG}</html>'
+
+
+def test_housing_real_ld_json_is_one_listing_per_project():
+    url = "https://housing.com/in/buy/bengaluru/k-r-puram-gid/"
+    ls = housing._parse_page(url, "buy")(housing_ld_page())
+    assert [(l.id, l.price, l.bhk, l.builtup_sqft, l.carpet_sqft) for l in ls] == [
+        ("327771", 15_400_000, None, None, None), ("281945", 9_800_000, None, None, None)]
+    a = ls[0]
+    assert (a.source, a.society_name, a.project_id, a.locality, a.lat, a.posted_by, a.site_ref) == (
+        "housing", "Sobha Neopolis", "327771", "Panathur", None, "builder", {})
+    assert a.url.endswith("/page/327771-sobha-neopolis-by-sobha-ltd-in-panathur")
+    assert a.images == ["https://is1-3.housingcdn.com/4f2250e8/abc/v0/fs/sobha_neopolis.jpg"]
+    for part in ("Prices up to ₹41,200,000.", "By Sobha Ltd.", "Possession Dec, 2027.", "2, 3, 4 BHK"):
+        assert part in a.description
+    assert "Prices up to" not in ls[1].description  # one price, no range
+    # @type as a plain string, and a page of only the ItemList, read the same way
+    one = json.loads((FX / "housing_ld.json").read_text())[1] | {"@type": "ApartmentComplex"}
+    assert [l.id for l in housing._parse_page(url, "buy")(housing_ld_page(one))] == ["327771"]
+    assert housing._parse_page(url, "buy")(housing_ld_page(json.loads((FX / "housing_ld.json").read_text())[:1])) == []
+
+
+async def test_housing_ld_json_pages_until_an_empty_page():
+    second = json.loads((FX / "housing_ld.json").read_text())
+    for x in second[1:]:
+        x["url"] = x["url"].replace("/page/", "/page/9")
+    fake = Fake([(200, housing_ld_page()), (200, housing_ld_page(second)), (200, LONG)])
+    q = Query(mode="buy", city="Bangalore", areas=["K R Puram"], max_pages=5)
+    async with BrowserFetcher(launch=fake.launch, sleep=_nosleep, proxies=[]) as b:
+        got = await housing.fetch(q, "K R Puram", None, b)
+    assert len(got) == 4 and len(fake.headers) == 3  # stopped at the empty page 3, never asked for 4 or 5
+    assert store.page_get(housing.search_url(q, "K R Puram", 1)) is not None
+    assert store.page_get(housing.search_url(q, "K R Puram", 3)) is None  # an empty browser page is never cached
+
+
 def test_99acres_cards_escaped_like_the_real_page():
     card = (FX / "acres99_card.html").read_text()
     info = card.split("data-custominfo='")[1].split("'")[0]

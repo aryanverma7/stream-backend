@@ -5,7 +5,7 @@ import pytest
 
 from core import auth, db, server
 from core.config import config
-from flats import flats_api, suggest
+from flats import flats_api, suggest, usage
 from aiohttp.test_utils import TestClient, TestServer
 
 F = [
@@ -35,11 +35,10 @@ KEY = "sekret-google-key-123"
 
 
 @pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
+def _fresh(monkeypatch, tmp_path):
+    db.use_path_for_tests(tmp_path / "suggest.db")
     suggest.cache.clear()
     monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
-    monkeypatch.setattr(suggest, "google_day", "")
-    monkeypatch.setattr(suggest, "google_used", 0)
     monkeypatch.setattr(suggest, "google_cap_logged", "")
     monkeypatch.setattr(config, "_data", {"google_routes_api_key": KEY})
 
@@ -128,7 +127,7 @@ async def test_google_daily_cap_counts_requests_not_cache_hits_and_resets_next_d
     for q in ("Baner", "Aundh"):
         assert await suggest.lookup(q, "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon)
     assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon)  # cache hit
-    assert [c[0] for c in calls].count("POST") == 2 and suggest.google_used == 2
+    assert [c[0] for c in calls].count("POST") == 2 and usage.today("places", noon) == 2
     calls.clear()
     caplog.set_level("INFO")
     for q in ("Wakad", "Hinjewadi"):  # cap reached: nothing asked, nothing cached
@@ -137,7 +136,7 @@ async def test_google_daily_cap_counts_requests_not_cache_hits_and_resets_next_d
     assert sum("daily cap" in r.getMessage() for r in caplog.records) == 1
     calls.clear()
     got = await suggest.lookup("Wakad", "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon + 86400)
-    assert got and [c[0] for c in calls].count("POST") == 1 and suggest.google_used == 1
+    assert got and [c[0] for c in calls].count("POST") == 1 and usage.today("places", noon + 86400) == 1
 
 
 @pytest.mark.asyncio
@@ -150,6 +149,14 @@ async def test_google_cap_zero_turns_the_fallback_off():
 
 def test_google_cap_default_is_100():
     assert all(suggest._google_allowed(1000.0) for _ in range(100)) and not suggest._google_allowed(1000.0)
+
+
+def test_google_count_survives_a_fresh_module_state(tmp_path):
+    import importlib
+    config._data["flats_google_suggest_per_day"] = 3
+    assert all(suggest._google_allowed(1000.0) for _ in range(3))
+    importlib.reload(suggest)  # a restart: in-memory state gone, app.db kept
+    assert not suggest._google_allowed(1000.0) and usage.today("places", 1000.0) == 3
 
 
 def _google_errors():

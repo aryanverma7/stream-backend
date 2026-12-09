@@ -1,7 +1,7 @@
 """Two-office commute search: driving times from Google Routes with typical Wednesday traffic.
 
-TTT (time to travel) per person = average of login (to the office, departing 09:00 and 10:00) and
-logout (back, departing 16:30 and 17:30): 4 route calls per person per flat, each cached 30 days in
+TTT (time to travel) per person = average of login (to the office, departing 09:30) and
+logout (back, departing 16:30): 2 route calls per person per flat, each cached 30 days in
 flat_routes under rounded coordinates, so flats in one society share them."""
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from time import monotonic
 
 from core.config import config
 from core.logger import get_logger
-from flats import nearby, store
+from flats import nearby, store, usage
 from flats.models import Listing, _is_num, km
 
 log = get_logger("flats")
@@ -20,8 +20,8 @@ GOOGLE_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 GOOGLE_MODES = {"car": "DRIVE", "motorcycle": "TWO_WHEELER"}
 NAMES = {"google": "Google"}  # by_provider keys; the page reads by_provider as an object
 IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving
-SLOTS = {"wed0900": (9, 0), "wed1000": (10, 0), "wed1630": (16, 30), "wed1730": (17, 30)}
-LOGIN, LOGOUT = ("wed0900", "wed1000"), ("wed1630", "wed1730")
+SLOTS = {"wed0930": (9, 30), "wed1630": (16, 30)}
+LOGIN, LOGOUT = ("wed0930",), ("wed1630",)
 ROUND_DEG = 0.002
 CONCURRENCY = 4
 MIN_INTERVAL = 0.1  # at most 10 a second
@@ -34,7 +34,7 @@ def next_wednesday(now: datetime) -> date:
     """The Wednesday whose every slot is still ahead (Google predicts a future departure from history)."""
     now = now.astimezone(IST)
     days = (2 - now.weekday()) % 7
-    if days == 0 and (now.hour, now.minute) >= SLOTS["wed0900"]:
+    if days == 0 and (now.hour, now.minute) >= SLOTS["wed0930"]:
         days = 7
     return (now + timedelta(days=days)).date()
 
@@ -74,7 +74,7 @@ class Router:
         self.sem = asyncio.Semaphore(CONCURRENCY)
         self.memo: dict[str, asyncio.Task] = {}
         self.next_at = 0.0  # monotonic time the next request may start
-        self.stopped: str | None = None  # "budget" | "429" | "key"
+        self.stopped: str | None = None  # "budget" | "daily" | "monthly" | "stopped" | "429" | "key"
 
     @property
     def calls(self) -> int:
@@ -116,6 +116,14 @@ class Router:
             try:
                 for attempt in (0, 1):
                     await self._pace()
+                    # stop switch, monthly spend limit or daily cap, over every search; checked after the wait and
+                    # with no await before usage.add, so nothing can fill the cap in between
+                    if why := usage.refused("routes"):
+                        self.stopped = why
+                        if not attempt:
+                            self.spent[0] -= 1  # nothing was sent, so no budget spent
+                        return None
+                    usage.add("routes")  # every billed request, a retry after 429 included
                     url, req = self._request(a, b, slot)
                     async with req as r:
                         status = r.status
@@ -143,12 +151,11 @@ class Router:
 
 
 async def person(router: Router, flat, office) -> tuple[float, float] | None:
-    """(login, logout) minutes, or None when any of the four routes is missing."""
-    t = await asyncio.gather(*(router.seconds(flat, office, s) for s in LOGIN),
-                             *(router.seconds(office, flat, s) for s in LOGOUT))
+    """(login, logout) minutes, or None when either route is missing."""
+    t = await asyncio.gather(router.seconds(flat, office, LOGIN[0]), router.seconds(office, flat, LOGOUT[0]))
     if None in t:
         return None
-    return (t[0] + t[1]) / 120, (t[2] + t[3]) / 120
+    return t[0] / 60, t[1] / 60
 
 
 def _minutes(li: float, lo: float) -> dict:
@@ -203,6 +210,9 @@ async def route_all(routers: list[Router], listings: list[Listing], offices: lis
     skipped = routed.count(False)
     why = list(dict.fromkeys(  # one line per reason, in provider order
         f"route limit of {r.budget} requests reached" if r.stopped == "budget"
+        else "daily route limit reached (Flat finder settings)" if r.stopped == "daily"
+        else "monthly Google spend limit reached (Flat finder settings)" if r.stopped == "monthly"
+        else "Google requests are switched off (Flat finder settings)" if r.stopped == "stopped"
         else f"{NAMES[r.provider]} refused more requests (daily limit?)" if r.stopped == "429"
         else f"{NAMES[r.provider]} refused the key; check it in Settings" for r in routers if r.stopped))
     if skipped:

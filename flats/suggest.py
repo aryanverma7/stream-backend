@@ -14,6 +14,7 @@ import aiohttp
 
 from core.config import config
 from core.logger import get_logger
+from flats import usage
 
 log = get_logger("flats")
 URL = "https://photon.komoot.io/api/"
@@ -23,8 +24,7 @@ GOOGLE_AREA_TYPES = ["sublocality", "neighborhood", "locality"]
 PHOTON_SKIP_SECONDS = 600
 PHOTON_HEADERS = {"User-Agent": "flat-finder (personal)"}
 photon_skip_until = 0.0  # after a Photon failure, go straight to Google until then
-GOOGLE_PER_DAY_DEFAULT = 100  # kept small: every request is billed
-google_day, google_used, google_cap_logged = "", 0, ""  # billed Google requests today, over every user (in memory)
+google_cap_logged = ""  # the day the cap was last logged
 INDIA_BBOX = "68,6,98,36"
 AREA_KINDS = {"suburb", "neighbourhood", "quarter", "city_district", "locality", "village", "town", "city", "hamlet"}
 TTL = 86400
@@ -88,20 +88,19 @@ async def _google(s, text: str, kind: str, api_key: str) -> list[dict]:
 
 
 def _google_allowed(now: float) -> bool:
-    """Count one billed Google request against flats_google_suggest_per_day (local calendar day, every user).
-    False (no request) once the cap is reached or when it is 0."""
-    global google_day, google_used, google_cap_logged
-    day = time.strftime("%Y-%m-%d", time.localtime(now))
-    if day != google_day:
-        google_day, google_used = day, 0
-    cap = config.get("flats_google_suggest_per_day", GOOGLE_PER_DAY_DEFAULT)
-    cap = GOOGLE_PER_DAY_DEFAULT if cap is None else int(cap)
-    if google_used >= cap:
-        if cap > 0 and google_cap_logged != day:
+    """Count one billed Google request against flats_google_suggest_per_day (local day, every user, kept in app.db).
+    False (no request) once the cap is reached, when it is 0, past the monthly spend limit or with Google stopped."""
+    global google_cap_logged
+    if why := usage.refused("places", now):
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        if (why != "daily" or usage.cap("places") > 0) and google_cap_logged != day:
             google_cap_logged = day
-            log.info("flats: suggest Google daily cap (%d) reached, no fallback until tomorrow", cap)
+            if why == "daily":
+                log.info("flats: suggest Google daily cap (%d) reached, no fallback until tomorrow", usage.cap("places"))
+            else:
+                log.info("flats: suggest Google fallback refused (%s)", why)
         return False
-    google_used += 1
+    usage.add("places", now=now)
     return True
 
 
