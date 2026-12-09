@@ -113,7 +113,10 @@ def blocked(api: str, now: float | None = None) -> str | None:
 
 def _notify(api: str, why: str, now: float | None) -> None:
     """One Discord DM to the streamer per api per day ("daily") or per month ("monthly"); the outbox's
-    dedupe key makes every later refusal free. Never raises: a broken outbox must not break a search."""
+    dedupe key makes every later refusal free. A cap of 0 means "off", never a limit reached, so it sends nothing.
+    Never raises: a broken outbox must not break a search."""
+    if why == "daily" and cap(api) <= 0:
+        return
     day, spent = _day(now), round(spend_view(now)["month_inr"])
     if why == "daily":
         key = f"google_cap:{api}:{day}"

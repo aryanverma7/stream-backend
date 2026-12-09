@@ -214,12 +214,19 @@ def test_discord_once_per_month_for_the_spend_limit():
 
 
 def test_enqueue_failure_never_breaks_the_caller(monkeypatch):
-    config._data["flats_route_per_day"] = 0
+    config._data["flats_route_per_day"] = 1
+    usage.add("routes", now=NOON)
 
     def boom(*a, **k):
         raise RuntimeError("outbox down")
     monkeypatch.setattr(usage.notify_outbox, "enqueue", boom)
     assert usage.allow("routes", NOON) is False
+
+
+def test_cap_of_zero_is_off_and_sends_no_dm():
+    config._data["flats_route_per_day"] = 0
+    assert usage.blocked("routes", NOON) == "daily" and not usage.allow("routes", NOON)
+    assert not db.get().execute("SELECT 1 FROM sqlite_master WHERE name = 'dm_outbox'").fetchone()
 
 
 @pytest.mark.asyncio
