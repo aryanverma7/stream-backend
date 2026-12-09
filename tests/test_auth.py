@@ -214,6 +214,12 @@ class TestMiddleware:
         assert "next=" in caught.value.location
 
     @pytest.mark.asyncio
+    async def test_a_session_less_prep_visit_redirects_into_the_login_flow(self):
+        with pytest.raises(web.HTTPFound) as caught:
+            await auth.auth_middleware(request_for("/prep"), passthrough)
+        assert caught.value.location.startswith("/auth/login?")
+
+    @pytest.mark.asyncio
     async def test_an_api_call_gets_a_plain_401_rather_than_a_redirect(self):
         response = await auth.auth_middleware(request_for("/api/config"), passthrough)
         assert response.status == 401
@@ -509,3 +515,13 @@ class TestHashedSessions:
         token = auth.create_session("aryan", "admin")
         await auth.handle_logout(_cookie(token))
         assert db.get().execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("open_login", [False, True])
+@pytest.mark.parametrize("role", ["editor", "flats"])
+def test_prep_is_admin_only_even_while_flats_login_is_open(role, open_login, monkeypatch):
+    monkeypatch.setitem(config._data, "flats_open_login", open_login)
+    allowed = auth.allowed_paths(role)
+    for path in ("/prep", "/api/prep"):
+        assert not any(auth.path_matches(path, p) for p in allowed)
+    assert auth.allowed_paths("admin") is None
