@@ -14,6 +14,8 @@ TEXTISH = {"", "text", "search"}
 HINT = re.compile(r"search|locality|city|area", re.I)
 STRONG = re.compile(r"locality|landmark|project|society|builder", re.I)  # the box that takes an area
 NOT_AREA = re.compile(r"property code|prop_id", re.I)  # 99acres' other search box
+CITY_NAMES = ({"bengaluru", "bangalore"}, {"gurugram", "gurgaon"}, {"mumbai", "bombay"}, {"kolkata", "calcutta"},
+              {"chennai", "madras"})
 KEY_DELAY = 0.15
 SUGGEST_WAIT = 4
 MOVE_WAIT = 15
@@ -96,10 +98,23 @@ def _norm(s: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", s.lower()))
 
 
-def match_suggestion(texts: list[str], area: str) -> int | None:
-    """First suggestion whose text contains the area (case, spaces and punctuation ignored)."""
+def city_words(city: str) -> set[str]:
+    """The city as a site may spell it: its own name plus a known second spelling (Bengaluru/Bangalore)."""
+    c = _norm(city)
+    return next((g for g in CITY_NAMES if c in g), {c}) if c else set()
+
+
+def has_city(text: str, city: str) -> bool:
+    t = _norm(text)
+    return any(w in t for w in city_words(city))
+
+
+def match_suggestion(texts: list[str], area: str, city: str = "") -> int | None:
+    """First suggestion whose text contains the area (case, spaces and punctuation ignored); one that also names
+    the city wins over one that does not."""
     want = _norm(area)
-    return next((i for i, t in enumerate(texts) if want and want in _norm(t)), None)
+    hits = [i for i, t in enumerate(texts) if want and want in _norm(t)]
+    return next((i for i in hits if has_city(texts[i], city)), hits[0] if hits else None)
 
 
 INPUTS_JS = """JSON.stringify(Array.from(document.querySelectorAll('input')).map(e => {
@@ -189,9 +204,9 @@ async def _moved(tab, start: str, seconds: int) -> str | None:
     return None
 
 
-async def resolve(browser, site: str, area: str, mode: str) -> str:
+async def resolve(browser, site: str, area: str, mode: str, city: str = "") -> str:
     """Open the site's home page in a new tab, choose Rent/Buy, type the area, click the suggestion that names it
-    and return the URL the site moves to. Raises LookupError when a step finds nothing; cookies are never read."""
+    and return the URL the site moves to (the city must show in that suggestion or URL). Raises LookupError when a step finds nothing; cookies are never read."""
     from nodriver import cdp
     from flats.browser import TIMEZONE, check
 
@@ -211,7 +226,7 @@ async def resolve(browser, site: str, area: str, mode: str) -> str:
         word = _norm(area).split(" ")[0] if _norm(area) else ""
         box = await tab.evaluate(BOX_JS % json.dumps(word))
         texts = suggestion_texts(box) if box else []
-        i = match_suggestion(texts, area)
+        i = match_suggestion(texts, area, city)
         if i is None:
             raise LookupError(f"no suggestion contains the area ({len(texts)} suggestions)")
         start = await tab.evaluate("location.href")
@@ -225,6 +240,8 @@ async def resolve(browser, site: str, area: str, mode: str) -> str:
             url = await _moved(tab, start, MOVE_WAIT)
         if url is None:
             raise LookupError("the site did not leave the home page")
+        if city and not (has_city(texts[i], city) or has_city(url, city)):  # same-named locality in another city
+            raise LookupError("the suggestion and the URL do not name the city")
         return url
     finally:
         try:

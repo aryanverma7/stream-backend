@@ -540,7 +540,7 @@ class Resolver:
     def __init__(self, answer):
         self.answer, self.calls = answer, []
 
-    async def resolve(self, site, area, mode):
+    async def resolve(self, site, area, mode, city=""):
         self.calls.append((site, area, mode))
         if isinstance(self.answer, BaseException):
             raise self.answer
@@ -608,3 +608,11 @@ async def test_browser_fetcher_resolve_needs_a_backend_that_can():
     fake.resolve = Resolver("https://housing.com/rent/x-horamavu-agara").resolve
     async with fetcher(fake) as b:
         assert await b.resolve("housing", "Horamavu Agara", "rent") == "https://housing.com/rent/x-horamavu-agara"
+
+
+def test_the_city_must_show_in_the_suggestion():
+    from flats.resolve import has_city, match_suggestion
+    texts = ["Model Town, Ludhiana", "Model Town, Delhi"]
+    assert match_suggestion(texts, "Model Town", "Delhi") == 1 and match_suggestion(texts, "Model Town") == 0
+    assert has_city("flats-in-horamavu-agara-bangalore", "Bengaluru") and not has_city("x-ludhiana", "Delhi")
+    assert match_suggestion(["Horamavu Agara, Bengaluru"], "Horamavu Agara", "Bangalore") == 0

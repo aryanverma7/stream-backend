@@ -175,7 +175,7 @@ async def ensure_area_url(http, source: str, city: str, area: str, mode: str) ->
     if now - _resolve_failed.get(key, -RESOLVE_RETRY_SECONDS) < RESOLVE_RETRY_SECONDS:
         return
     try:
-        url = await http.resolve(source, area, mode)
+        url = await http.resolve(source, area, mode, city)
         if not area_url_ok(url, source) or link_mode(url) not in (None, mode) or slug(area) not in url.lower():
             raise LookupError("the site led somewhere that is not this area")
     except Blocked:
