@@ -942,3 +942,28 @@ async def test_a_launch_finishing_after_the_caller_was_cancelled_is_closed():
         await t
     await asyncio.sleep(0.3)
     assert closed == [1]
+
+
+async def test_a_launch_that_finished_as_the_caller_was_cancelled_is_closed(monkeypatch):
+    from flats import browser
+    closed = []
+
+    class B:
+        async def close(self):
+            closed.append(1)
+
+    async def quick(proxy):
+        return B()
+
+    real_wait = asyncio.wait
+
+    async def cancelled_wait(tasks, timeout=None):
+        await real_wait(tasks)  # the launch is done ...
+        raise asyncio.CancelledError  # ... and the caller is cancelled at that moment
+
+    monkeypatch.setattr(browser.asyncio, "wait", cancelled_wait)
+    f = BrowserFetcher(launch=quick, sleep=_nosleep, proxies=[])
+    with pytest.raises(asyncio.CancelledError):
+        await f.get("https://www.99acres.com/search?x=1")
+    await asyncio.sleep(0.05)
+    assert closed == [1]

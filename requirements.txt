@@ -1,3 +1,4 @@
+# Python 3.11 or newer (asyncio.timeout in flats/browser.py); production runs 3.14
 # Kept deliberately minimal per Task #3's design principle: favor lightweight
 # dependencies given the Mac Mini's age (2012 model). aiohttp alone covers
 # HTTP server, WebSocket server, AND outbound WebSocket client - no need for

@@ -350,11 +350,15 @@ class BrowserFetcher:
         def late(t):  # a launch that ends after we stopped waiting (timeout or cancel) is closed
             if not t.cancelled() and t.exception() is None:
                 asyncio.ensure_future(t.result().close())
+        waited = False
         try:
             await asyncio.wait({task}, timeout=PAGE_TIMEOUT)
+            waited = True
         finally:
             if not task.done():
                 task.add_done_callback(late)
+            elif not waited:  # cancelled just as the launch finished: nobody will use it
+                late(task)
         if not task.done():
             raise RuntimeError(f"browser did not start within {PAGE_TIMEOUT} s")
         self.session = task.result()
