@@ -841,7 +841,7 @@ async def test_area_names_survives_a_malformed_nominatim_answer(monkeypatch):
     with aioresponses() as m:
         m.get(nom, payload=[{"address": {"suburb": "Horamavu", "road": "Hennur Road"},
                              "display_name": "Jayanti Nagar, HRBR Layout, Bengaluru"}])
-        assert await sources.area_names("Jayantinagara", "Bengaluru") == ["Horamavu", "HRBR Layout", "Hennur Road"]
+        assert await sources.area_names("Jayantinagara", "Bengaluru") == ["Horamavu", "HRBR Layout"]  # never the road
 
 
 async def test_ensure_area_url_passes_other_names_and_keeps_the_url_under_the_typed_area(monkeypatch):

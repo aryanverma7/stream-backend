@@ -162,7 +162,7 @@ def area_url(source: str, city: str, area: str, params: dict, mode: str | None =
 
 _resolve_failed: dict[str, float] = {}
 RESOLVE_RETRY_SECONDS = 3600
-NAME_PARTS = ("suburb", "neighbourhood", "quarter", "residential")  # Nominatim address parts, then layouts, then road
+NAME_PARTS = ("suburb", "neighbourhood", "quarter", "residential")  # Nominatim address parts, then layouts (never the road: a road runs through other localities)
 _last_nominatim = 0.0
 
 
@@ -176,8 +176,8 @@ def nominatim_wait() -> float:
 
 
 async def area_names(area: str, city: str) -> list[str]:
-    """Other names of the place, for a site that does not know the typed one: its suburb, neighbourhood, layout
-    and road as OpenStreetMap Nominatim gives them (one request, 1 s apart, cached 30 days in flat_places as
+    """Other names of the place, for a site that does not know the typed one: its suburb, neighbourhood and layout
+    as OpenStreetMap Nominatim gives them (one request, 1 s apart, cached 30 days in flat_places as
     names|<city>|<area>). A failed lookup is [] and not cached."""
     key = f"names|{_city(city)}|{slug(area)}"
     if (hit := store.cache_get("flat_places", key)) is not None:
@@ -194,8 +194,7 @@ async def area_names(area: str, city: str) -> list[str]:
         first = res[0] if isinstance(res, list) and res and isinstance(res[0], dict) else {}
         addr = first.get("address") if isinstance(first.get("address"), dict) else {}
         layouts = [p.strip() for p in str(first.get("display_name") or "").split(",") if "layout" in p.lower()]
-        names = list(dict.fromkeys([str(addr[k]) for k in NAME_PARTS if addr.get(k)] + layouts
-                                   + ([str(addr["road"])] if addr.get("road") else [])))
+        names = list(dict.fromkeys([str(addr[k]) for k in NAME_PARTS if addr.get(k)] + layouts))
     except Exception as e:
         log.info("flats: other names for %r not found (%s)", area, type(e).__name__)
         return []
