@@ -862,3 +862,23 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
     store.geocode_put("bagmane constellation, bangalore", (12.98, 77.69))  # ~10 km out
     assert await search.geocode_office(None, aquila, "Bangalore") == \
         ((12.98, 77.69), "Bagmane Constellation", False)
+
+
+def test_name_ok_drops_other_scripts_and_bare_stage_names():
+    from flats.commute import name_ok
+    assert name_ok("Jayanagar") and name_ok("HRBR Layout")
+    assert not name_ok("ಹಿರಂಡಹಳ್ಳಿ") and not name_ok("2nd Stage") and not name_ok("")
+
+
+@pytest.mark.asyncio
+async def test_a_bad_first_name_does_not_hide_a_later_good_one(monkeypatch):
+    import re
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {})
+    res = {"results": [{"types": ["sublocality"], "location": {"latitude": 12.95, "longitude": 77.65},
+                        "addressComponents": [{"longText": "2nd Stage", "types": ["sublocality"]},
+                                              {"longText": "BTM Layout", "types": ["sublocality"]}]}]}
+    with aioresponses() as m:
+        m.get(re.compile(r".*geocode.*"), payload=res)
+        async with Http(sleep=_nosleep) as http:
+            assert await commute.Namer(http, "key")((12.95, 77.65)) == "BTM Layout"

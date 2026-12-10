@@ -6,6 +6,7 @@ flat_routes under rounded coordinates, so flats in one society share them. The a
 found by routing a grid of points to both offices (candidate_areas)."""
 from __future__ import annotations
 
+import re
 import asyncio
 import math
 from datetime import date, datetime, timedelta, timezone
@@ -247,6 +248,14 @@ def grid(center, half_km: float, step_km: float) -> list[tuple[float, float]]:
             for i in range(-n, n + 1) for j in range(-n, n + 1)]
 
 
+_GENERIC = re.compile(r"^\d+(st|nd|rd|th)?\s+(stage|phase|block|sector|main|cross)$", re.I)
+
+
+def name_ok(n: str) -> bool:
+    """A name the sites can know: Latin letters only (no Kannada script) and not a bare "2nd Stage"."""
+    return bool(n) and n.isascii() and not _GENERIC.match(n.strip())
+
+
 class Namer:
     """name(p): a known locality within LOCALITY_KM of p, else None (cached 30 days in flat_places, "" = none).
     Google's reverse geocode, counted as "geocode" in flat_google_usage under its own cap. At most GEOCODE_MAX
@@ -260,13 +269,13 @@ class Namer:
     async def __call__(self, p) -> str | None:
         k = "rev|" + point(p)
         if (hit := store.cache_get("flat_places", k)) is not None:
-            return hit or None
+            return hit if name_ok(hit) else None
         if not self.key or self.denied or self.n >= self.limit or usage.refused("geocode"):
             return None
         self.n += 1
         usage.add("geocode")
         try:  # the key goes in a header, never the URL; never log str(e)
-            async with self.http.session.get(f"{GEOCODE_URL}{p[0]:.6f},{p[1]:.6f}", headers={
+            async with self.http.session.get(f"{GEOCODE_URL}{p[0]:.6f},{p[1]:.6f}", params={"languageCode": "en"}, headers={
                     "X-Goog-Api-Key": self.key,
                     "X-Goog-FieldMask": "results.types,results.location,results.addressComponents"}) as r:
                 if r.status in (401, 403):
@@ -286,9 +295,12 @@ class Namer:
                     and km(p, (loc["latitude"], loc["longitude"])) <= LOCALITY_KM):
                 continue
             name = next((c["longText"] for c in res.get("addressComponents") or [] if isinstance(c, dict)
-                         and isinstance(c.get("longText"), str) and LOCALITY_TYPES & set(c.get("types") or [])), "")
+                         and isinstance(c.get("longText"), str) and name_ok(c["longText"])
+                         and LOCALITY_TYPES & set(c.get("types") or [])), "")
             if name:
                 break
+        if not name_ok(name):
+            name = ""
         store.cache_put("flat_places", {k: name})
         return name or None
 

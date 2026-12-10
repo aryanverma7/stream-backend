@@ -48,6 +48,11 @@ XHR_MAX = 20  # captured answers per page
 _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 
 
+PAGE_TIMEOUT = 90  # seconds, one page through the browser
+CLOSE_TIMEOUT = 10  # seconds, closing a browser
+RESOLVE_TIMEOUT = 150  # seconds, one area-URL lookup
+
+
 class BrowserUnavailable(Exception):
     """flats_browser names a backend whose package is not installed (or cannot do what is asked)."""
 
@@ -330,24 +335,54 @@ class BrowserFetcher:
         async with self.lock:
             await self._close()
 
+    async def _shut(self, s):
+        try:
+            await asyncio.wait_for(s.close(), CLOSE_TIMEOUT)  # a wedged browser must not hold the lock either
+        except Exception as e:  # a browser that will not close must not hide the search's own error
+            log.warning("flats: browser close failed: %s", self._clean(e) or type(e).__name__)
+
     async def _close(self):
         s, self.session = self.session, None
         if s is not None:
-            try:
-                await s.close()
-            except Exception as e:  # a browser that will not close must not hide the search's own error
-                log.warning("flats: browser close failed: %s", self._clean(e))
+            await self._shut(s)
+
+    async def _start(self):
+        """Launch the browser within PAGE_TIMEOUT. A launch that finishes after the cut-off is closed, not left running."""
+        log.info("flats: starting browser via %s", where(self._proxy()))
+        task = asyncio.ensure_future(self.launch(self._proxy()))
+
+        def late(t):  # a launch that ends after we stopped waiting (timeout or cancel) is closed
+            if not t.cancelled() and t.exception() is None:
+                asyncio.ensure_future(self._shut(t.result()))
+        waited = False
+        try:
+            await asyncio.wait({task}, timeout=PAGE_TIMEOUT)
+            waited = True
+        finally:
+            if not task.done():
+                task.add_done_callback(late)
+            elif not waited:  # cancelled just as the launch finished: nobody will use it
+                late(task)
+        if not task.done():
+            raise RuntimeError(f"browser did not start within {PAGE_TIMEOUT} s")
+        self.session = task.result()
 
     async def _once(self, url: str, headers: dict | None) -> str:
+        cm = None
         try:
             if self.session is None:
-                log.info("flats: starting browser via %s", where(self._proxy()))
-                self.session = await self.launch(self._proxy())
+                await self._start()
             # the launch's own user agent, always: one identity per launch
             headers = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
-            status, body, *xhr = await self.session.fetch(url, headers)
+            async with asyncio.timeout(PAGE_TIMEOUT) as cm:
+                status, body, *xhr = await self.session.fetch(url, headers)
         except asyncio.CancelledError:
             raise
+        except TimeoutError as e:
+            if cm is None or not cm.expired():  # the page's own timeout (a missing element): a plain failure
+                raise RuntimeError(self._clean(e)) from None
+            await self._close()  # a page that never finishes must not hold the lock for the whole search
+            raise RuntimeError(f"page took over {PAGE_TIMEOUT} s") from None
         except (Blocked, BrowserUnavailable) as e:  # same kind, text cleaned: errors[] and events quote it
             raise type(e)(redact(str(e), self.proxies)) from None
         except Exception as e:  # backend errors can quote the proxy URL with its password
@@ -374,15 +409,21 @@ class BrowserFetcher:
             raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
         await self.sleep(random.uniform(*delay))
         async with self.lock:
+            cm = None
             try:
                 if self.session is None:
-                    log.info("flats: starting browser via %s", where(self._proxy()))
-                    self.session = await self.launch(self._proxy())
+                    await self._start()
                 if not hasattr(self.session, "resolve"):
                     raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
-                return await self.session.resolve(site, area, mode, city, names)
+                async with asyncio.timeout(RESOLVE_TIMEOUT) as cm:
+                    return await self.session.resolve(site, area, mode, city, names)
             except asyncio.CancelledError:
                 raise
+            except TimeoutError as e:
+                if cm is None or not cm.expired():
+                    raise RuntimeError(self._clean(e)) from None
+                await self._close()
+                raise RuntimeError(f"area lookup took over {RESOLVE_TIMEOUT} s") from None
             except (Blocked, BrowserUnavailable, LookupError) as e:
                 raise type(e)(redact(str(e), self.proxies)) from None
             except Exception as e:

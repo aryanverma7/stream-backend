@@ -857,3 +857,147 @@ async def test_ensure_area_url_passes_other_names_and_keeps_the_url_under_the_ty
     r.can_resolve = True
     await ensure_area_url(r, "housing", "Bengaluru", "MSO Colony", "rent")
     assert r.names == ["Cox Town"] and area_url("housing", "Bengaluru", "MSO Colony", {}, "rent") == good
+
+
+async def test_a_page_that_never_finishes_is_cut_off_and_the_browser_restarted(monkeypatch):
+    from flats import browser
+
+    class Hang(Fake):
+        async def fetch(self, url, headers):
+            self.urls.append(url)
+            if len(self.urls) == 1:
+                await asyncio.sleep(3600)
+            return 200, PAGE
+
+    monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
+    fake = Hang()
+    f = fetcher(fake)
+    with pytest.raises(RuntimeError, match="took over"):
+        await f.get("https://www.99acres.com/search?x=1")
+    assert fake.closed == 1  # the stuck browser was closed
+    await f.get("https://www.99acres.com/search?x=2")  # the next page gets a fresh launch
+    assert len(fake.launched) == 2
+
+
+async def test_a_browser_that_never_starts_is_cut_off(monkeypatch):
+    from flats import browser
+
+    async def never(proxy):
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
+    f = BrowserFetcher(launch=never, sleep=_nosleep, proxies=[])
+    with pytest.raises(RuntimeError, match="did not start"):
+        await f.get("https://www.99acres.com/search?x=1")
+
+
+async def test_a_pages_own_timeout_is_a_plain_failure_not_a_restart():
+    class Slow(Fake):
+        async def fetch(self, url, headers):
+            raise asyncio.TimeoutError("no such element")
+
+    fake = Slow()
+    f = fetcher(fake)
+    with pytest.raises(RuntimeError) as e:
+        await f.get("https://www.99acres.com/search?x=1")
+    assert "took over" not in str(e.value) and fake.closed == 0
+
+
+async def test_a_launch_that_finishes_late_is_closed(monkeypatch):
+    from flats import browser
+    closed = []
+
+    class B:
+        async def close(self):
+            closed.append(1)
+
+    async def slow(proxy):
+        await asyncio.sleep(0.15)
+        return B()
+
+    monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
+    f = BrowserFetcher(launch=slow, sleep=_nosleep, proxies=[])
+    with pytest.raises(RuntimeError, match="did not start"):
+        await f.get("https://www.99acres.com/search?x=1")
+    await asyncio.sleep(0.3)
+    assert closed == [1]
+
+
+async def test_a_launch_finishing_after_the_caller_was_cancelled_is_closed():
+    closed = []
+
+    class B:
+        async def close(self):
+            closed.append(1)
+
+    async def slow(proxy):
+        await asyncio.sleep(0.15)
+        return B()
+
+    f = BrowserFetcher(launch=slow, sleep=_nosleep, proxies=[])
+    t = asyncio.ensure_future(f.get("https://www.99acres.com/search?x=1"))
+    await asyncio.sleep(0.05)
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    await asyncio.sleep(0.3)
+    assert closed == [1]
+
+
+async def test_a_launch_that_finished_as_the_caller_was_cancelled_is_closed(monkeypatch):
+    from flats import browser
+    closed = []
+
+    class B:
+        async def close(self):
+            closed.append(1)
+
+    async def quick(proxy):
+        return B()
+
+    real_wait = asyncio.wait
+
+    async def cancelled_wait(tasks, timeout=None):
+        await real_wait(tasks)  # the launch is done ...
+        raise asyncio.CancelledError  # ... and the caller is cancelled at that moment
+
+    monkeypatch.setattr(browser.asyncio, "wait", cancelled_wait)
+    f = BrowserFetcher(launch=quick, sleep=_nosleep, proxies=[])
+    with pytest.raises(asyncio.CancelledError):
+        await f.get("https://www.99acres.com/search?x=1")
+    await asyncio.sleep(0.05)
+    assert closed == [1]
+
+
+async def test_an_area_lookup_that_never_finishes_is_cut_off_and_the_browser_restarted(monkeypatch):
+    from flats import browser
+
+    class Hang(Fake):
+        async def resolve(self, site, area, mode, city="", names=()):
+            await asyncio.sleep(3600)
+
+    monkeypatch.setattr(browser, "RESOLVE_TIMEOUT", 0.05)
+    fake = Hang()
+    f = fetcher(fake, backend="nodriver")
+    f.can_resolve = True
+    with pytest.raises(RuntimeError, match="area lookup took over"):
+        await f.resolve("housing", "Horamavu", "rent", "Bengaluru")
+    assert fake.closed == 1
+
+
+async def test_a_browser_that_will_not_close_does_not_hold_the_lock(monkeypatch):
+    from flats import browser
+
+    class Wedged(Fake):
+        async def fetch(self, url, headers):
+            await asyncio.sleep(3600)
+
+        async def close(self):
+            await asyncio.sleep(3600)
+
+    monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
+    monkeypatch.setattr(browser, "CLOSE_TIMEOUT", 0.05)
+    f = fetcher(Wedged())
+    with pytest.raises(RuntimeError, match="took over"):
+        await asyncio.wait_for(f.get("https://www.99acres.com/search?x=1"), 5)
+    assert f.session is None
