@@ -808,10 +808,40 @@ async def test_resolve_stops_after_four_queries(nodriver):
 
 async def test_resolve_refuses_another_city_even_on_a_loose_match(nodriver):
     p = Page({"Jayantinagara": ["Jayanti Nagar, Chennai"]}, "https://housing.com/rent/x-jayanti-nagar-P1")
-    with pytest.raises(LookupError, match="city"):
+    with pytest.raises(LookupError):
         await p.R.resolve(p, "housing", "Jayantinagara", "rent", "Bengaluru")
-    p = Page({"Jayan": ["Jayanti Nagar, Horamavu, Bengaluru"]}, "https://housing.com/rent/x-jayanti-nagar-P1")
+    p = Page({"Jayantinagara": ["Jayantinagara, Chennai"]}, "https://housing.com/rent/x-jayantinagara-P1")
+    with pytest.raises(LookupError, match="city"):  # a whole-word hit still meets the final city check
+        await p.R.resolve(p, "housing", "Jayantinagara", "rent", "Bengaluru")
+
+
+async def test_a_loose_match_in_another_city_does_not_stop_the_later_queries(nodriver):
+    p = Page({"Jayantinagara": ["Jayanti Nagar, Chennai"], "Jayan": ["Jayanti Nagar, Horamavu, Bengaluru"]},
+             "https://housing.com/rent/x-jayanti-nagar-P1")
     assert await p.R.resolve(p, "housing", "Jayantinagara", "rent", "Bengaluru") == p.moves_to
+    assert p.queries == ["Jayantinagara", "Jayan"]
+
+
+def test_a_url_word_must_be_most_of_the_name():
+    from flats.resolve import url_names
+    assert not url_names("https://housing.com/rent/flats-for-rent-in-btm-layout-bengaluru-P1", "HSR Layout")
+    assert url_names("https://housing.com/rent/flats-for-rent-in-hsr-layout-bengaluru-P1", "HSRLayout")
+
+
+async def test_area_names_survives_a_malformed_nominatim_answer(monkeypatch):
+    import re as _re
+    from aioresponses import aioresponses
+    from flats import sources
+    monkeypatch.setattr(sources, "nominatim_wait", lambda: 0)
+    nom = _re.compile(r"^https://nominatim\.openstreetmap\.org/search")
+    for i, body in enumerate(({"error": "x"}, ["Horamavu"], [{"address": "Horamavu", "display_name": None}])):
+        with aioresponses() as m:
+            m.get(nom, payload=body)
+            assert await sources.area_names(f"Odd place {i}", "Bengaluru") == []
+    with aioresponses() as m:
+        m.get(nom, payload=[{"address": {"suburb": "Horamavu", "road": "Hennur Road"},
+                             "display_name": "Jayanti Nagar, HRBR Layout, Bengaluru"}])
+        assert await sources.area_names("Jayantinagara", "Bengaluru") == ["Horamavu", "HRBR Layout", "Hennur Road"]
 
 
 async def test_ensure_area_url_passes_other_names_and_keeps_the_url_under_the_typed_area(monkeypatch):

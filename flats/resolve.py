@@ -133,19 +133,24 @@ def _compact(s: str) -> str:
 
 def loose_same(a: str, b: str) -> bool:
     """Spaces, hyphens and punctuation ignored, one contains the other or they share an 80% prefix ("Jayantinagara"
-    is "Jayanti Nagar"). Both must be at least 6 characters and hold the same numbers (Sector 1 is not Sector 10)."""
+    is "Jayanti Nagar"). Both must be at least 6 characters, the shorter at least 80% of the longer ("layout" is not
+    "HSR Layout"), and hold the same numbers (Sector 1 is not Sector 10)."""
     a, b = _compact(a), _compact(b)
-    if len(a) < LOOSE_MIN or len(b) < LOOSE_MIN or re.findall(r"\d+", a) != re.findall(r"\d+", b):
+    short, long_ = sorted((len(a), len(b)))
+    if short < LOOSE_MIN or short < 0.8 * long_ or re.findall(r"\d+", a) != re.findall(r"\d+", b):
         return False
-    return a in b or b in a or len(os.path.commonprefix([a, b])) >= 0.8 * max(len(a), len(b))
+    return a in b or b in a or len(os.path.commonprefix([a, b])) >= 0.8 * long_
 
 
 def match_suggestion(texts: list[str], area: str, city: str = "") -> int | None:
     """The suggestion that names the area as whole words, case, spaces and punctuation ignored, else one that names
-    it loosely (loose_same, the whole text or one comma part). Best first: the area is the whole first part of the
-    text and the city shows, then the city shows, then the area is the whole first part, then the first that names it."""
+    it loosely (loose_same, the whole text or one comma part; with a city given, only where the city shows, so a
+    same-sounding place elsewhere is passed over and the next query still runs). Best first: the area is the whole
+    first part of the text and the city shows, then the city shows, then the area is the whole first part, then the
+    first that names it."""
     want = _norm(area)
-    for same in (lambda t: has_words(t, want), lambda t: any(loose_same(p, area) for p in (t, *t.split(",")))):
+    for same in (lambda t: has_words(t, want),
+                 lambda t: (not city or has_city(t, city)) and any(loose_same(p, area) for p in (t, *t.split(",")))):
         hits = [i for i, t in enumerate(texts) if same(t)]
         if hits:
             return max(hits, key=lambda i: (2 * (_norm(texts[i].split(",")[0]) == want) + has_city(texts[i], city), -i))

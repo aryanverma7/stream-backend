@@ -162,8 +162,17 @@ def area_url(source: str, city: str, area: str, params: dict, mode: str | None =
 
 _resolve_failed: dict[str, float] = {}
 RESOLVE_RETRY_SECONDS = 3600
-NAME_PARTS = ("suburb", "neighbourhood", "quarter", "residential", "road")  # Nominatim address parts, in this order
-_names_lock = asyncio.Lock()
+NAME_PARTS = ("suburb", "neighbourhood", "quarter", "residential")  # Nominatim address parts, then layouts, then road
+_last_nominatim = 0.0
+
+
+def nominatim_wait() -> float:
+    """Seconds to wait before the next Nominatim request, the slot taken now (its rule: at most 1 request per
+    second, shared by every caller)."""
+    global _last_nominatim
+    wait = max(0.0, 1.0 - (time.monotonic() - _last_nominatim))
+    _last_nominatim = time.monotonic() + wait
+    return wait
 
 
 async def area_names(area: str, city: str) -> list[str]:
@@ -176,20 +185,20 @@ async def area_names(area: str, city: str) -> list[str]:
     url = "https://nominatim.openstreetmap.org/search?" + urlencode(
         {"q": f"{area}, {city}, India", "format": "json", "limit": 1, "countrycodes": "in", "addressdetails": 1})
     try:
-        async with _names_lock:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10),
-                                             headers={"User-Agent": "flat-finder (personal)"}) as s:
-                async with s.get(url) as r:
-                    r.raise_for_status()
-                    res = await r.json(content_type=None)
-            await asyncio.sleep(1)  # Nominatim's rule: at most 1 request per second
+        await asyncio.sleep(nominatim_wait())
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10),
+                                         headers={"User-Agent": "flat-finder (personal)"}) as s:
+            async with s.get(url) as r:
+                r.raise_for_status()
+                res = await r.json(content_type=None)
+        first = res[0] if isinstance(res, list) and res and isinstance(res[0], dict) else {}
+        addr = first.get("address") if isinstance(first.get("address"), dict) else {}
+        layouts = [p.strip() for p in str(first.get("display_name") or "").split(",") if "layout" in p.lower()]
+        names = list(dict.fromkeys([str(addr[k]) for k in NAME_PARTS if addr.get(k)] + layouts
+                                   + ([str(addr["road"])] if addr.get("road") else [])))
     except Exception as e:
         log.info("flats: other names for %r not found (%s)", area, type(e).__name__)
         return []
-    addr = (res[0].get("address") or {}) if res and isinstance(res[0], dict) else {}
-    layouts = [p.strip() for p in str(res[0].get("display_name", "") if res else "").split(",") if "layout" in p.lower()]
-    names = list(dict.fromkeys([str(addr[k]) for k in NAME_PARTS[:4] if addr.get(k)] + layouts
-                               + ([str(addr["road"])] if addr.get("road") else [])))
     store.cache_put("flat_places", {key: names})
     return names
 
