@@ -71,10 +71,18 @@ def parse(items: list[dict], mode: str) -> list[Listing]:
     return out
 
 
+# MagicBricks still files these cities under their old names: cityName=Bengaluru is a 500, Bangalore works
+_CITY = {"bengaluru": "Bangalore", "bangalore": "Bangalore", "gurugram": "Gurgaon", "bombay": "Mumbai"}
+
+
+def city_name(city: str) -> str:
+    return _CITY.get(city.strip().lower(), city.strip().title())
+
+
 def search_url(q: Query, area: str, page: int) -> str:
     params = {
         "proptype": "Multistorey-Apartment,Builder-Floor-Apartment,Penthouse,Studio-Apartment",
-        "cityName": q.city.title(), "Locality": area, "page": page,
+        "cityName": city_name(q.city), "Locality": area, "page": page,
     }
     if q.bhk:
         params["bedroom"] = ",".join(str(b) for b in q.bhk)
