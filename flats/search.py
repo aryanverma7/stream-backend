@@ -42,7 +42,7 @@ async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | Non
 
 
 FALLBACK_NEAR_KM = 60  # a fallback hit farther from the city centre than this is a state or country, not a place
-FALLBACK_CENTRE_KM = 1  # and one this close to the centre is the city itself
+FALLBACK_CENTRE_KM = 0.5  # and one this close to the centre is the city itself
 
 
 async def geocode_office(http: Http, address: str, city: str) -> tuple[tuple[float, float], str, bool] | None:
@@ -50,8 +50,9 @@ async def geocode_office(http: Http, address: str, city: str) -> tuple[tuple[flo
     its leading parts dropped one at a time ("Mahogany, Manayata Tech Park, Nagavara" -> "Manayata Tech Park,
     Nagavara" -> "Nagavara"), else its last part: OpenStreetMap often lacks the building but has the park or the
     area, which is close enough for a commute. A fallback hit must lie within FALLBACK_NEAR_KM of the city's own
-    position but not within FALLBACK_CENTRE_KM of it: that rules out the city, its state and the country whatever
-    they are called ("Bangalore", "Karnataka", "New Delhi"). At most 4 tries, each cached."""
+    position but not within FALLBACK_CENTRE_KM of it: that rules out the city itself and a state or country (far
+    away) whatever they are called. A neighbouring name that is a real place ("New Delhi" for Delhi, "Navi
+    Mumbai") passes, as it is a usable position; a tiny state or UT that lies within 60 km can too. At most 4 tries, each cached."""
     parts = [p.strip() for p in address.split(",") if p.strip()]
     tries = [", ".join(parts[i:]) for i in range(min(len(parts), 3))]
     if len(parts) > 3:

@@ -625,6 +625,11 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
         store.geocode_put(f"mahogany tower, {tail.lower()}, bangalore", None)
         store.geocode_put(f"{tail.lower()}, bangalore", where)
         assert await search.geocode_office(None, f"Mahogany Tower, {tail}", "Bangalore") is None
+    # a neighbouring real place inside the band is a usable fallback (Delhi: "New Delhi" is ~5 km from the node)
+    store.geocode_put("delhi, india", (28.66, 77.23))
+    store.geocode_put("tower x, new delhi, delhi", None)
+    store.geocode_put("new delhi, delhi", (28.61, 77.21))
+    assert await search.geocode_office(None, "Tower X, New Delhi", "Delhi") == ((28.61, 77.21), "New Delhi", False)
     # a long address still tries its last part
     for t in ("a, b, c, d, park, bangalore", "b, c, d, park, bangalore", "c, d, park, bangalore"):
         store.geocode_put(t, None)
