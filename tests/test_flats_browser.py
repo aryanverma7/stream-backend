@@ -857,3 +857,23 @@ async def test_ensure_area_url_passes_other_names_and_keeps_the_url_under_the_ty
     r.can_resolve = True
     await ensure_area_url(r, "housing", "Bengaluru", "MSO Colony", "rent")
     assert r.names == ["Cox Town"] and area_url("housing", "Bengaluru", "MSO Colony", {}, "rent") == good
+
+
+async def test_a_page_that_never_finishes_is_cut_off_and_the_browser_restarted(monkeypatch):
+    from flats import browser
+
+    class Hang(Fake):
+        async def fetch(self, url, headers):
+            self.urls.append(url)
+            if len(self.urls) == 1:
+                await asyncio.sleep(3600)
+            return 200, PAGE
+
+    monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
+    fake = Hang()
+    f = fetcher(fake)
+    with pytest.raises(RuntimeError, match="took over"):
+        await f.get("https://www.99acres.com/search?x=1")
+    assert fake.closed == 1  # the stuck browser was closed
+    await f.get("https://www.99acres.com/search?x=2")  # the next page gets a fresh launch
+    assert len(fake.launched) == 2

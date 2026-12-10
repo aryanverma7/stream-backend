@@ -862,3 +862,9 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
     store.geocode_put("bagmane constellation, bangalore", (12.98, 77.69))  # ~10 km out
     assert await search.geocode_office(None, aquila, "Bangalore") == \
         ((12.98, 77.69), "Bagmane Constellation", False)
+
+
+def test_name_ok_drops_other_scripts_and_bare_stage_names():
+    from flats.commute import name_ok
+    assert name_ok("Jayanagar") and name_ok("HRBR Layout")
+    assert not name_ok("ಹಿರಂಡಹಳ್ಳಿ") and not name_ok("2nd Stage") and not name_ok("")

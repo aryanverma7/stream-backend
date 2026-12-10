@@ -48,6 +48,10 @@ XHR_MAX = 20  # captured answers per page
 _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 
 
+PAGE_TIMEOUT = 90  # seconds, one page through the browser
+RESOLVE_TIMEOUT = 150  # seconds, one area-URL lookup
+
+
 class BrowserUnavailable(Exception):
     """flats_browser names a backend whose package is not installed (or cannot do what is asked)."""
 
@@ -345,9 +349,12 @@ class BrowserFetcher:
                 self.session = await self.launch(self._proxy())
             # the launch's own user agent, always: one identity per launch
             headers = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
-            status, body, *xhr = await self.session.fetch(url, headers)
+            status, body, *xhr = await asyncio.wait_for(self.session.fetch(url, headers), PAGE_TIMEOUT)
         except asyncio.CancelledError:
             raise
+        except asyncio.TimeoutError:  # a page that never finishes must not hold the lock for the whole search
+            await self._close()
+            raise RuntimeError(f"page took over {PAGE_TIMEOUT} s") from None
         except (Blocked, BrowserUnavailable) as e:  # same kind, text cleaned: errors[] and events quote it
             raise type(e)(redact(str(e), self.proxies)) from None
         except Exception as e:  # backend errors can quote the proxy URL with its password
@@ -380,9 +387,12 @@ class BrowserFetcher:
                     self.session = await self.launch(self._proxy())
                 if not hasattr(self.session, "resolve"):
                     raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
-                return await self.session.resolve(site, area, mode, city, names)
+                return await asyncio.wait_for(self.session.resolve(site, area, mode, city, names), RESOLVE_TIMEOUT)
             except asyncio.CancelledError:
                 raise
+            except asyncio.TimeoutError:
+                await self._close()
+                raise RuntimeError(f"area lookup took over {RESOLVE_TIMEOUT} s") from None
             except (Blocked, BrowserUnavailable, LookupError) as e:
                 raise type(e)(redact(str(e), self.proxies)) from None
             except Exception as e:
