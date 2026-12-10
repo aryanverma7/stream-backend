@@ -1,4 +1,4 @@
-"""Type-ahead: Photon (then Google Places Autocomplete) answers are narrowed to Indian localities (areas) or any place (offices); failures are empty."""
+"""Type-ahead: Google Places Autocomplete (then Photon) answers are narrowed to Indian localities (areas) or any place (offices); failures are empty."""
 import time
 
 import pytest
@@ -38,7 +38,6 @@ KEY = "sekret-google-key-123"
 def _fresh(monkeypatch, tmp_path):
     db.use_path_for_tests(tmp_path / "suggest.db")
     suggest.cache.clear()
-    monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
     monkeypatch.setattr(suggest, "google_cap_logged", "")
     monkeypatch.setattr(config, "_data", {"google_routes_api_key": KEY})
 
@@ -47,14 +46,17 @@ def _sg(text):
     return {"placePrediction": {"placeId": "x", "text": {"text": text}}}
 
 
+GA = [{"value": "Baner", "label": "Baner, Pune, Maharashtra", "place_id": "x"},
+      {"value": "Baner Road", "label": "Baner Road, Baner, Pune", "place_id": "x"}]
+PA = [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}]  # Photon's pick for "Baner", area
 G = [_sg("Baner, Pune, Maharashtra, India"), _sg("Baner Road, Baner, Pune, Maharashtra, India"), _sg("Baner, Pune, Maharashtra"), {}]
 
 
 def test_google_area_value_is_first_part_place_value_is_label():
-    assert suggest.pick_google(G, "area") == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"},
-                                              {"value": "Baner Road", "label": "Baner Road, Baner, Pune"}]
-    assert suggest.pick_google(G, "place") == [{"value": "Baner, Pune, Maharashtra", "label": "Baner, Pune, Maharashtra"},
-                                               {"value": "Baner Road, Baner, Pune", "label": "Baner Road, Baner, Pune"}]
+    assert suggest.pick_google(G, "area") == GA
+    assert suggest.pick_google(G, "place") == [
+        {"value": "Baner, Pune, Maharashtra", "label": "Baner, Pune, Maharashtra", "place_id": "x"},
+        {"value": "Baner Road, Baner, Pune", "label": "Baner Road, Baner, Pune", "place_id": "x"}]
 
 
 def fake_session(calls, photon_ok=True, google_ok=True):
@@ -83,44 +85,45 @@ def fake_session(calls, photon_ok=True, google_ok=True):
 
 
 @pytest.mark.asyncio
-async def test_photon_failure_uses_google_with_key_in_header_only_and_skips_photon_for_ten_minutes():
+async def test_google_first_wins_over_photon_with_key_in_header_only():
     calls = []
-    got = await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False), now=1000)
-    assert got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}, {"value": "Baner Road", "label": "Baner Road, Baner, Pune"}]
-    assert calls[0][0] == "GET" and "photon" in calls[0][1] and calls[0][2] == {"User-Agent": "flat-finder (personal)"}
-    method, url, headers, body = calls[1]
+    got = await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls), now=1000)
+    assert got == GA and len(calls) == 1
+    method, url, headers, body = calls[0]
     assert method == "POST" and url == "https://places.googleapis.com/v1/places:autocomplete" and KEY not in url
     assert headers == {"X-Goog-Api-Key": KEY,
                        "X-Goog-FieldMask": "suggestions.placePrediction.text.text,suggestions.placePrediction.placeId"}
     assert body == {"input": "Baner, Pune", "includedRegionCodes": ["in"], "languageCode": "en",
                     "includedPrimaryTypes": ["sublocality", "neighborhood", "locality"]}
-    calls.clear()
-    await suggest.lookup("Aundh", "Pune", "area", session=fake_session(calls), now=1000 + 599)
-    assert [c[0] for c in calls] == ["POST"]  # still in the skip window
-    calls.clear()
-    got = await suggest.lookup("Wakad", "Pune", "area", session=fake_session(calls), now=1000 + 600)
-    assert [c[0] for c in calls] == ["GET"] and got == [{"value": "Baner", "label": "Baner, Pune, Maharashtra"}]
+
+
+@pytest.mark.asyncio
+async def test_google_failure_falls_back_to_photon():
+    calls = []
+    got = await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, google_ok=False))
+    assert [c[0] for c in calls] == ["POST", "GET"] and got == PA
+    assert "photon" in calls[1][1] and calls[1][2] == {"User-Agent": "flat-finder (personal)"}
 
 
 @pytest.mark.asyncio
 async def test_google_place_body_has_no_city_and_no_types():
     calls = []
-    got = await suggest.lookup("Baner Road", "Pune", "place", session=fake_session(calls, photon_ok=False))
-    assert calls[1][3] == {"input": "Baner Road", "includedRegionCodes": ["in"], "languageCode": "en"}
-    assert got[0] == {"value": "Baner, Pune, Maharashtra", "label": "Baner, Pune, Maharashtra"}
+    got = await suggest.lookup("Baner Road", "Pune", "place", session=fake_session(calls))
+    assert calls[0][3] == {"input": "Baner Road", "includedRegionCodes": ["in"], "languageCode": "en"}
+    assert got[0] == {"value": "Baner, Pune, Maharashtra", "label": "Baner, Pune, Maharashtra", "place_id": "x"}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("key", ["", "  "])
-async def test_no_key_gives_empty_without_asking_or_caching(key):
+async def test_no_key_uses_photon_only(key):
     config._data["google_routes_api_key"] = key
     calls = []
-    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
-    assert [c[0] for c in calls] == ["GET"] and not suggest.cache
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls)) == PA
+    assert [c[0] for c in calls] == ["GET"]
 
 
 @pytest.mark.asyncio
-async def test_google_daily_cap_counts_requests_not_cache_hits_and_resets_next_day(caplog):
+async def test_capped_google_falls_back_to_photon_and_resets_next_day(caplog):
     config._data["flats_google_suggest_per_day"] = 2
     noon = time.mktime((2026, 12, 9, 12, 0, 0, 0, 0, -1))
     calls = []
@@ -130,9 +133,10 @@ async def test_google_daily_cap_counts_requests_not_cache_hits_and_resets_next_d
     assert [c[0] for c in calls].count("POST") == 2 and usage.today("places", noon) == 2
     calls.clear()
     caplog.set_level("INFO")
-    for q in ("Wakad", "Hinjewadi"):  # cap reached: nothing asked, nothing cached
-        assert await suggest.lookup(q, "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon + 60) == []
-    assert "POST" not in [c[0] for c in calls] and ("area", "pune", "wakad") not in suggest.cache
+    for q in ("Wakad", "Hinjewadi"):  # cap reached: Google not asked, Photon answers
+        assert await suggest.lookup(q, "Pune", "area", session=fake_session(calls), now=noon + 60) == PA
+    assert [c[0] for c in calls] == ["GET", "GET"]
+    suggest.cache.clear()
     assert sum("daily cap" in r.getMessage() for r in caplog.records) == 1
     calls.clear()
     got = await suggest.lookup("Wakad", "Pune", "area", session=fake_session(calls, photon_ok=False), now=noon + 86400)
@@ -140,11 +144,13 @@ async def test_google_daily_cap_counts_requests_not_cache_hits_and_resets_next_d
 
 
 @pytest.mark.asyncio
-async def test_google_cap_zero_turns_the_fallback_off():
-    config._data["flats_google_suggest_per_day"] = 0
-    calls = []
-    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False)) == []
-    assert [c[0] for c in calls] == ["GET"] and not suggest.cache
+async def test_google_cap_zero_or_stopped_uses_photon_only():
+    for cfg in ({"flats_google_suggest_per_day": 0}, {"flats_google_enabled": False}):
+        config._data.update(cfg)
+        suggest.cache.clear()
+        calls = []
+        assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls)) == PA
+        assert [c[0] for c in calls] == ["GET"]
 
 
 def test_google_cap_default_is_100():
@@ -248,6 +254,7 @@ async def test_route_needs_a_session_and_limits_quietly(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_lookup_success_builds_url_picks_and_caches():
     suggest.cache.clear()
+    config._data["google_routes_api_key"] = ""
     calls = []
 
     class R:

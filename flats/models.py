@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import asdict, dataclass, field
 
 # Canonical must-have names. Every source maps its own amenity codes/flags onto these.
@@ -45,10 +46,13 @@ def check_commute(c) -> dict | None:
         raise ValueError("commute needs exactly two offices")
     clean = []
     for o in offices:
-        if (not isinstance(o, dict) or set(o) - {"label", "address"}
+        if (not isinstance(o, dict) or set(o) - {"label", "address", "place_id"}
                 or not all(isinstance(o.get(k), str) and o[k].strip() for k in ("label", "address"))):
             raise ValueError("each office needs a label and an address")
-        clean.append({"label": o["label"].strip()[:60], "address": o["address"].strip()[:200]})
+        pid = o.get("place_id") or ""
+        if not isinstance(pid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{0,300}", pid):
+            raise ValueError("place_id must be a Google place id")  # it goes into a Places URL path
+        clean.append({"label": o["label"].strip()[:60], "address": o["address"].strip()[:200], "place_id": pid})
     ttt, gap = c.get("max_ttt_min", 60), c.get("max_gap_min", 10)
     if not _is_num(ttt) or not 5 <= ttt <= 240:
         raise ValueError("max_ttt_min must be a number from 5 to 240")
