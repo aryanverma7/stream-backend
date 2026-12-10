@@ -290,7 +290,9 @@ untested against a real page); rows go to `flat_imports (username, source, id)` 
 mode for 14 days. Searches are
 in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`) in two slots: the admin's and one shared by
 everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_hour`, commute only within the shared
-daily `flats_others_routes_per_day` (0 = refused), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
+daily `flats_others_routes_per_day` (0 = refused) and locality lookups within the shared daily
+`flats_others_geocode_per_day` (default 40; 0 = no lookups, typed areas only; no lookups either when no area route is
+left), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
 (2000) stored; their searches run with `search.run(shared=False)`, which never writes `flat_listings` and only reads
 `first_seen` (`store.first_seen`), and their imports join only their own searches, a scraped copy winning. Tables `flat_listings`,
 `flat_imports`, `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`); `flat_listings.imported_at` is unused
@@ -312,7 +314,8 @@ Geocoding API for the key) until 30 are kept; each routed point -> office in the
 `max(t1, t2) + 0.5 * |t1 - t2|`; the best 4 refined with a 1 km grid around them (same rules); the best 12 distinct names returned
 as `[name, lat, lon, t1, t2]`. Its `Router` has its own cap `flats_area_route_cap` (default 40, lowered to a non-admin's
 daily allowance), separate from `flats_route_budget` for flats; both add their real calls to the caller's `spent` once
-(a non-admin's flat budget is what remains of the allowance). A route stop sets `errors["commute_areas"]`.
+(a non-admin's flat budget is what remains of the allowance). A route stop sets `errors["commute_areas"]` and
+ends the lookups too (no more points are named, no refine pass), since an unrouted point is never used.
 No Google key: no localities ("no Google key in Settings; add areas by hand" when no area was typed). One `Router` (provider
 Google Routes, `POST
 routes.googleapis.com/directions/v2:computeRoutes`, `X-Goog-Api-Key` + `X-Goog-FieldMask: routes.duration`,

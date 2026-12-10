@@ -251,16 +251,17 @@ class Namer:
     """name(p): a known locality within LOCALITY_KM of p, else None (cached 30 days in flat_places, "" = none).
     Google's reverse geocode, counted as "geocode" in flat_google_usage under its own cap. At most GEOCODE_MAX
     requests per search; a point that cannot be named (cap, error, non-200) is None (dropped) and not cached.
-    A 401/403 sets `denied` and stops every later lookup."""
+    A 401/403 sets `denied` and stops every later lookup. limit lowers GEOCODE_MAX (a non-admin's allowance)."""
 
-    def __init__(self, http, key: str):
+    def __init__(self, http, key: str, limit: int = GEOCODE_MAX):
         self.http, self.key, self.n, self.denied = http, key, 0, False
+        self.limit = max(0, min(limit, GEOCODE_MAX))
 
     async def __call__(self, p) -> str | None:
         k = "rev|" + point(p)
         if (hit := store.cache_get("flat_places", k)) is not None:
             return hit or None
-        if not self.key or self.denied or self.n >= GEOCODE_MAX or usage.refused("geocode"):
+        if not self.key or self.denied or self.n >= self.limit or usage.refused("geocode"):
             return None
         self.n += 1
         usage.add("geocode")
@@ -310,7 +311,7 @@ async def candidate_areas(o1, o2, max_min: float, router: Router, name_of) -> li
     async def keep(points, limit: int) -> list:
         out = []
         for p in points:  # in order, one at a time: each lookup may be a billed Google request
-            if len(out) >= limit:
+            if len(out) >= limit or router.stopped:  # no routes left: naming more points only costs lookups
                 break
             if p not in named:
                 named[p] = await name_of(p)
@@ -324,6 +325,8 @@ async def candidate_areas(o1, o2, max_min: float, router: Router, name_of) -> li
     await route(await keep(coarse, COARSE_MAX))
     best = sorted(timed, key=lambda p: score(*timed[p]))[:REFINE]
     for c in best:
+        if router.stopped:
+            break
         await route(await keep(grid(c, FINE_KM, FINE_KM), 9))
     seen, out = set(), []
     for p in sorted(timed, key=lambda p: score(*timed[p])):

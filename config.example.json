@@ -190,6 +190,7 @@
   "flats_open_login": false,
   "flats_searches_per_hour": 6,
   "flats_others_routes_per_day": 0,
+  "flats_others_geocode_per_day": 40,
   "flats_mem_max_members": 4,
   "flats_browser": "off",
   "flats_browser_headless": false,

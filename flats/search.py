@@ -243,11 +243,14 @@ def fetcher_for(source, http, page_browser):
 
 
 async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: int | None = None,
-              spent: list[int] | None = None, shared: bool = True) -> dict:
+              spent: list[int] | None = None, shared: bool = True, geocode_limit: int | None = None,
+              geocode_spent: list[int] | None = None) -> dict:
     """user: whose imported pages join the search (each person sees only their own). shared: False for
     anyone but the admin: the search then writes nothing to flat_listings and only reads first_seen. route_limit lowers
-    the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance)."""
+    the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance).
+    geocode_limit lowers the per-search reverse lookups the same way; geocode_spent[0] counts the real ones."""
     spent = [0] if spent is None else spent
+    geocode_spent = [0] if geocode_spent is None else geocode_spent
     errors: dict[str, str] = {}
     extra: dict = {}
     async with Http() as http, browser_fetcher() as page_browser:
@@ -288,7 +291,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 area_cap = area_route_cap() if route_limit is None else min(area_route_cap(), route_limit)
                 area_router = commute.Router(http, key, q.commute["travel_mode"], area_cap, day, "google",
                                              area_spent)
-                namer = commute.Namer(http, key)
+                # no routes to spend: lookups would only cost money for points that are never routed
+                namer = commute.Namer(http, key, 0 if area_cap <= 0 else
+                                      commute.GEOCODE_MAX if geocode_limit is None else geocode_limit)
                 try:
                     cands = await commute.candidate_areas(o1, o2, q.commute["max_ttt_min"], area_router, namer)
                 except Exception as e:
@@ -296,6 +301,7 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     errors["commute_areas"] = "locality search failed"
                 finally:
                     spent[0] += area_spent[0]  # the caller's daily allowance counts every real call once
+                    geocode_spent[0] += namer.n
                 if namer.denied:
                     errors["commute_areas"] = ("Google refused the locality lookup: enable the Geocoding API "
                                                "for the Google key in Settings")

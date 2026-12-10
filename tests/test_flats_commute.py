@@ -459,6 +459,20 @@ async def test_budget_cap_stops_the_grid():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("budget, stopped, lookups", [(3, None, commute.COARSE_MAX), (10 ** 6, "429", 0)])
+async def test_lookups_stop_once_routing_stopped(budget, stopped, lookups):
+    asked = []
+
+    async def name_of(p):
+        asked.append(p)
+        return "x"
+    r = GridRouter(lambda p: (20, 20), budget=budget)
+    r.stopped = stopped  # a 429 or a refused key before area finding even began
+    await commute.candidate_areas(O1, O2, 30, r, name_of)
+    assert len(asked) == lookups  # the budget stop during the coarse pass skips every refine lookup
+
+
+@pytest.mark.asyncio
 async def test_route_cache_reused_under_7_days_refetched_and_overwritten_after(monkeypatch):
     import time
     from core.config import config
@@ -683,6 +697,27 @@ async def test_area_search_problems_land_in_commute_areas(monkeypatch, what, say
     assert out["errors"]["commute_areas"] == says and out["commute_areas"] == ["Halfway"]
     # area finding has its own cap (40); flats keep the whole per-search budget; each call counted once
     assert seen == {"budget": 40, "flat_budget": 150, "flat_spent": 0} and spent == [9]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("geocode_limit, route_limit, area_cap, limit", [
+    (None, None, 40, 40), (5, None, 40, 5), (5, 0, 40, 0), (None, None, 0, 0)])
+async def test_lookups_follow_the_callers_allowance(monkeypatch, geocode_limit, route_limit, area_cap, limit):
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {"google_routes_api_key": "k", "flats_area_route_cap": area_cap})
+    seen = {}
+
+    async def cands(o1, o2, max_min, router, namer):
+        seen["limit"], namer.n = namer.limit, 3
+        return []
+    monkeypatch.setattr(commute, "candidate_areas", cands)
+    store.geocode_put("embassy, bengaluru", (12.95, 77.60))
+    store.geocode_put("manyata, bengaluru", (12.95, 77.70))
+    q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
+              commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
+    used = [0]
+    await search.run(q, route_limit=route_limit, geocode_limit=geocode_limit, geocode_spent=used)
+    assert seen["limit"] == limit and used == [3]
 
 
 def test_position_outside_india_is_dropped_and_a_pole_gives_no_cells():

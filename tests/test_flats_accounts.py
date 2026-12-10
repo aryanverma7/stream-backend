@@ -178,7 +178,7 @@ async def test_per_user_limit_with_admin_exempt(client, monkeypatch):
 async def test_a_job_is_seen_only_by_its_owner_and_searches_its_imports(client, monkeypatch):
     seen = []
 
-    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True):
+    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True, **_):
         seen.append((user, shared))
         return {"listings": []}
 
@@ -344,12 +344,16 @@ async def test_only_the_admin_may_pick_the_browser_sources(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_commute_for_others_needs_a_daily_allowance_and_spends_it(client, monkeypatch):
     monkeypatch.setitem(config._data, "google_routes_api_key", "k")
-    calls = []
+    calls, geo = [], []
 
-    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True):
+    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True, geocode_limit=None,
+                       geocode_spent=None):
         calls.append(route_limit)
+        geo.append(geocode_limit)
         if spent is not None:
             spent[0] += 7
+        if geocode_spent is not None:
+            geocode_spent[0] += 25
         return {"listings": []}
 
     monkeypatch.setattr(search, "run", fake_run)
@@ -370,6 +374,12 @@ async def test_commute_for_others_needs_a_daily_allowance_and_spends_it(client, 
     assert flats_api.routes_left_today() == 3
     assert (await go(H("other"))).status == 202 and calls[-1] == 3
     assert (await go(H("third"))).status == 403  # used up today, shared
+    # locality lookups: the admin is exempt; others share flats_others_geocode_per_day (default 40)
+    assert geo == [None, 40, 15] and flats_api.geocodes_left_today() == -10
+    monkeypatch.setitem(config._data, "flats_others_routes_per_day", 100)
+    assert (await go(H("fourth"))).status == 202 and geo[-1] == 0  # lookups used up: typed areas only
+    monkeypatch.setitem(config._data, "flats_others_geocode_per_day", 0)
+    assert (await go(H("fifth"))).status == 202 and geo[-1] == 0
 
 
 # --- photos ---------------------------------------------------------------------------------------
