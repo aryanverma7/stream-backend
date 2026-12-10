@@ -86,7 +86,9 @@ only a guide.
 ## Two-office commute
 
 Instead of areas, give the two offices (a name and an address each). The hub finds the
-localities between them, searches those (and any areas you gave), and keeps flats where both
+localities with the most balanced real drive times to both offices (it tries points every 3 km,
+then every 1 km around the best ones, and asks Google which locality each point is in),
+searches those (and any areas you gave), and keeps flats where both
 of you have a short commute of about the same length. Defaults: at most 60 minutes each, at
 most 10 minutes apart, by car (or motorcycle).
 
@@ -102,7 +104,7 @@ Flats are sorted by the longer of the two commutes. A commute search takes a few
 API, and paste it into Settings > Flat finder > Google Routes API key.
 
 One flat costs 8 requests; flats in one society share them, and every answer is
-remembered for 30 days. One search makes at most 1,200 (Settings >
+remembered for 7 days (traffic changes). Finding the localities costs up to about 120 more. One search makes at most 1,200 (Settings >
 Flat finder > Route requests per search); past that, or if Google says the day's limit is
 used up, the remaining flats are left out and the result says how many.
 
@@ -294,13 +296,20 @@ Society scoring lives in `flats/society.py`; the sites' own society flags are ig
 apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `errors["nearby"]` and `nearby: null`.
 `Listing.geo` is `listing`/`society`/`area` (`search.locate`, after `store.save`, so a stand-in position is never
 stored; society lookups capped at 40 uncached ones per search (a cached position is always used) and must fall within `radius_km` of the area). **Commute**
-(`flats/commute.py`): `Query.commute` (two offices; `search.geocode_office` tries the address as typed, then with its leading parts dropped, then its last part, then that last part with trailing words cut one at a time down to two ("Bagmane Constellation Service Road" -> "Bagmane Constellation"), at most 6 tries, a fallback hit must lie 0.5 to 60 km from the city's own position (so not the city point itself, nor a state or country centre far away; a neighbouring real place such as "New Delhi" passes), so an unknown building falls back to its park or area; the result says `office <label>: exact address not found; placed at "<text>"`); localities from Overpass `place=suburb|neighbourhood|quarter`
-inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` (provider
+(`flats/commute.py`): `Query.commute` (two offices; `search.geocode_office` tries the address as typed, then with its leading parts dropped, then its last part, then that last part with trailing words cut one at a time down to two ("Bagmane Constellation Service Road" -> "Bagmane Constellation"), at most 6 tries, a fallback hit must lie 0.5 to 60 km from the city's own position (so not the city point itself, nor a state or country centre far away; a neighbouring real place such as "New Delhi" passes), so an unknown building falls back to its park or area; the result says `office <label>: exact address not found; placed at "<text>"`); localities by grid search (task 098, `commute.candidate_areas`, no Overpass): reach = `max_ttt_min` x 40 km/h, a 3 km grid
+over the points within reach (straight line) of both offices, most balanced by straight line first; a point is kept only with
+a known locality within 1.5 km (`commute.locality`: Google Geocoding v4 reverse, `GET geocode.googleapis.com/v4/geocode/location/<lat>,<lon>`,
+key in `X-Goog-Api-Key`, types sublocality/neighborhood/locality, counted as `places` in `flat_google_usage` under the same caps
+and stop switch, name cached 30 days in `flat_places` as `rev|<point>`, "" = none; Google off, capped or failing keeps the point
+named by its coordinates, uncached) until 30 are kept; each routed point -> office in the login slot (09:30); score
+`max(t1, t2) + 0.5 * |t1 - t2|`; the best 4 refined with a 1 km grid around them (same rules); the best 12 distinct names returned
+as `[name, lat, lon, t1, t2]`. Its `Router` shares the search's `spent` and budget, and a stop sets `errors["commute_areas"]`.
+No Google key: no localities ("no Google key in Settings; add areas by hand" when no area was typed). One `Router` (provider
 Google Routes, `POST
 routes.googleapis.com/directions/v2:computeRoutes`, `X-Goog-Api-Key` + `X-Goog-FieldMask: routes.duration`,
 `TRAFFIC_AWARE_OPTIMAL`, RFC3339 `departureTime`, `DRIVE`/`TWO_WHEELER`, 10/s), next Wednesday (IST), 2 calls per
 person per flat (login 09:30, logout 16:30), cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
-travel mode; straight-line prefilter, at most 4 concurrent, one shared per-search cap
+travel mode, a row used only while under 7 days old (`ROUTE_MAX_AGE`; older is a miss, fetched again and overwritten); straight-line prefilter, at most 4 concurrent, one shared per-search cap
 `flats_route_budget` (default 150); a 429 gets one retry after 2 s, a second 429 or a 401/403 stops it. Each person in
 `commute.people` has `by_provider {google}` (an object, so the page can show more providers later) and top-level
 minutes from Google. Config: `google_routes_api_key` (sent in a header, never logged: failures log only the error

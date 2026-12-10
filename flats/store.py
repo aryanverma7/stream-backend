@@ -133,12 +133,12 @@ def page_put(url: str, items: list[dict], now: float | None = None) -> None:
         c.execute("DELETE FROM flat_pages WHERE fetched_at < ?", (now - max(PAGE_KEEP, page_max_age()),))
 
 
-def cache_get(table: str, key: str, now: float | None = None):
-    """The JSON stored under key if younger than 30 days, else None."""
+def cache_get(table: str, key: str, now: float | None = None, max_age: float = CACHE_MAX_AGE):
+    """The JSON stored under key if younger than max_age (30 days), else None."""
     assert table in CACHE_TABLES
     now = time.time() if now is None else now
     row = _c().execute(f"SELECT fetched_at, data FROM {table} WHERE key=?", (key,)).fetchone()
-    if row is None or now - row["fetched_at"] > CACHE_MAX_AGE:
+    if row is None or now - row["fetched_at"] > max_age:
         return None
     try:
         return json.loads(row["data"])

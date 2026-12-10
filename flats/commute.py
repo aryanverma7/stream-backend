@@ -1,8 +1,9 @@
 """Two-office commute search: driving times from Google Routes with typical Wednesday traffic.
 
 TTT (time to travel) per person = average of login (to the office, departing 09:30) and
-logout (back, departing 16:30): 2 route calls per person per flat, each cached 30 days in
-flat_routes under rounded coordinates, so flats in one society share them."""
+logout (back, departing 16:30): 2 route calls per person per flat, each cached 7 days in
+flat_routes under rounded coordinates, so flats in one society share them. The areas to search are
+found by routing a grid of points to both offices (candidate_areas)."""
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +13,7 @@ from time import monotonic
 
 from core.config import config
 from core.logger import get_logger
-from flats import nearby, store, usage
+from flats import store, usage
 from flats.models import Listing, _is_num, km
 
 log = get_logger("flats")
@@ -26,8 +27,15 @@ ROUND_DEG = 0.002
 CONCURRENCY = 4
 MIN_INTERVAL = 0.1  # at most 10 a second
 RETRY_429_SECONDS = 2
-ELLIPSE_SLACK_KM = 8
+ROUTE_MAX_AGE = 7 * 86400  # traffic changes: an older route is a miss and is fetched again
+REACH_KMH = 40  # max travel minutes x this = the straight-line reach around each office
+COARSE_KM, FINE_KM = 3, 1  # grid steps: the first pass, then around the best points
+COARSE_MAX = 30  # named points routed in the first pass, most balanced by straight line first
+REFINE = 4  # best coarse points refined with the fine grid
 CANDIDATES = 12
+LOCALITY_KM = 1.5  # a grid point needs a known locality this close
+GEOCODE_URL = "https://geocode.googleapis.com/v4/geocode/location/"
+LOCALITY_TYPES = {"sublocality", "sublocality_level_1", "sublocality_level_2", "neighborhood", "locality"}
 
 
 def next_wednesday(now: datetime) -> date:
@@ -103,7 +111,7 @@ class Router:
             "X-Goog-Api-Key": self.key, "X-Goog-FieldMask": "routes.duration"})
 
     async def _fetch(self, k: str, a: str, b: str, slot: str) -> float | None:
-        if (hit := store.cache_get("flat_routes", k)) is not None:
+        if (hit := store.cache_get("flat_routes", k, max_age=ROUTE_MAX_AGE)) is not None:
             return hit
         async with self.sem:
             if self.stopped:
@@ -208,13 +216,7 @@ async def route_all(routers: list[Router], listings: list[Listing], offices: lis
 
     routed = await asyncio.gather(*(one(l) for l in listings))
     skipped = routed.count(False)
-    why = list(dict.fromkeys(  # one line per reason, in provider order
-        f"route limit of {r.budget} requests reached" if r.stopped == "budget"
-        else "daily route limit reached (Flat finder settings)" if r.stopped == "daily"
-        else "monthly Google spend limit reached (Flat finder settings)" if r.stopped == "monthly"
-        else "Google requests are switched off (Flat finder settings)" if r.stopped == "stopped"
-        else f"{NAMES[r.provider]} refused more requests (daily limit?)" if r.stopped == "429"
-        else f"{NAMES[r.provider]} refused the key; check it in Settings" for r in routers if r.stopped))
+    why = list(dict.fromkeys(why_stopped(r) for r in routers if r.stopped))  # one line per reason, in provider order
     if skipped:
         errors["commute"] = f"{'; '.join(why) or 'routes could not be found'}: {skipped} flats left out"
     return [l for l, ok in zip(listings, routed) if ok
@@ -222,29 +224,100 @@ async def route_all(routers: list[Router], listings: list[Listing], offices: lis
             and l.commute["gap_min"] <= c["max_gap_min"]]
 
 
-def pick_places(places: list[list], o1, o2, n: int = CANDIDATES) -> list[list]:
-    """Localities inside the ellipse d(o1) + d(o2) <= d(o1, o2) + 8 km, the n most balanced."""
-    limit = km(o1, o2) + ELLIPSE_SLACK_KM
+def why_stopped(r: Router) -> str:
+    return (f"route limit of {r.budget} requests reached" if r.stopped == "budget"
+            else "daily route limit reached (Flat finder settings)" if r.stopped == "daily"
+            else "monthly Google spend limit reached (Flat finder settings)" if r.stopped == "monthly"
+            else "Google requests are switched off (Flat finder settings)" if r.stopped == "stopped"
+            else f"{NAMES[r.provider]} refused more requests (daily limit?)" if r.stopped == "429"
+            else f"{NAMES[r.provider]} refused the key; check it in Settings")
+
+
+def score(t1: float, t2: float) -> float:
+    """Lower is better: the longer commute, plus half the gap, so 30/32 beats 15/55."""
+    return max(t1, t2) + 0.5 * abs(t1 - t2)
+
+
+def grid(center, half_km: float, step_km: float) -> list[tuple[float, float]]:
+    n = int(half_km // step_km)
+    dlat, dlon = step_km / 111.0, step_km / (111.0 * math.cos(math.radians(center[0])))
+    return [(round(center[0] + i * dlat, 5), round(center[1] + j * dlon, 5))
+            for i in range(-n, n + 1) for j in range(-n, n + 1)]
+
+
+async def locality(http, key: str, p) -> str | None:
+    """Name of a known locality within LOCALITY_KM of p, else None (cached 30 days). Google's reverse geocode,
+    counted as "places" in flat_google_usage; with Google off, capped or failing the point is kept, named by its
+    coordinates (not cached)."""
+    k = "rev|" + point(p)
+    if (hit := store.cache_get("flat_places", k)) is not None:
+        return hit or None
+    fallback = f"{p[0]:.3f},{p[1]:.3f}"
+    if not key or usage.refused("places"):
+        return fallback
+    usage.add("places")
+    try:  # the key goes in a header, never the URL; never log str(e)
+        async with http.session.get(f"{GEOCODE_URL}{p[0]:.6f},{p[1]:.6f}", headers={
+                "X-Goog-Api-Key": key,
+                "X-Goog-FieldMask": "results.types,results.location,results.addressComponents"}) as r:
+            if r.status != 200:
+                log.warning("flats: Google geocode answered %s", r.status)
+                return fallback
+            data = await r.json(content_type=None)
+    except Exception as e:
+        log.warning("flats: Google geocode failed: %s", type(e).__name__)
+        return fallback
+    name = ""
+    for res in (data.get("results") if isinstance(data, dict) else None) or []:
+        loc = res.get("location") if isinstance(res, dict) else None
+        if not (isinstance(loc, dict) and _is_num(loc.get("latitude")) and _is_num(loc.get("longitude"))
+                and LOCALITY_TYPES & set(res.get("types") or [])
+                and km(p, (loc["latitude"], loc["longitude"])) <= LOCALITY_KM):
+            continue
+        name = next((c["longText"] for c in res.get("addressComponents") or [] if isinstance(c, dict)
+                     and isinstance(c.get("longText"), str) and LOCALITY_TYPES & set(c.get("types") or [])), "")
+        if name:
+            break
+    store.cache_put("flat_places", {k: name})
+    return name or None
+
+
+async def candidate_areas(o1, o2, max_min: float, router: Router, name_of) -> list[list]:
+    """[[name, lat, lon, t1, t2], ...]: up to CANDIDATES localities with the best score() of login-slot drive
+    minutes to each office. A 3 km grid over what both offices reach (max_min x 40 km/h, straight line), points
+    with no locality (name_of(p) -> str | None) dropped, then a 1 km grid around the best REFINE."""
+    reach = max_min * REACH_KMH / 60
+    named: dict[tuple, str] = {}
+    timed: dict[tuple, tuple[float, float]] = {}
+
+    async def route(points) -> None:
+        async def one(p):
+            t = await asyncio.gather(*(router.seconds(p, o, LOGIN[0]) for o in (o1, o2)))
+            if None not in t:
+                timed[p] = (t[0] / 60, t[1] / 60)
+        await asyncio.gather(*(one(p) for p in points if p not in timed))
+
+    async def keep(points, limit: int) -> list:
+        out = []
+        for p in points:  # in order, one at a time: each lookup may be a billed Google request
+            if len(out) >= limit:
+                break
+            if p not in named:
+                named[p] = await name_of(p)
+            if named[p]:
+                out.append(p)
+        return out
+
+    mid = ((o1[0] + o2[0]) / 2, (o1[1] + o2[1]) / 2)
+    coarse = [p for p in grid(mid, reach, COARSE_KM) if km(p, o1) <= reach and km(p, o2) <= reach]
+    coarse.sort(key=lambda p: score(km(p, o1), km(p, o2)))
+    await route(await keep(coarse, COARSE_MAX))
+    best = sorted(timed, key=lambda p: score(*timed[p]))[:REFINE]
+    for c in best:
+        await route(await keep(grid(c, FINE_KM, FINE_KM), 9))
     seen, out = set(), []
-    for name, lat, lon in sorted(places, key=lambda p: abs(km(p[1:], o1) - km(p[1:], o2))):
-        if km((lat, lon), o1) + km((lat, lon), o2) <= limit and name.lower() not in seen:
-            seen.add(name.lower())
-            out.append([name, lat, lon])
-    return out[:n]
-
-
-async def candidate_areas(http, o1, o2) -> list[list]:
-    """[[name, lat, lon], ...] of OSM suburbs/neighbourhoods between the offices (place list cached 30 days)."""
-    k = f"{o1[0]:.2f},{o1[1]:.2f}|{o2[0]:.2f},{o2[1]:.2f}"
-    places = store.cache_get("flat_places", k)
-    if places is None:
-        half = (km(o1, o2) + ELLIPSE_SLACK_KM) / 2
-        mid = ((o1[0] + o2[0]) / 2, (o1[1] + o2[1]) / 2)
-        dlat, dlon = half / 111.0, half / (111.0 * math.cos(math.radians(mid[0])))
-        data = await nearby.overpass(http, '[out:json][timeout:60];node["place"~"^(suburb|neighbourhood|quarter)$"]'
-                                           f"({mid[0] - dlat},{mid[1] - dlon},{mid[0] + dlat},{mid[1] + dlon});out;")
-        places = [[e["tags"]["name"], e["lat"], e["lon"]] for e in data.get("elements") or []
-                  if isinstance(e, dict) and isinstance(e.get("tags"), dict) and isinstance(e["tags"].get("name"), str)
-                  and _is_num(e.get("lat")) and _is_num(e.get("lon"))]
-        store.cache_put("flat_places", {k: places})
-    return pick_places(places, o1, o2)
+    for p in sorted(timed, key=lambda p: score(*timed[p])):
+        if named[p].casefold() not in seen and len(out) < CANDIDATES:
+            seen.add(named[p].casefold())
+            out.append([named[p], p[0], p[1], round(timed[p][0]), round(timed[p][1])])
+    return out

@@ -273,20 +273,28 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
             o1, o2 = [(o["lat"], o["lon"]) for o in offices]
             progress("localities between the offices")
-            try:
-                cands = await commute.candidate_areas(http, o1, o2)
-            except Exception as e:
-                log.warning("flats: locality search failed: %s %s", type(e).__name__, e)
-                errors["commute_areas"] = "OpenStreetMap (Overpass) did not answer; searched your areas only"
-                cands = []
+            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget per search, areas and flats
+            budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
+            key = commute.route_keys().get("google")
+            cands = []
+            if key:
+                area_router = commute.Router(http, key, q.commute["travel_mode"], budget, day, "google", spent)
+                try:
+                    cands = await commute.candidate_areas(o1, o2, q.commute["max_ttt_min"], area_router,
+                                                          lambda p: commute.locality(http, key, p))
+                except Exception as e:
+                    log.warning("flats: locality search failed: %s", type(e).__name__)
+                    errors["commute_areas"] = "locality search failed"
+                if area_router.stopped:
+                    errors["commute_areas"] = f"{commute.why_stopped(area_router)}; fewer localities searched"
             mine = {a.casefold() for a in centers}
-            for name, lat, lon in cands:
-                if name.casefold() not in mine:  # OSM's "Koramangala" is the user's "koramangala"
+            for name, lat, lon, *_ in cands:
+                if name.casefold() not in mine:  # Google's "Koramangala" is the user's "koramangala"
                     mine.add(name.casefold())
                     centers[name] = (lat, lon)
-            if not centers:  # no typed areas and nothing from OSM: there is nowhere to search
-                why = "OpenStreetMap (Overpass) did not answer" if errors.pop("commute_areas", None) \
-                    else "no localities were found between the offices"
+            if not centers:  # no typed areas and no locality found: there is nowhere to search
+                why = errors.pop("commute_areas", None) or ("no localities were found between the offices" if key
+                                                            else "no Google key in Settings")
                 errors["commute"] = f"{why}; add areas by hand"
             extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
         areas = list(centers)
@@ -363,8 +371,6 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             kept = [l for l in kept if near_enough(l, q.nearby_required)]
         if q.commute and kept:
             progress("commute times")
-            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget per search
-            budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
             routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, spent)
                        for p, key in commute.route_keys().items()]
             kept = await commute.route_all(routers, kept, offices, q.commute, errors)
