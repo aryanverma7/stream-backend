@@ -11,6 +11,7 @@ import time
 from core import db
 from core.config import config
 from core.logger import get_logger
+from editor import notify_outbox
 from flats import browser
 
 log = get_logger("flats")
@@ -51,10 +52,23 @@ def add(source: str, kind: str, message: str, now: float | None = None) -> int |
             c.execute("DELETE FROM flat_alerts WHERE at < ?", (now - KEEP_DAYS * 86400,))
             c.execute("DELETE FROM flat_alerts WHERE id NOT IN (SELECT id FROM flat_alerts ORDER BY id DESC LIMIT ?)",
                       (KEEP,))
-        return aid
     except Exception as e:
         log.warning("flats: alert %s/%s not recorded: %s", source, kind, type(e).__name__)
         return None
+    if kind == "blocked":
+        _notify_blocked(source, text, now)
+    return aid
+
+
+def _notify_blocked(source: str, text: str, now: float) -> None:
+    """The first block per source per local day DMs the streamer (outbox dedupe key; the outbox drops it while
+    Discord notifications are off). Never raises."""
+    day = time.strftime("%Y-%m-%d", time.localtime(now))
+    try:
+        notify_outbox.ensure_schema()
+        notify_outbox.enqueue("streamer", f"Flat finder: {text}", f"flats_blocked:{source}:{day}", now)
+    except Exception as e:
+        log.warning("flats: blocked DM not queued (%s)", type(e).__name__)
 
 
 def recent(limit: int = 100) -> list[dict]:

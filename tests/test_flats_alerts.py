@@ -1,5 +1,6 @@
 """Task 079: scraper alerts, their admin routes, and where search raises them."""
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -88,6 +89,41 @@ def test_mem_refusal_recorded_even_when_alerts_fail(monkeypatch):
     with pytest.raises(RuntimeError):
         mem_api._paused(999, "nobroker", "403 /login", user="aryan")
     assert blocks.wait(mem_api._ukey("aryan", "nobroker")) is not None
+
+
+@pytest.mark.asyncio
+async def test_blocked_source_stops_alerts_and_dms_once_a_day(monkeypatch):
+    """Task 103: a block page stops that source's remaining areas, the alert names the source and the backoff end
+    (no URL), and the streamer gets one DM per source per day."""
+    asked = []
+
+    async def blocked(q, area, center, http):
+        asked.append(area)
+        raise Blocked("page from /in/rent/bangalore/horamavu-P123")
+
+    async def nothing(*a, **k):
+        return None
+
+    for a in ("baner", "aundh"):
+        store.geocode_put(f"{a}, pune", (18.56, 73.78))
+    monkeypatch.setattr(search, "SOURCES", {"housing": SimpleNamespace(fetch=blocked)})
+    monkeypatch.setattr(search.nearby, "annotate", nothing)
+    q = search.Query(mode="rent", city="Pune", areas=["Baner", "Aundh"], sources=["housing"], society="any")
+    await search.run(q, user="aryan")
+    assert asked == ["Baner"]
+    msg = alerts.last_for("housing")["message"]
+    assert msg.startswith("housing blocked by the site, backing off until ") and "/" not in msg and "P123" not in msg
+    alerts.add("housing", "blocked", "again", now=time.time() + 700)  # past the 10 min alert dedupe
+    rows = db.get().execute("SELECT recipient_role, dedupe_key, content FROM dm_outbox").fetchall()
+    assert len(rows) == 1 and rows[0][0] == "streamer" and rows[0][1].startswith("flats_blocked:housing:")
+    assert rows[0][2] == "Flat finder: " + msg
+
+
+def test_blocked_dm_failure_never_raises(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("outbox down")
+    monkeypatch.setattr(alerts.notify_outbox, "enqueue", boom)
+    assert alerts.add("housing", "blocked", "x") is not None
 
 
 def test_same_source_and_kind_is_deduped_for_ten_minutes():

@@ -394,10 +394,12 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     fetched = True
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
-                    blocks.refused(f"source:{name}")
+                    until = blocks.refused(f"source:{name}")
                     # retry mode already moved to another proxy once before this reached here
                     rotated = getattr(fetcher, "proxies", None) and getattr(fetcher, "mode", "") == "retry"
-                    alerts.add(name, "proxy_exhausted" if rotated else "blocked", str(e))
+                    alerts.add(name, "proxy_exhausted" if rotated else "blocked",  # no URL: paths carry ids
+                               f"{name} blocked by the site, backing off until "
+                               f"{datetime.fromtimestamp(until).strftime('%H:%M')}")
                     return got
                 except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
                     errors[name] = str(e)
