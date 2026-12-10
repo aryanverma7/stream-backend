@@ -49,6 +49,7 @@ _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 
 
 PAGE_TIMEOUT = 90  # seconds, one page through the browser
+CLOSE_TIMEOUT = 10  # seconds, closing a browser
 RESOLVE_TIMEOUT = 150  # seconds, one area-URL lookup
 
 
@@ -334,13 +335,16 @@ class BrowserFetcher:
         async with self.lock:
             await self._close()
 
+    async def _shut(self, s):
+        try:
+            await asyncio.wait_for(s.close(), CLOSE_TIMEOUT)  # a wedged browser must not hold the lock either
+        except Exception as e:  # a browser that will not close must not hide the search's own error
+            log.warning("flats: browser close failed: %s", self._clean(e) or type(e).__name__)
+
     async def _close(self):
         s, self.session = self.session, None
         if s is not None:
-            try:
-                await s.close()
-            except Exception as e:  # a browser that will not close must not hide the search's own error
-                log.warning("flats: browser close failed: %s", self._clean(e))
+            await self._shut(s)
 
     async def _start(self):
         """Launch the browser within PAGE_TIMEOUT. A launch that finishes after the cut-off is closed, not left running."""
@@ -349,7 +353,7 @@ class BrowserFetcher:
 
         def late(t):  # a launch that ends after we stopped waiting (timeout or cancel) is closed
             if not t.cancelled() and t.exception() is None:
-                asyncio.ensure_future(t.result().close())
+                asyncio.ensure_future(self._shut(t.result()))
         waited = False
         try:
             await asyncio.wait({task}, timeout=PAGE_TIMEOUT)
