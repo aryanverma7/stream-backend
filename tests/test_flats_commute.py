@@ -1,4 +1,5 @@
 """Flat finder: nearby essentials (Overpass), where coordinates came from, two-office commute (Google Routes)."""
+import asyncio
 from datetime import datetime
 
 import pytest
@@ -395,25 +396,177 @@ async def test_the_google_key_never_reaches_the_log(caplog):
     assert "Google route failed: ClientConnectionError from " + commute.GOOGLE_URL in caplog.text
 
 
-def test_candidate_localities_inside_the_ellipse_most_balanced_first():
-    o1, o2 = (12.95, 77.60), (12.95, 77.70)
-    places = [["Halfway", 12.95, 77.65], ["Halfway", 12.951, 77.651], ["Bit Off", 12.96, 77.62],
-              ["Next To One", 12.95, 77.601], ["Far North", 13.20, 77.65], ["Slightly North", 12.99, 77.66]]
-    out = commute.pick_places(places, o1, o2)
-    assert [p[0] for p in out] == ["Halfway", "Slightly North", "Bit Off", "Next To One"]
-    assert len(commute.pick_places([[f"P{i}", 12.95, 77.65] for i in range(20)], o1, o2)) == 12
+def aiohttp_error():
+    import aiohttp
+    return aiohttp.ClientConnectionError()
+
+
+class GridRouter:
+    """Minutes by point: times(p) -> (t1, t2); stops after `budget` points like the real budget."""
+    def __init__(self, times, budget=10 ** 6):
+        self.times, self.budget, self.stopped, self.asked = times, budget, None, set()
+
+    async def seconds(self, a, b, slot):
+        assert slot == commute.LOGIN[0]
+        if a not in self.asked and len(self.asked) >= self.budget:
+            self.stopped = "budget"
+            return None
+        self.asked.add(a)
+        t = self.times(a)
+        return None if t is None else t[0 if b == O1 else 1] * 60
+
+
+O1, O2 = (12.95, 77.60), (12.95, 77.70)
+
+
+async def _named(p):
+    return f"{p[0]:.3f},{p[1]:.3f}"
+
+
+def test_score_prefers_balanced():
+    assert commute.score(30, 32) < commute.score(15, 55)
 
 
 @pytest.mark.asyncio
-async def test_candidate_place_list_is_cached():
-    fx = {"elements": [{"type": "node", "lat": 12.95, "lon": 77.65, "tags": {"place": "suburb", "name": "Halfway"}},
-                       {"type": "node", "lat": 12.95, "lon": 77.66, "tags": {"place": "suburb"}}]}
+async def test_grid_keeps_a_point_north_of_both_offices_when_its_times_balance():
+    north = None
+
+    async def name_of(p):  # only one known locality, ~9 km north of the midpoint
+        nonlocal north
+        if abs(p[0] - 13.03) < 0.014 and abs(p[1] - 77.65) < 0.014 and north in (None, p):
+            north = p
+            return "North"
+        return None
+
+    out = await commute.candidate_areas(O1, O2, 30, GridRouter(lambda p: (25, 26)), name_of)
+    assert [c[0] for c in out] == ["North"] and out[0][3:] == [25, 26]
+
+
+@pytest.mark.asyncio
+async def test_ranking_prefers_30_32_over_15_55():
+    def times(p):
+        return (30, 32) if p[1] > 77.65 else (15, 55)
+    out = await commute.candidate_areas(O1, O2, 30, GridRouter(times), _named)
+    assert out and len(out) <= commute.CANDIDATES
+    assert all(c[3:] == [30, 32] for c in out)
+
+
+@pytest.mark.asyncio
+async def test_budget_cap_stops_the_grid():
+    r = GridRouter(lambda p: (20, 20), budget=3)
+    out = await commute.candidate_areas(O1, O2, 30, r, _named)
+    assert r.stopped == "budget" and len(out) == 3 and len(r.asked) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("budget, stopped, lookups", [(3, None, commute.COARSE_MAX), (10 ** 6, "429", 0)])
+async def test_lookups_stop_once_routing_stopped(budget, stopped, lookups):
+    asked = []
+
+    async def name_of(p):
+        asked.append(p)
+        return "x"
+    r = GridRouter(lambda p: (20, 20), budget=budget)
+    r.stopped = stopped  # a 429 or a refused key before area finding even began
+    await commute.candidate_areas(O1, O2, 30, r, name_of)
+    assert len(asked) == lookups  # the budget stop during the coarse pass skips every refine lookup
+
+
+@pytest.mark.asyncio
+async def test_route_cache_reused_under_7_days_refetched_and_overwritten_after(monkeypatch):
+    import time
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {})
+    monkeypatch.setattr(commute, "MIN_INTERVAL", 0)
+    day = datetime(2026, 12, 16).date()
+    k = f"google|{commute.point(O1)}|{commute.point(O2)}|wed0930|car"
     with aioresponses() as m:
-        m.post(nearby.OVERPASS, payload=fx, repeat=True)
+        m.post(GOOG, payload={"routes": [{"duration": "600s"}]}, repeat=True)
         async with Http(sleep=_nosleep) as http:
-            assert await commute.candidate_areas(http, (12.95, 77.60), (12.95, 77.70)) == [["Halfway", 12.95, 77.65]]
-            await commute.candidate_areas(http, (12.95, 77.60), (12.95, 77.70))
-    assert calls(m) == 1
+            store.cache_put("flat_routes", {k: 1200.0}, now=time.time() - 6 * 86400)
+            assert await commute.Router(http, "key", "car", 10, day).seconds(O1, O2, "wed0930") == 1200.0
+            assert calls(m) == 0
+            store.cache_put("flat_routes", {k: 1200.0}, now=time.time() - 8 * 86400)
+            assert await commute.Router(http, "key", "car", 10, day).seconds(O1, O2, "wed0930") == 600.0
+            assert calls(m) == 1
+    assert store.cache_get("flat_routes", k) == 600.0
+
+
+@pytest.mark.asyncio
+async def test_locality_is_named_by_google_within_1_5_km_and_cached(monkeypatch):
+    import re
+    from core.config import config
+    from flats import usage
+    monkeypatch.setattr(config, "_data", {})
+    near = {"results": [{"types": ["route"], "location": {"latitude": 12.95, "longitude": 77.65},
+                         "addressComponents": [{"longText": "Some Road", "types": ["route"]}]},
+                        {"types": ["sublocality", "political"], "location": {"latitude": 12.955, "longitude": 77.65},
+                         "addressComponents": [{"longText": "Halfway", "types": ["sublocality", "political"]}]}]}
+    far = {"results": [{"types": ["locality"], "location": {"latitude": 13.05, "longitude": 77.65},
+                        "addressComponents": [{"longText": "Far", "types": ["locality"]}]}]}
+    with aioresponses() as m:
+        m.get(re.compile(r".*12\.950000,77\.650000.*"), payload=near)
+        m.get(re.compile(r".*12\.900000,77\.650000.*"), payload=far)
+        async with Http(sleep=_nosleep) as http:
+            name = commute.Namer(http, "key")
+            assert await name((12.95, 77.65)) == "Halfway"
+            assert await name((12.95, 77.65)) == "Halfway"  # cached
+            assert await name((12.90, 77.65)) is None
+            assert await commute.Namer(http, "")((12.80, 77.65)) is None  # no Google: dropped
+    assert calls(m) == 2 and usage.today("geocode") == 2 and usage.today("places") == 0
+    (meth, url), reqs = next(iter(m.requests.items()))
+    assert reqs[0].kwargs["headers"]["X-Goog-Api-Key"] == "key" and "key" not in str(url)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [dict(status=500), dict(exception=aiohttp_error()), dict(status=403)])
+async def test_a_point_google_cannot_name_is_dropped_and_not_cached(monkeypatch, answer):
+    import re
+    from core.config import config
+    from flats import usage
+    monkeypatch.setattr(config, "_data", {})
+    with aioresponses() as m:
+        m.get(re.compile(r".*geocode.*"), repeat=True, **answer)
+        async with Http(sleep=_nosleep) as http:
+            name = commute.Namer(http, "key")
+            assert await name((12.95, 77.65)) is None
+            assert await name((12.96, 77.65)) is None
+    assert store.cache_get("flat_places", "rev|" + commute.point((12.95, 77.65))) is None
+    assert name.denied == (answer.get("status") == 403)
+    assert calls(m) == (1 if name.denied else 2) == usage.today("geocode")  # 401/403 stops every later lookup
+
+
+@pytest.mark.asyncio
+async def test_reverse_lookups_stop_at_40_per_search_and_at_the_daily_cap(monkeypatch):
+    import re
+    from core.config import config
+    from flats import usage
+    monkeypatch.setattr(config, "_data", {"flats_google_geocode_per_day": 45, "flats_google_suggest_per_day": 0})
+    with aioresponses() as m:
+        m.get(re.compile(r".*geocode.*"), payload={"results": []}, repeat=True)
+        async with Http(sleep=_nosleep) as http:
+            name = commute.Namer(http, "key")
+            for i in range(50):
+                await name((12.0 + i * 0.01, 77.0))
+            assert calls(m) == commute.GEOCODE_MAX == 40
+            other = commute.Namer(http, "key")  # the next search: its own 40, but the day's cap is 45
+            for i in range(10):
+                await other((14.0 + i * 0.01, 77.0))
+    assert calls(m) == 45 == usage.today("geocode") and usage.blocked("geocode") == "daily"
+    assert usage.blocked("places") == "daily" and usage.today("places") == 0  # its own cap, never type-ahead's
+
+
+@pytest.mark.asyncio
+async def test_the_fine_grid_finds_a_better_point_between_coarse_ones():
+    target = (12.99, 77.663)  # off the 3 km grid
+
+    def times(p):
+        d = commute.km(p, target)
+        return (20 + d, 20 + d)
+    coarse = set(commute.grid(((O1[0] + O2[0]) / 2, (O1[1] + O2[1]) / 2), 20, commute.COARSE_KM))
+    out = await commute.candidate_areas(O1, O2, 30, GridRouter(times), _named)
+    best = (out[0][1], out[0][2])
+    assert best not in coarse and commute.km(best, target) < min(commute.km(p, target) for p in coarse)
 
 
 @pytest.mark.asyncio
@@ -443,9 +596,10 @@ async def test_run_in_commute_mode_searches_localities_and_sorts_by_worst_commut
 
     q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
               commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
+    async def cands(*_):
+        return [["Halfway", 12.95, 77.65, 30, 30]]
+    monkeypatch.setattr(commute, "candidate_areas", cands)
     with aioresponses() as m:
-        m.post(nearby.OVERPASS, payload={"elements": [  # localities first, then nearby places
-            {"type": "node", "lat": 12.95, "lon": 77.65, "tags": {"place": "suburb", "name": "Halfway"}}]})
         m.post(nearby.OVERPASS, payload=OVERPASS_FX)
         m.post(GOOG, callback=route, repeat=True)
         out = await search.run(q)
@@ -476,29 +630,94 @@ async def test_candidate_matching_a_user_area_in_another_case_is_not_scraped_twi
     monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
     q = Query(mode="rent", city="Bengaluru", areas=["koramangala"], sources=["nobroker"], society="any",
               commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
-    with aioresponses() as m:
-        m.post(nearby.OVERPASS, payload={"elements": [
-            {"type": "node", "lat": 12.951, "lon": 77.651, "tags": {"place": "suburb", "name": "Koramangala"}},
-            {"type": "node", "lat": 12.95, "lon": 77.66, "tags": {"place": "suburb", "name": "Halfway"}}]})
-        await search.run(q)
+    async def cands(*_):
+        return [["Koramangala", 12.951, 77.651, 30, 30], ["Halfway", 12.95, 77.66, 30, 31]]
+    monkeypatch.setattr(commute, "candidate_areas", cands)
+    await search.run(q)
     assert asked == ["koramangala", "Halfway"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("overpass, says", [
-    ({"payload": {"elements": []}}, "no localities were found between the offices; add areas by hand"),
-    ({"status": 500}, "OpenStreetMap (Overpass) did not answer; add areas by hand")])
-async def test_commute_search_with_no_areas_and_no_localities_says_so(monkeypatch, overpass, says):
+@pytest.mark.parametrize("found, says", [
+    ([], "no localities were found between the offices; add areas by hand"),
+    (None, "locality search failed; add areas by hand")])
+async def test_commute_search_with_no_areas_and_no_localities_says_so(monkeypatch, found, says):
     from core.config import config
     monkeypatch.setattr(config, "_data", {"google_routes_api_key": "k"})
+
+    async def cands(*_):
+        if found is None:
+            raise RuntimeError("down")
+        return found
+    monkeypatch.setattr(commute, "candidate_areas", cands)
     store.geocode_put("embassy, bengaluru", (12.95, 77.60))
     store.geocode_put("manyata, bengaluru", (12.95, 77.70))
     q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
               commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
-    with aioresponses() as m:
-        m.post(nearby.OVERPASS, repeat=True, **overpass)
-        out = await search.run(q)
+    out = await search.run(q)
     assert out["listings"] == [] and out["errors"]["commute"] == says and "commute_areas" not in out["errors"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what, says", [
+    ("denied", "Google refused the locality lookup: enable the Geocoding API for the Google key in Settings"),
+    ("budget", "route limit of 40 requests reached; fewer localities searched")])
+async def test_area_search_problems_land_in_commute_areas(monkeypatch, what, says):
+    from types import SimpleNamespace
+
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {"google_routes_api_key": "k", "flats_route_budget": 150})
+    seen = {}
+
+    async def cands(o1, o2, max_min, router, namer):
+        seen["budget"], router.spent[0] = router.budget, 7  # 7 area routes made under the area's own cap
+        if what == "denied":
+            namer.denied = True
+        else:
+            router.stopped = "budget"
+        return [["Halfway", 12.95, 77.65, 30, 30]]
+
+    async def route_all(routers, kept, offices, c, errors):
+        seen["flat_budget"], seen["flat_spent"] = routers[0].budget, routers[0].spent[0]
+        routers[0].spent[0] += 2
+        return []
+
+    async def fetch(q, area, center, http):
+        return [L(source="nobroker", id="a", lat=12.95, lon=77.65, price=20000)]
+    monkeypatch.setattr(commute, "candidate_areas", cands)
+    monkeypatch.setattr(commute, "route_all", route_all)
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    monkeypatch.setattr(search.nearby, "annotate", lambda *a: asyncio.sleep(0))
+    store.geocode_put("embassy, bengaluru", (12.95, 77.60))
+    store.geocode_put("manyata, bengaluru", (12.95, 77.70))
+    q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
+              commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
+    spent = [0]
+    out = await search.run(q, spent=spent)
+    assert out["errors"]["commute_areas"] == says and out["commute_areas"] == ["Halfway"]
+    # area finding has its own cap (40); flats keep the whole per-search budget; each call counted once
+    assert seen == {"budget": 40, "flat_budget": 150, "flat_spent": 0} and spent == [9]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("geocode_limit, route_limit, area_cap, limit", [
+    (None, None, 40, 40), (5, None, 40, 5), (5, 0, 40, 0), (None, None, 0, 0)])
+async def test_lookups_follow_the_callers_allowance(monkeypatch, geocode_limit, route_limit, area_cap, limit):
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {"google_routes_api_key": "k", "flats_area_route_cap": area_cap})
+    seen = {}
+
+    async def cands(o1, o2, max_min, router, namer):
+        seen["limit"], namer.n = namer.limit, 3
+        return []
+    monkeypatch.setattr(commute, "candidate_areas", cands)
+    store.geocode_put("embassy, bengaluru", (12.95, 77.60))
+    store.geocode_put("manyata, bengaluru", (12.95, 77.70))
+    q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
+              commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
+    used = [0]
+    await search.run(q, route_limit=route_limit, geocode_limit=geocode_limit, geocode_spent=used)
+    assert seen["limit"] == limit and used == [3]
 
 
 def test_position_outside_india_is_dropped_and_a_pole_gives_no_cells():

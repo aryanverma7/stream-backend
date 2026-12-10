@@ -71,6 +71,15 @@ def routes_left_today() -> int:
     return _int("flats_others_routes_per_day", 0, 0) - int(db.meta_get(_routes_key(), "0"))
 
 
+def _geocodes_key() -> str:
+    return f"flats_geocodes_{date.today().isoformat()}"
+
+
+def geocodes_left_today() -> int:
+    """Locality lookups everyone but the admin may still spend on commute searches today (shared)."""
+    return _int("flats_others_geocode_per_day", 40, 0) - int(db.meta_get(_geocodes_key(), "0"))
+
+
 def _spend_routes(n: int, key: str) -> None:
     """key: the day the search started, so one running past midnight is charged to that day."""
     if n:
@@ -142,13 +151,14 @@ async def start(request):
     if not admin and (browser_only := sorted(set(q.sources) & set(IMPORTED))):
         # these start the browser through the owner's paid proxies
         return web.json_response({"error": f"Only the streamer can search {', '.join(browser_only)}."}, status=400)
-    limit = None
+    limit = geo_limit = None
     if q.commute and not admin:  # route calls spend the admin's paid keys: a shared daily allowance
         if _int("flats_others_routes_per_day", 0, 0) == 0:
             return web.json_response({"error": "Searching by commute time is only open to the streamer."}, status=403)
         if (limit := routes_left_today()) <= 0:
             return web.json_response({"error": "Today's commute searches are used up; try again tomorrow."},
                                      status=403)
+        geo_limit = max(0, geocodes_left_today())  # 0: typed areas only, no localities found for them
     # two slots, one at a time each (the sites rate-limit): the admin's, and one every other person shares
     if any(j["status"] == "running" and j["admin"] == admin for j in jobs.values()):
         return web.json_response({"error": "A search is already running"}, status=409)
@@ -162,18 +172,20 @@ async def start(request):
     if not admin:
         started[name].append(clock())
 
-    day_key = _routes_key()
+    day_key, geo_key = _routes_key(), _geocodes_key()
 
     async def go():
-        spent = [0]
+        spent, geo_spent = [0], [0]
         try:
-            job["result"] = await search.run(q, job["progress"].append, name, limit, spent, shared=admin)
+            job["result"] = await search.run(q, job["progress"].append, name, limit, spent, shared=admin,
+                                             geocode_limit=geo_limit, geocode_spent=geo_spent)
             job["status"] = "done"
         except Exception as e:
             job.update(status="failed", error=f"{type(e).__name__}: {e}")
         finally:
             if not admin:
                 _spend_routes(spent[0], day_key)
+                _spend_routes(geo_spent[0], geo_key)
 
     job["task"] = asyncio.create_task(go())
     return web.json_response({"job": jid}, status=202)
@@ -317,15 +329,19 @@ async def admin_google_put(request):
     if not isinstance(body, dict):
         body = {}
     vals = [body.get(k) for k in ("routes_per_day", "places_per_day")]
-    limit, on = body.get("month_limit_inr"), body.get("enabled")
+    limit, on, geo = body.get("month_limit_inr"), body.get("enabled"), body.get("geocode_per_day")
     if not (all(type(v) is int and 0 <= v <= GOOGLE_MAX for v in vals)
+            and (geo is None or (type(geo) is int and 0 <= geo <= GOOGLE_MAX))
             and (limit is None or (type(limit) in (int, float) and 0 <= limit <= GOOGLE_LIMIT_MAX))
             and (on is None or type(on) is bool)):
         return web.json_response({"error": f"send routes_per_day and places_per_day, whole numbers 0 to {GOOGLE_MAX}; "
-                                           f"optional month_limit_inr 0 to {GOOGLE_LIMIT_MAX} and enabled true/false"},
+                                           f"optional geocode_per_day 0 to {GOOGLE_MAX}, "
+                                           f"month_limit_inr 0 to {GOOGLE_LIMIT_MAX} and enabled true/false"},
                                  status=400)
     config.set(usage.CAP_KEYS["routes"], vals[0])
     config.set(usage.CAP_KEYS["places"], vals[1])
+    if geo is not None:
+        config.set(usage.CAP_KEYS["geocode"], geo)
     if limit is not None:
         config.set(usage.LIMIT_KEY, limit)
     if on is not None:

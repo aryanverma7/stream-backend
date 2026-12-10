@@ -86,7 +86,9 @@ only a guide.
 ## Two-office commute
 
 Instead of areas, give the two offices (a name and an address each). The hub finds the
-localities between them, searches those (and any areas you gave), and keeps flats where both
+localities with the most balanced real drive times to both offices (it tries points every 3 km,
+then every 1 km around the best ones, and asks Google which locality each point is in),
+searches those (and any areas you gave), and keeps flats where both
 of you have a short commute of about the same length. Defaults: at most 60 minutes each, at
 most 10 minutes apart, by car (or motorcycle).
 
@@ -98,11 +100,15 @@ Flats are sorted by the longer of the two commutes. A commute search takes a few
 **Setup**: one key, Google Routes (`google_routes_api_key`). Without it, a commute search says
 "Add a Google Routes key in Settings". In the Google Cloud console
 (https://console.cloud.google.com/), create a project, enable the Routes API, turn on billing
-(needed even inside the monthly free allowance), create an API key restricted to the Routes
-API, and paste it into Settings > Flat finder > Google Routes API key.
+(needed even inside the monthly free allowance), also enable the Geocoding API (it names the
+places between the two offices; without it the search says "enable the Geocoding API"), create
+an API key restricted to the Routes API and the Geocoding API, and paste it into
+Settings > Flat finder > Google Routes API key.
 
 One flat costs 8 requests; flats in one society share them, and every answer is
-remembered for 30 days. One search makes at most 1,200 (Settings >
+remembered for 7 days (traffic changes). Finding the localities costs at most 40 more route
+requests (Settings > Flat finder > Route requests per search for localities) and at most 40
+locality lookups (their own daily limit, Locality lookups per day, default 150). One search makes at most 1,200 (Settings >
 Flat finder > Route requests per search); past that, or if Google says the day's limit is
 used up, the remaining flats are left out and the result says how many.
 
@@ -284,7 +290,9 @@ untested against a real page); rows go to `flat_imports (username, source, id)` 
 mode for 14 days. Searches are
 in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`) in two slots: the admin's and one shared by
 everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_hour`, commute only within the shared
-daily `flats_others_routes_per_day` (0 = refused), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
+daily `flats_others_routes_per_day` (0 = refused) and locality lookups within the shared daily
+`flats_others_geocode_per_day` (default 40; 0 = no lookups, typed areas only; no lookups either when no area route is
+left), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
 (2000) stored; their searches run with `search.run(shared=False)`, which never writes `flat_listings` and only reads
 `first_seen` (`store.first_seen`), and their imports join only their own searches, a scraped copy winning. Tables `flat_listings`,
 `flat_imports`, `flat_geocode`, `flat_pages` in `app.db` (`flats/store.py`); `flat_listings.imported_at` is unused
@@ -294,13 +302,26 @@ Society scoring lives in `flats/society.py`; the sites' own society flags are ig
 apart), cached per cell for 30 days in `flat_pois`; Overpass failing sets `errors["nearby"]` and `nearby: null`.
 `Listing.geo` is `listing`/`society`/`area` (`search.locate`, after `store.save`, so a stand-in position is never
 stored; society lookups capped at 40 uncached ones per search (a cached position is always used) and must fall within `radius_km` of the area). **Commute**
-(`flats/commute.py`): `Query.commute` (two offices; `search.geocode_office` tries the address as typed, then with its leading parts dropped, then its last part, then that last part with trailing words cut one at a time down to two ("Bagmane Constellation Service Road" -> "Bagmane Constellation"), at most 6 tries, a fallback hit must lie 0.5 to 60 km from the city's own position (so not the city point itself, nor a state or country centre far away; a neighbouring real place such as "New Delhi" passes), so an unknown building falls back to its park or area; the result says `office <label>: exact address not found; placed at "<text>"`); localities from Overpass `place=suburb|neighbourhood|quarter`
-inside the ellipse d1 + d2 <= d + 8 km, 12 most balanced (`flat_places`, 30 days). One `Router` (provider
+(`flats/commute.py`): `Query.commute` (two offices; `search.geocode_office` tries the address as typed, then with its leading parts dropped, then its last part, then that last part with trailing words cut one at a time down to two ("Bagmane Constellation Service Road" -> "Bagmane Constellation"), at most 6 tries, a fallback hit must lie 0.5 to 60 km from the city's own position (so not the city point itself, nor a state or country centre far away; a neighbouring real place such as "New Delhi" passes), so an unknown building falls back to its park or area; the result says `office <label>: exact address not found; placed at "<text>"`); localities by grid search (task 098, `commute.candidate_areas`, no Overpass): reach = `max_ttt_min` x 40 km/h, a 3 km grid
+over the points within reach (straight line) of both offices, most balanced by straight line first; a point is kept only with
+a known locality within 1.5 km (`commute.Namer`, one per search: Google Geocoding v4 reverse, `GET geocode.googleapis.com/v4/geocode/location/<lat>,<lon>`,
+key in `X-Goog-Api-Key`, types sublocality/neighborhood/locality, counted as its own api `geocode` in `flat_google_usage`
+(cap `flats_google_geocode_per_day`, default 150; price `google_price_geocode_per_1000_inr` 440, free
+`google_free_geocode_per_month` 10000; in the spend estimate, monthly limit and stop switch), at most `GEOCODE_MAX` (40)
+requests per search, name cached 30 days in `flat_places` as `rev|<point>`, "" = none; a point that cannot be named (cap,
+error, non-200) is dropped, uncached; a 401/403 stops every later lookup and sets `errors["commute_areas"]` = enable the
+Geocoding API for the key) until 30 are kept; each routed point -> office in the login slot (09:30); score
+`max(t1, t2) + 0.5 * |t1 - t2|`; the best 4 refined with a 1 km grid around them (same rules); the best 12 distinct names returned
+as `[name, lat, lon, t1, t2]`. Its `Router` has its own cap `flats_area_route_cap` (default 40, lowered to a non-admin's
+daily allowance), separate from `flats_route_budget` for flats; both add their real calls to the caller's `spent` once
+(a non-admin's flat budget is what remains of the allowance). A route stop sets `errors["commute_areas"]` and
+ends the lookups too (no more points are named, no refine pass), since an unrouted point is never used.
+No Google key: no localities ("no Google key in Settings; add areas by hand" when no area was typed). One `Router` (provider
 Google Routes, `POST
 routes.googleapis.com/directions/v2:computeRoutes`, `X-Goog-Api-Key` + `X-Goog-FieldMask: routes.duration`,
 `TRAFFIC_AWARE_OPTIMAL`, RFC3339 `departureTime`, `DRIVE`/`TWO_WHEELER`, 10/s), next Wednesday (IST), 2 calls per
 person per flat (login 09:30, logout 16:30), cached in `flat_routes` by provider + origin/destination rounded to 0.002 deg + slot +
-travel mode; straight-line prefilter, at most 4 concurrent, one shared per-search cap
+travel mode, a row used only while under 7 days old (`ROUTE_MAX_AGE`; older is a miss, fetched again and overwritten); straight-line prefilter, at most 4 concurrent, one shared per-search cap
 `flats_route_budget` (default 150); a 429 gets one retry after 2 s, a second 429 or a 401/403 stops it. Each person in
 `commute.people` has `by_provider {google}` (an object, so the page can show more providers later) and top-level
 minutes from Google. Config: `google_routes_api_key` (sent in a header, never logged: failures log only the error
@@ -351,5 +372,5 @@ success is meta `flats_last_ok_<name>`. Admin-only routes (role checked inside t
 `GET /api/flats/admin/health` -> `{sources: [{name, wait_seconds|null, blocked_n, last_alert, last_ok}], alerts: [newest
 100], unacked}`, `POST /api/flats/admin/alerts/ack {ids: [..]} | {all: true}`, `DELETE /api/flats/admin/alerts` (clear),
 `POST /api/flats/admin/sources/{name}/clear-wait` (`blocks.clear_wait`; a name outside `search.SOURCES` is a 404).
-**Google usage (task 087, `flats/usage.py`)**: our own count of billed Google requests, not Google's billing (an API key can neither read billing nor set Cloud quotas, so also set a hard daily quota in the Cloud Console). Table `flat_google_usage (day, api, n)` in `app.db`, `api` `routes` (counted in `commute.Router` right before each POST, a 429 retry counting again; cache and memo hits never count) or `places` (`suggest.py`, right before the Google POST; survives restarts), local day, rows older than 120 days pruned on each add. Daily caps: `flats_route_per_day` (default 300, 0 = commute search off; over every search, on top of the per-search `flats_route_budget`; a refused route leaves the flat out like the budget, and the result says "daily route limit reached") and `flats_google_suggest_per_day` (default 100, 0 = off). Admin-only (role checked in the handler, 403 otherwise): `GET /api/flats/admin/google` -> `{routes: {today, month, cap_day}, places: {...}, note}`, `PUT` the same path `{routes_per_day, places_per_day}` (whole numbers 0..100000, both required, 400 otherwise) writes both config keys and saves.
-**Spend estimate, limits, stop switch (task 087-2)**: every rupee figure is an ESTIMATE from our own counts, never Google's billing (check Google's pricing page and set a Cloud Console quota too). Settings (section "Flat finder"): `google_price_routes_per_1000_inr` (880), `google_price_places_per_1000_inr` (250), `google_free_routes_per_month` (5000), `google_free_places_per_month` (10000), `google_spend_limit_month_inr` (500, 0 = none), `flats_google_enabled` (true; off is the stop switch). `usage.estimate(api, n)` = `max(0, n - free) * price / 1000` for one month's count; today's cost is month-to-date minus month-to-yesterday; total = routes + places, INR only. `usage.blocked(api)` -> `stopped` (switch off) | `monthly` (limit > 0 and estimated month total >= it, both APIs) | `daily` (today's count >= that API's cap) | None, in that order; `allow()` = None. A refused route leaves the flat out and the commute note says why; a refused type-ahead returns no suggestions. The first `daily` refusal per API per day and the first `monthly` refusal per month DM the streamer on Discord through `notify_outbox` (dedupe `google_cap:<api>:<day>`, `google_spend:<YYYY-MM>`; plain text, no keys); `stopped` never does, and an outbox failure is logged (type only), never raised. `GET /api/flats/admin/google` adds `enabled`, `spend {today_inr, month_inr, routes_month_inr, places_month_inr, month_limit_inr}`, `blocked {routes, places}` and per-API `month_free_left`; `PUT` also takes optional `enabled` (bool) and `month_limit_inr` (0..10000000), saving once.
+**Google usage (task 087, `flats/usage.py`)**: our own count of billed Google requests, not Google's billing (an API key can neither read billing nor set Cloud quotas, so also set a hard daily quota in the Cloud Console). Table `flat_google_usage (day, api, n)` in `app.db`, `api` `routes` (counted in `commute.Router` right before each POST, a 429 retry counting again; cache and memo hits never count) or `places` (`suggest.py`, right before the Google POST; survives restarts) or `geocode` (`commute.Namer`, right before each reverse lookup), local day, rows older than 120 days pruned on each add. Daily caps: `flats_route_per_day` (default 300, 0 = commute search off; over every search, on top of the per-search `flats_route_budget`; a refused route leaves the flat out like the budget, and the result says "daily route limit reached") and `flats_google_suggest_per_day` (default 100, 0 = off). Admin-only (role checked in the handler, 403 otherwise): `GET /api/flats/admin/google` -> `{routes: {today, month, cap_day}, places: {...}, geocode: {...}, note}`, `PUT` the same path `{routes_per_day, places_per_day}` (optional `geocode_per_day`, same range) (whole numbers 0..100000, both required, 400 otherwise) writes both config keys and saves.
+**Spend estimate, limits, stop switch (task 087-2)**: every rupee figure is an ESTIMATE from our own counts, never Google's billing (check Google's pricing page and set a Cloud Console quota too). Settings (section "Flat finder"): `google_price_routes_per_1000_inr` (880), `google_price_places_per_1000_inr` (250), `google_free_routes_per_month` (5000), `google_free_places_per_month` (10000), `google_spend_limit_month_inr` (500, 0 = none), `flats_google_enabled` (true; off is the stop switch). `usage.estimate(api, n)` = `max(0, n - free) * price / 1000` for one month's count; today's cost is month-to-date minus month-to-yesterday; total = routes + places, INR only. `usage.blocked(api)` -> `stopped` (switch off) | `monthly` (limit > 0 and estimated month total >= it, both APIs) | `daily` (today's count >= that API's cap) | None, in that order; `allow()` = None. A refused route leaves the flat out and the commute note says why; a refused type-ahead returns no suggestions. The first `daily` refusal per API per day and the first `monthly` refusal per month DM the streamer on Discord through `notify_outbox` (dedupe `google_cap:<api>:<day>`, `google_spend:<YYYY-MM>`; plain text, no keys); `stopped` never does, and an outbox failure is logged (type only), never raised. `GET /api/flats/admin/google` adds `enabled`, `spend {today_inr, month_inr, routes_month_inr, places_month_inr, geocode_month_inr, month_limit_inr}`, `blocked {routes, places}` and per-API `month_free_left`; `PUT` also takes optional `enabled` (bool) and `month_limit_inr` (0..10000000), saving once.

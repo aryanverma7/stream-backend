@@ -219,6 +219,13 @@ def route_budget() -> int:
         return 150
 
 
+def area_route_cap() -> int:
+    try:
+        return max(0, int(config.get("flats_area_route_cap", commute.AREA_ROUTE_CAP)))
+    except (TypeError, ValueError):
+        return commute.AREA_ROUTE_CAP
+
+
 def browser_fetcher():
     """One BrowserFetcher per search while flats_browser is on (it launches nothing until a page misses the
     cache), else an empty context. A browser that is not installed means a search without it, not a failed one."""
@@ -236,11 +243,14 @@ def fetcher_for(source, http, page_browser):
 
 
 async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: int | None = None,
-              spent: list[int] | None = None, shared: bool = True) -> dict:
+              spent: list[int] | None = None, shared: bool = True, geocode_limit: int | None = None,
+              geocode_spent: list[int] | None = None) -> dict:
     """user: whose imported pages join the search (each person sees only their own). shared: False for
     anyone but the admin: the search then writes nothing to flat_listings and only reads first_seen. route_limit lowers
-    the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance)."""
+    the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance).
+    geocode_limit lowers the per-search reverse lookups the same way; geocode_spent[0] counts the real ones."""
     spent = [0] if spent is None else spent
+    geocode_spent = [0] if geocode_spent is None else geocode_spent
     errors: dict[str, str] = {}
     extra: dict = {}
     async with Http() as http, browser_fetcher() as page_browser:
@@ -273,20 +283,40 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
             o1, o2 = [(o["lat"], o["lon"]) for o in offices]
             progress("localities between the offices")
-            try:
-                cands = await commute.candidate_areas(http, o1, o2)
-            except Exception as e:
-                log.warning("flats: locality search failed: %s %s", type(e).__name__, e)
-                errors["commute_areas"] = "OpenStreetMap (Overpass) did not answer; searched your areas only"
-                cands = []
+            day = commute.next_wednesday(datetime.now(commute.IST))  # areas and flats each have their own route cap
+            budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
+            key = commute.route_keys().get("google")
+            cands, area_spent = [], [0]
+            if key:
+                area_cap = area_route_cap() if route_limit is None else min(area_route_cap(), route_limit)
+                area_router = commute.Router(http, key, q.commute["travel_mode"], area_cap, day, "google",
+                                             area_spent)
+                # no routes to spend: lookups would only cost money for points that are never routed
+                namer = commute.Namer(http, key, 0 if area_cap <= 0 else
+                                      commute.GEOCODE_MAX if geocode_limit is None else geocode_limit)
+                try:
+                    cands = await commute.candidate_areas(o1, o2, q.commute["max_ttt_min"], area_router, namer)
+                except Exception as e:
+                    log.warning("flats: locality search failed: %s", type(e).__name__)
+                    errors["commute_areas"] = "locality search failed"
+                finally:
+                    spent[0] += area_spent[0]  # the caller's daily allowance counts every real call once
+                    geocode_spent[0] += namer.n
+                if namer.denied:
+                    errors["commute_areas"] = ("Google refused the locality lookup: enable the Geocoding API "
+                                               "for the Google key in Settings")
+                elif area_router.stopped:
+                    errors["commute_areas"] = f"{commute.why_stopped(area_router)}; fewer localities searched"
+                if route_limit is not None:
+                    budget = max(0, min(budget, route_limit - area_spent[0]))
             mine = {a.casefold() for a in centers}
-            for name, lat, lon in cands:
-                if name.casefold() not in mine:  # OSM's "Koramangala" is the user's "koramangala"
+            for name, lat, lon, *_ in cands:
+                if name.casefold() not in mine:  # Google's "Koramangala" is the user's "koramangala"
                     mine.add(name.casefold())
                     centers[name] = (lat, lon)
-            if not centers:  # no typed areas and nothing from OSM: there is nowhere to search
-                why = "OpenStreetMap (Overpass) did not answer" if errors.pop("commute_areas", None) \
-                    else "no localities were found between the offices"
+            if not centers:  # no typed areas and no locality found: there is nowhere to search
+                why = errors.pop("commute_areas", None) or ("no localities were found between the offices" if key
+                                                            else "no Google key in Settings")
                 errors["commute"] = f"{why}; add areas by hand"
             extra = {"commute_areas": [c[0] for c in cands], "offices": offices}
         areas = list(centers)
@@ -363,11 +393,13 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             kept = [l for l in kept if near_enough(l, q.nearby_required)]
         if q.commute and kept:
             progress("commute times")
-            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget per search
-            budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
-            routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, spent)
+            flat_spent = [0]  # flats keep their own budget; area finding had its own cap
+            routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, flat_spent)
                        for p, key in commute.route_keys().items()]
-            kept = await commute.route_all(routers, kept, offices, q.commute, errors)
+            try:
+                kept = await commute.route_all(routers, kept, offices, q.commute, errors)
+            finally:
+                spent[0] += flat_spent[0]
         progress("photos")
         await photos.dedupe(kept, lambda u: photos.download(http.session, u))
     if q.commute:

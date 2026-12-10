@@ -348,7 +348,7 @@ def _cookie(user="aryan", role="admin"):
 async def test_search_job_lifecycle(client, monkeypatch):
     gate = asyncio.Event()
 
-    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True):
+    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True, **_):
         progress("magicbricks: Baner")
         await gate.wait()
         return {"listings": [], "errors": {}}

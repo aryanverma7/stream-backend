@@ -14,9 +14,10 @@ log = get_logger("flats")
 
 _DDL = """CREATE TABLE IF NOT EXISTS flat_google_usage (day TEXT NOT NULL, api TEXT NOT NULL,
     n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, api));"""
-APIS = ("routes", "places")
-CAP_KEYS = {"routes": "flats_route_per_day", "places": "flats_google_suggest_per_day"}
-CAP_DEFAULTS = {"routes": 300, "places": 100}  # kept small: every request is billed
+APIS = ("routes", "places", "geocode")
+CAP_KEYS = {"routes": "flats_route_per_day", "places": "flats_google_suggest_per_day",
+            "geocode": "flats_google_geocode_per_day"}
+CAP_DEFAULTS = {"routes": 300, "places": 100, "geocode": 150}  # kept small: every request is billed
 KEEP_DAYS = 120
 _notified: set[str] = set()  # dedupe keys this process already queued a DM for
 
@@ -56,14 +57,17 @@ def month(api: str, now: float | None = None) -> int:
 
 
 # Rupee estimates from our own counts (an API key cannot read Google's billing). Owner-editable in Settings.
-PRICE_KEYS = {"routes": "google_price_routes_per_1000_inr", "places": "google_price_places_per_1000_inr"}
-PRICE_DEFAULTS = {"routes": 880, "places": 250}
-FREE_KEYS = {"routes": "google_free_routes_per_month", "places": "google_free_places_per_month"}
-FREE_DEFAULTS = {"routes": 5000, "places": 10000}
+PRICE_KEYS = {"routes": "google_price_routes_per_1000_inr", "places": "google_price_places_per_1000_inr",
+              "geocode": "google_price_geocode_per_1000_inr"}
+PRICE_DEFAULTS = {"routes": 880, "places": 250, "geocode": 440}
+FREE_KEYS = {"routes": "google_free_routes_per_month", "places": "google_free_places_per_month",
+             "geocode": "google_free_geocode_per_month"}
+FREE_DEFAULTS = {"routes": 5000, "places": 10000, "geocode": 10000}
 LIMIT_KEY, LIMIT_DEFAULT = "google_spend_limit_month_inr", 500
 ENABLED_KEY = "flats_google_enabled"
-NAMES = {"routes": "routes", "places": "type-ahead"}
-PAUSED = {"routes": "Commute searches", "places": "Google type-ahead suggestions"}
+NAMES = {"routes": "routes", "places": "type-ahead", "geocode": "locality lookup"}
+PAUSED = {"routes": "Commute searches", "places": "Google type-ahead suggestions",
+          "geocode": "Commute locality lookups"}
 
 
 def _num(key: str, default):
@@ -96,6 +100,7 @@ def spend_view(now: float | None = None) -> dict:
     return {"today_inr": round(sum(v[1] for v in per.values()), 2),
             "month_inr": round(sum(v[0] for v in per.values()), 2),
             "routes_month_inr": round(per["routes"][0], 2), "places_month_inr": round(per["places"][0], 2),
+            "geocode_month_inr": round(per["geocode"][0], 2),
             "month_limit_inr": month_limit()}
 
 

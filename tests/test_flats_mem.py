@@ -915,7 +915,7 @@ async def test_routes_are_charged_to_the_day_the_search_started(monkeypatch):
     days = iter(["flats_routes_2026-12-07", "flats_routes_2026-12-08"])
     monkeypatch.setattr(flats_api, "_routes_key", lambda: next(days))
 
-    async def run(q, progress, name, limit, spent, shared):
+    async def run(q, progress, name, limit, spent, shared, **_):
         spent[0] = 7
         return {"listings": []}
     monkeypatch.setattr(flats_api.search, "run", run)

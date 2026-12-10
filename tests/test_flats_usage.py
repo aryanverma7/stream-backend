@@ -119,9 +119,10 @@ async def test_google_routes_are_admin_only(client):
     assert body["routes"] == {"today": 7, "month": 7, "cap_day": 300, "month_free_left": 4993}
     assert body["places"] == {"today": 0, "month": 0, "cap_day": 100, "month_free_left": 10000}
     assert "Cloud Console" in body["note"] and "not Google's billing" in body["note"]
-    assert body["enabled"] is True and body["blocked"] == {"routes": None, "places": None}
+    assert body["geocode"] == {"today": 0, "month": 0, "cap_day": 150, "month_free_left": 10000}
+    assert body["enabled"] is True and body["blocked"] == {"routes": None, "places": None, "geocode": None}
     assert body["spend"] == {"today_inr": 0, "month_inr": 0, "routes_month_inr": 0, "places_month_inr": 0,
-                             "month_limit_inr": 500}
+                             "geocode_month_inr": 0, "month_limit_inr": 500}
 
 
 @pytest.mark.asyncio
@@ -300,10 +301,21 @@ async def test_google_put_saves_limit_and_stop_switch(client, monkeypatch):
     saved = []
     monkeypatch.setattr(config, "save", lambda: saved.append(dict(config._data)))
     r = await client.put("/api/flats/admin/google", json={"routes_per_day": 5, "places_per_day": 5,
+                                                          "geocode_per_day": 9,
                                                           "month_limit_inr": 250.5, "enabled": False},
                          headers=H("aryan"))
     body = await r.json()
     assert r.status == 200 and len(saved) == 1
     assert saved[0]["google_spend_limit_month_inr"] == 250.5 and saved[0]["flats_google_enabled"] is False
+    assert saved[0]["flats_google_geocode_per_day"] == 9 and body["geocode"]["cap_day"] == 9
     assert body["enabled"] is False and body["spend"]["month_limit_inr"] == 250.5
-    assert body["blocked"] == {"routes": "stopped", "places": "stopped"}
+    assert body["blocked"] == {"routes": "stopped", "places": "stopped", "geocode": "stopped"}
+
+
+def test_geocode_is_its_own_api_in_the_spend_estimate_and_monthly_limit(monkeypatch):
+    monkeypatch.setattr(config, "_data", {"google_free_geocode_per_month": 0, "google_spend_limit_month_inr": 1})
+    usage.add("geocode", 10)  # 10 x Rs 440 / 1000 = Rs 4.4
+    assert usage.estimate("geocode", 10) == 4.4
+    v = usage.spend_view()
+    assert v["geocode_month_inr"] == 4.4 == v["month_inr"] and v["places_month_inr"] == 0
+    assert usage.blocked("routes") == "monthly" and usage.today("places") == 0
