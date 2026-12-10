@@ -887,5 +887,17 @@ async def test_a_browser_that_never_starts_is_cut_off(monkeypatch):
 
     monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
     f = BrowserFetcher(launch=never, sleep=_nosleep, proxies=[])
-    with pytest.raises(RuntimeError, match="took over"):
+    with pytest.raises(RuntimeError, match="did not start"):
         await f.get("https://www.99acres.com/search?x=1")
+
+
+async def test_a_pages_own_timeout_is_a_plain_failure_not_a_restart():
+    class Slow(Fake):
+        async def fetch(self, url, headers):
+            raise asyncio.TimeoutError("no such element")
+
+    fake = Slow()
+    f = fetcher(fake)
+    with pytest.raises(RuntimeError) as e:
+        await f.get("https://www.99acres.com/search?x=1")
+    assert "took over" not in str(e.value) and fake.closed == 0
