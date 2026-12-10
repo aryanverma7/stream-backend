@@ -618,7 +618,7 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
     store.geocode_put("far, bangalore", (51.5, -0.12))  # abroad is no hit
     assert await search.geocode_office(None, "Far", "Bangalore") is None
     # a fallback that is only the city is the city centre, never an office
-    store.geocode_put("mahogany tower, bangalore", None)
+    store.geocode_put("mahogany tower, bangalore, bangalore", None)
     store.geocode_put("bangalore, bangalore", (12.97, 77.59))
     store.geocode_put("bengaluru, bangalore", (12.97, 77.59))
     assert await search.geocode_office(None, "Mahogany Tower, Bangalore", "Bangalore") is None
