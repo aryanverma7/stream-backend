@@ -14,6 +14,10 @@ from flats.models import Listing
 from flats.sources import Blocked, cached_page
 
 PAGE = "<html><body>" + "listing " * 50 + "</body></html>"
+# Housing's IP-block page (2026-12-10, trimmed): HTTP 200 and long enough to pass the short-page rule
+HOUSING_BLOCK = ("<html><head><title>Security Alert</title><style>" + "body{margin:0}" * 300 + "</style></head><body>"
+                 "<h1>Request Blocked</h1><p>Use of bots or scrapers is not allowed.</p>"
+                 "<p>Block Reference ID: 0a1b2c3d</p></body></html>")
 P1 = "http://alice:hunter2@p1.example:8001"
 P2 = "http://bob:swordfish@p2.example:8002"
 pytestmark = pytest.mark.asyncio  # the one sync test only warns
@@ -101,7 +105,8 @@ async def test_closes_on_error_and_on_cancel():
 @pytest.mark.parametrize("answer", [
     (403, PAGE), (406, PAGE), (429, PAGE), (200, ""), (200, "   "),
     (200, "<title>Access Denied</title>"), (None, "<title>Just a moment...</title>"),
-    (200, "<div id=px-captcha></div>"), (200, "We'll be back soon!"),
+    (200, "<div id=px-captcha></div>"), (200, "We'll be back soon!"), (200, HOUSING_BLOCK),
+    (200, HOUSING_BLOCK.replace("Security Alert", "Housing")),
 ])
 async def test_walls_raise_blocked(answer):
     """Challenge pages only (see test_a_normal_page_with_recaptcha_is_not_a_wall)."""
@@ -797,6 +802,17 @@ async def test_resolve_tries_other_names_in_the_same_page(nodriver):
     p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, url)
     assert await p.R.resolve(p, "housing", "MSO Colony", "rent", "Bengaluru", ["Jeevanahalli", "Cox Town"]) == url
     assert p.queries == ["MSO Colony", "MSO C", "Jeevanahalli", "Cox Town"]
+
+
+async def test_resolve_raises_blocked_on_housing_block_page(nodriver):
+    p = Page({}, "https://housing.com/x")
+
+    async def blocked():
+        return HOUSING_BLOCK
+    p.get_content = blocked
+    with pytest.raises(Blocked):
+        await p.R.resolve(p, "housing", "Horamavu", "rent", "Bengaluru")
+    assert p.queries == []
 
 
 async def test_resolve_stops_after_four_queries(nodriver):

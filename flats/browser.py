@@ -38,8 +38,10 @@ MODES = ("off", "camoufox", "nodriver")
 # Challenge pages only: these phrases count in the <title> or in a short page (a real results page is long
 # and may well load a recaptcha script), the markers anywhere.
 _WALL = re.compile(r"we'll be back soon|access denied|just a moment|attention required|captcha|are you a robot|"
-                   r"verify you are human|security check|request unsuccessful", re.I)
-_MARKER = re.compile(r"cf-challenge|cf_chl_opt|id=.?px-captcha|_Incapsula_Resource", re.I)
+                   r"verify you are human|security check|request unsuccessful|security alert|request blocked", re.I)
+# Housing's IP-block page (2026-12-10) answers HTTP 200: title "Security Alert", h1 "Request Blocked"
+_MARKER = re.compile(r"cf-challenge|cf_chl_opt|id=.?px-captcha|_Incapsula_Resource|Request Blocked|Block Reference ID",
+                     re.I)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.I)
 SHORT_PAGE = 3000
 LOCALE, TIMEZONE = "en-IN", "Asia/Kolkata"

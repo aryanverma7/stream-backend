@@ -1,5 +1,6 @@
 """Task 079: scraper alerts, their admin routes, and where search raises them."""
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -90,6 +91,53 @@ def test_mem_refusal_recorded_even_when_alerts_fail(monkeypatch):
     assert blocks.wait(mem_api._ukey("aryan", "nobroker")) is not None
 
 
+@pytest.mark.asyncio
+async def test_blocked_source_stops_alerts_and_dms_once_a_day(monkeypatch):
+    """Task 103: a block page stops that source's remaining areas, the alert names the source and the backoff end
+    (no URL), and the streamer gets one DM per source per day."""
+    asked = []
+
+    async def blocked(q, area, center, http):
+        asked.append(area)
+        raise Blocked("page from /in/rent/bangalore/horamavu-P123")
+
+    async def nothing(*a, **k):
+        return None
+
+    lt = time.localtime()
+    noon = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 12, 0, 0, 0, 0, -1))  # never crosses local midnight
+    monkeypatch.setattr(time, "time", lambda: noon)
+    for a in ("baner", "aundh"):
+        store.geocode_put(f"{a}, pune", (18.56, 73.78))
+    monkeypatch.setattr(search, "SOURCES", {"housing": SimpleNamespace(fetch=blocked)})
+    monkeypatch.setattr(search.nearby, "annotate", nothing)
+    q = search.Query(mode="rent", city="Pune", areas=["Baner", "Aundh"], sources=["housing"], society="any")
+    await search.run(q, user="aryan")
+    assert asked == ["Baner"]
+    msg = alerts.last_for("housing")["message"]
+    assert msg.startswith("housing blocked by the site, backing off until ") and "/" not in msg and "P123" not in msg
+    alerts.notify_blocked("housing", "again", now=noon + 700)  # same day: deduped
+    rows = [tuple(r) for r in db.get().execute("SELECT recipient_role, dedupe_key, content FROM dm_outbox")]
+    day = time.strftime("%Y-%m-%d", time.localtime(noon))
+    assert rows == [("streamer", f"flats_blocked:housing:{day}", "Flat finder: " + msg)]
+
+
+def test_blocked_dm_failure_never_raises(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("outbox down")
+    monkeypatch.setattr(alerts.notify_outbox, "enqueue", boom)
+    alerts.notify_blocked("housing", "x")
+
+
+def test_mem_sign_in_refusal_alerts_but_never_dms():
+    from editor import notify_outbox
+    from flats import mem_api
+    notify_outbox.ensure_schema()
+    mem_api._paused(999, "nobroker", "403 /login?phone=9999999999", user="aryan")
+    assert alerts.last_for("nobroker")["kind"] == "blocked"
+    assert db.get().execute("SELECT COUNT(*) FROM dm_outbox").fetchone()[0] == 0
+
+
 def test_same_source_and_kind_is_deduped_for_ten_minutes():
     assert alerts.add("nobroker", "blocked", "a", now=1000) is not None
     assert alerts.add("nobroker", "blocked", "b", now=1000 + 599) is None
@@ -168,6 +216,8 @@ async def test_browser_unavailable_and_proxy_exhausted(monkeypatch):
     await search.run(q, user="aryan")
     got = {(a["source"], a["kind"]) for a in alerts.recent()}
     assert got == {("housing", "proxy_exhausted"), ("acres99", "browser_unavailable")}
+    keys = [r[0] for r in db.get().execute("SELECT dedupe_key FROM dm_outbox")]
+    assert len(keys) == 1 and keys[0].startswith("flats_blocked:housing:")
 
 
 @pytest.mark.asyncio
