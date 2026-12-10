@@ -632,3 +632,71 @@ async def test_a_url_for_sector_10_is_not_sector_1():
     r = Resolver("https://housing.com/rent/flats-for-rent-in-sector-10-noida-x1")
     await ensure_area_url(r, "housing", "Noida", "Sector 1", "rent")
     assert sources.area_url("housing", "Noida", "Sector 1", {}, "rent") is None
+
+
+async def test_a_result_opened_in_a_new_tab_is_found_and_old_tabs_are_ignored():
+    from types import SimpleNamespace as NS
+    from flats import resolve
+
+    closed = []
+
+    class Tab(NS):
+        async def close(self):
+            closed.append(self.tid)
+
+    old = Tab(tid=1, url="https://www.99acres.com/search/property/rent/other-area?city=1")  # the fetcher's own tab
+    home = Tab(tid=2, url="https://www.99acres.com/")
+    new = Tab(tid=3, url="https://www.99acres.com/search/property/rent/x-bangalore?city=22")
+
+    class B:
+        tabs = [old, home]
+
+        async def update_targets(self):
+            pass
+
+    class T:
+        async def sleep(self, s):
+            pass
+
+        async def evaluate(self, js):
+            return "https://www.99acres.com/"
+
+    known = await resolve._tab_ids(B())
+    assert known == {1, 2}
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, known) is None  # nothing new
+    B.tabs = [old, home, new]
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, known) == new.url
+    assert closed == [3]
+    B.tabs = [old, home, Tab(tid=4, url="https://ads.example/x")]
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, known) is None
+    # no snapshot (it could not be read): no tab is trusted as the result, and none is closed
+    B.tabs = [old, home, new]
+    closed.clear()
+    assert await resolve._moved(B(), T(), "https://www.99acres.com/", 2, None) is None and closed == []
+
+    class Broken(B):
+        async def update_targets(self):
+            raise RuntimeError("cdp")
+    assert await resolve._tab_ids(Broken()) is None
+
+
+async def test_the_search_box_is_waited_for():
+    from flats import resolve
+    calls = []
+
+    class T:
+        async def sleep(self, s):
+            pass
+
+    async def fake(tab):
+        calls.append(1)
+        if len(calls) < 3:
+            raise LookupError("no visible text input")
+        return "box"
+
+    orig = resolve._pick_input
+    resolve._pick_input = fake
+    try:
+        assert await resolve._wait_input(T()) == "box" and len(calls) == 3
+    finally:
+        resolve._pick_input = orig
