@@ -346,12 +346,16 @@ class BrowserFetcher:
         """Launch the browser within PAGE_TIMEOUT. A launch that finishes after the cut-off is closed, not left running."""
         log.info("flats: starting browser via %s", where(self._proxy()))
         task = asyncio.ensure_future(self.launch(self._proxy()))
-        done, _ = await asyncio.wait({task}, timeout=PAGE_TIMEOUT)
-        if not done:
-            def late(t):
-                if not t.cancelled() and t.exception() is None:
-                    asyncio.ensure_future(t.result().close())
-            task.add_done_callback(late)
+
+        def late(t):  # a launch that ends after we stopped waiting (timeout or cancel) is closed
+            if not t.cancelled() and t.exception() is None:
+                asyncio.ensure_future(t.result().close())
+        try:
+            await asyncio.wait({task}, timeout=PAGE_TIMEOUT)
+        finally:
+            if not task.done():
+                task.add_done_callback(late)
+        if not task.done():
             raise RuntimeError(f"browser did not start within {PAGE_TIMEOUT} s")
         self.session = task.result()
 

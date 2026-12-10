@@ -901,3 +901,44 @@ async def test_a_pages_own_timeout_is_a_plain_failure_not_a_restart():
     with pytest.raises(RuntimeError) as e:
         await f.get("https://www.99acres.com/search?x=1")
     assert "took over" not in str(e.value) and fake.closed == 0
+
+
+async def test_a_launch_that_finishes_late_is_closed(monkeypatch):
+    from flats import browser
+    closed = []
+
+    class B:
+        async def close(self):
+            closed.append(1)
+
+    async def slow(proxy):
+        await asyncio.sleep(0.15)
+        return B()
+
+    monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
+    f = BrowserFetcher(launch=slow, sleep=_nosleep, proxies=[])
+    with pytest.raises(RuntimeError, match="did not start"):
+        await f.get("https://www.99acres.com/search?x=1")
+    await asyncio.sleep(0.3)
+    assert closed == [1]
+
+
+async def test_a_launch_finishing_after_the_caller_was_cancelled_is_closed():
+    closed = []
+
+    class B:
+        async def close(self):
+            closed.append(1)
+
+    async def slow(proxy):
+        await asyncio.sleep(0.15)
+        return B()
+
+    f = BrowserFetcher(launch=slow, sleep=_nosleep, proxies=[])
+    t = asyncio.ensure_future(f.get("https://www.99acres.com/search?x=1"))
+    await asyncio.sleep(0.05)
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    await asyncio.sleep(0.3)
+    assert closed == [1]
