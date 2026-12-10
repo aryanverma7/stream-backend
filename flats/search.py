@@ -91,11 +91,18 @@ async def google_office(http: Http, office: dict, city: str, now: float | None =
     office box's suggestion carried, else the Geocoding API (usage "geocode") for the typed address. Positions are
     cached in flat_places under `pid|<id>` / `addr|<city>|<address>` for at most 30 days (Google's terms; place ids
     themselves may be kept), a miss as []. None when there is no key, Google is capped or stopped, the request fails,
-    or nothing finer than a city was found: the caller then falls back to OpenStreetMap (geocode_office). The key
-    goes only in the X-Goog-Api-Key header; failures log only the error type."""
-    key = commute.route_keys().get("google")
+    or nothing finer than a city was found: the caller then falls back to OpenStreetMap (geocode_office). A place_id
+    that gives nothing is retried once as the typed address (Geocoding) first. The key goes only in the
+    X-Goog-Api-Key header; failures log only the error type."""
     pid = office.get("place_id") or ""
-    ck = f"pid|{pid}" if pid else f"addr|{city.casefold()}|{office['address'].casefold()}"
+    if pid and (hit := await _google_office(http, office, city, pid, now)) is not None:
+        return hit
+    return await _google_office(http, office, city, "", now)
+
+
+async def _google_office(http: Http, office: dict, city: str, pid: str, now: float | None) -> tuple[float, float] | None:
+    key = commute.route_keys().get("google")
+    ck =f"pid|{pid}" if pid else f"addr|{city.casefold()}|{office['address'].casefold()}"
     if (hit := store.cache_get("flat_places", ck, now)) is not None:
         return tuple(hit) if hit else None
     api = "places" if pid else "geocode"

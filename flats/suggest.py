@@ -3,7 +3,8 @@ google_routes_api_key (needs Places API (New) on that key's project), at most fl
 day over every user (usage "places", also the monthly limit and the flats_google_enabled stop switch); each Google item
 carries its place_id, which the office box sends back so search.google_office can ask Place Details for its location.
 When Google is off (no key, capped, stopped) or fails, Photon (photon.komoot.io, OpenStreetMap, built for
-search-as-you-type; Nominatim's policy forbids that) answers instead, India only, without place ids. Answers are
+search-as-you-type; Nominatim's policy forbids that) answers instead, India only, without place ids; after a Photon
+failure it is skipped for 10 minutes so each keystroke is not held up by its timeout. Answers are
 cached a day in memory; any failure is an empty list, so the box stays a plain text box. The key travels only in the
 X-Goog-Api-Key header, never in a URL; failures log only the exception type, never a body, header or message."""
 from __future__ import annotations
@@ -25,6 +26,8 @@ GOOGLE_FIELD_MASK = "suggestions.placePrediction.text.text,suggestions.placePred
 GOOGLE_AREA_TYPES = ["sublocality", "neighborhood", "locality"]
 PHOTON_HEADERS = {"User-Agent": "flat-finder (personal)"}
 google_cap_logged = ""  # the day the cap was last logged
+PHOTON_SKIP_SECONDS = 600  # after a Photon failure (from the Mac Mini it times out on IPv4), skip it this long
+photon_skip_until = 0.0
 INDIA_BBOX = "68,6,98,36"
 AREA_KINDS = {"suburb", "neighbourhood", "quarter", "city_district", "locality", "village", "town", "city", "hamlet"}
 TTL = 86400
@@ -107,6 +110,7 @@ def _google_allowed(now: float) -> bool:
 
 
 async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | None = None, now: float | None = None) -> list[dict]:
+    global photon_skip_until
     q, city = q.strip()[:80], city.strip()[:60]
     if len(q) < 2 or kind not in ("area", "place"):
         return []
@@ -124,8 +128,14 @@ async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | 
                 except Exception as e:  # the type only (never a body, header or message)
                     log.info("flats: suggest Google failed (%s), using Photon", type(e).__name__)
             if found is None:
+                if now < photon_skip_until:  # Photon just failed: answer at once rather than wait out its timeout
+                    return []
                 url = URL + "?" + urlencode({"q": text, "limit": 12, "lang": "en", "bbox": INDIA_BBOX})
-                found = pick((await _get_json(s, url, PHOTON_HEADERS)).get("features", []), kind)
+                try:
+                    found = pick((await _get_json(s, url, PHOTON_HEADERS)).get("features", []), kind)
+                except Exception:
+                    photon_skip_until = now + PHOTON_SKIP_SECONDS
+                    raise
     except Exception as e:  # never let a hint box break the form
         log.info("flats: suggest failed: %s", type(e).__name__)
         return []

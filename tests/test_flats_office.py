@@ -52,6 +52,17 @@ async def test_google_hit_wins_over_osm_key_in_header_only_and_cached():
 
 
 @pytest.mark.asyncio
+async def test_place_id_miss_retries_the_typed_address_once():
+    office = {**HER, "place_id": "ChIJgone"}
+    async with Http() as http:
+        with aioresponses() as m:
+            m.get(search.PLACE_URL + "ChIJgone", status=404)
+            m.get(ADDR, payload={"results": [{"types": ["premise"], "location": {"latitude": 13.04, "longitude": 77.62}}]})
+            assert await search.google_office(http, office, "Bengaluru", now=1000) == (13.04, 77.62)
+    assert usage.today("places", 1000) == 1 and usage.today("geocode", 1000) == 1
+
+
+@pytest.mark.asyncio
 async def test_only_a_city_level_answer_is_no_hit():
     async with Http() as http:
         with aioresponses() as m:

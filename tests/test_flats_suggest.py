@@ -39,6 +39,7 @@ def _fresh(monkeypatch, tmp_path):
     db.use_path_for_tests(tmp_path / "suggest.db")
     suggest.cache.clear()
     monkeypatch.setattr(suggest, "google_cap_logged", "")
+    monkeypatch.setattr(suggest, "photon_skip_until", 0.0)
     monkeypatch.setattr(config, "_data", {"google_routes_api_key": KEY})
 
 
@@ -151,6 +152,19 @@ async def test_google_cap_zero_or_stopped_uses_photon_only():
         calls = []
         assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls)) == PA
         assert [c[0] for c in calls] == ["GET"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cfg", [{"flats_google_suggest_per_day": 0}, {"google_routes_api_key": ""}, {"google": "fails"}])
+async def test_photon_failure_skips_photon_for_ten_minutes(cfg):
+    config._data.update(cfg)
+    g_ok = "google" not in cfg
+    calls = []
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, photon_ok=False, google_ok=g_ok), now=1000) == []
+    calls.clear()  # within 10 minutes: Photon not asked, nothing cached
+    assert await suggest.lookup("Aundh", "Pune", "area", session=fake_session(calls, google_ok=g_ok), now=1599) == []
+    assert "GET" not in [c[0] for c in calls] and not suggest.cache
+    assert await suggest.lookup("Baner", "Pune", "area", session=fake_session(calls, google_ok=g_ok), now=1601) == PA
 
 
 def test_google_cap_default_is_100():
