@@ -317,15 +317,19 @@ async def admin_google_put(request):
     if not isinstance(body, dict):
         body = {}
     vals = [body.get(k) for k in ("routes_per_day", "places_per_day")]
-    limit, on = body.get("month_limit_inr"), body.get("enabled")
+    limit, on, geo = body.get("month_limit_inr"), body.get("enabled"), body.get("geocode_per_day")
     if not (all(type(v) is int and 0 <= v <= GOOGLE_MAX for v in vals)
+            and (geo is None or (type(geo) is int and 0 <= geo <= GOOGLE_MAX))
             and (limit is None or (type(limit) in (int, float) and 0 <= limit <= GOOGLE_LIMIT_MAX))
             and (on is None or type(on) is bool)):
         return web.json_response({"error": f"send routes_per_day and places_per_day, whole numbers 0 to {GOOGLE_MAX}; "
-                                           f"optional month_limit_inr 0 to {GOOGLE_LIMIT_MAX} and enabled true/false"},
+                                           f"optional geocode_per_day 0 to {GOOGLE_MAX}, "
+                                           f"month_limit_inr 0 to {GOOGLE_LIMIT_MAX} and enabled true/false"},
                                  status=400)
     config.set(usage.CAP_KEYS["routes"], vals[0])
     config.set(usage.CAP_KEYS["places"], vals[1])
+    if geo is not None:
+        config.set(usage.CAP_KEYS["geocode"], geo)
     if limit is not None:
         config.set(usage.LIMIT_KEY, limit)
     if on is not None:

@@ -34,6 +34,8 @@ COARSE_MAX = 30  # named points routed in the first pass, most balanced by strai
 REFINE = 4  # best coarse points refined with the fine grid
 CANDIDATES = 12
 LOCALITY_KM = 1.5  # a grid point needs a known locality this close
+GEOCODE_MAX = 40  # reverse lookups per search
+AREA_ROUTE_CAP = 40  # routes per search for finding localities (config flats_area_route_cap)
 GEOCODE_URL = "https://geocode.googleapis.com/v4/geocode/location/"
 LOCALITY_TYPES = {"sublocality", "sublocality_level_1", "sublocality_level_2", "neighborhood", "locality"}
 
@@ -245,41 +247,49 @@ def grid(center, half_km: float, step_km: float) -> list[tuple[float, float]]:
             for i in range(-n, n + 1) for j in range(-n, n + 1)]
 
 
-async def locality(http, key: str, p) -> str | None:
-    """Name of a known locality within LOCALITY_KM of p, else None (cached 30 days). Google's reverse geocode,
-    counted as "places" in flat_google_usage; with Google off, capped or failing the point is kept, named by its
-    coordinates (not cached)."""
-    k = "rev|" + point(p)
-    if (hit := store.cache_get("flat_places", k)) is not None:
-        return hit or None
-    fallback = f"{p[0]:.3f},{p[1]:.3f}"
-    if not key or usage.refused("places"):
-        return fallback
-    usage.add("places")
-    try:  # the key goes in a header, never the URL; never log str(e)
-        async with http.session.get(f"{GEOCODE_URL}{p[0]:.6f},{p[1]:.6f}", headers={
-                "X-Goog-Api-Key": key,
-                "X-Goog-FieldMask": "results.types,results.location,results.addressComponents"}) as r:
-            if r.status != 200:
-                log.warning("flats: Google geocode answered %s", r.status)
-                return fallback
-            data = await r.json(content_type=None)
-    except Exception as e:
-        log.warning("flats: Google geocode failed: %s", type(e).__name__)
-        return fallback
-    name = ""
-    for res in (data.get("results") if isinstance(data, dict) else None) or []:
-        loc = res.get("location") if isinstance(res, dict) else None
-        if not (isinstance(loc, dict) and _is_num(loc.get("latitude")) and _is_num(loc.get("longitude"))
-                and LOCALITY_TYPES & set(res.get("types") or [])
-                and km(p, (loc["latitude"], loc["longitude"])) <= LOCALITY_KM):
-            continue
-        name = next((c["longText"] for c in res.get("addressComponents") or [] if isinstance(c, dict)
-                     and isinstance(c.get("longText"), str) and LOCALITY_TYPES & set(c.get("types") or [])), "")
-        if name:
-            break
-    store.cache_put("flat_places", {k: name})
-    return name or None
+class Namer:
+    """name(p): a known locality within LOCALITY_KM of p, else None (cached 30 days in flat_places, "" = none).
+    Google's reverse geocode, counted as "geocode" in flat_google_usage under its own cap. At most GEOCODE_MAX
+    requests per search; a point that cannot be named (cap, error, non-200) is None (dropped) and not cached.
+    A 401/403 sets `denied` and stops every later lookup."""
+
+    def __init__(self, http, key: str):
+        self.http, self.key, self.n, self.denied = http, key, 0, False
+
+    async def __call__(self, p) -> str | None:
+        k = "rev|" + point(p)
+        if (hit := store.cache_get("flat_places", k)) is not None:
+            return hit or None
+        if not self.key or self.denied or self.n >= GEOCODE_MAX or usage.refused("geocode"):
+            return None
+        self.n += 1
+        usage.add("geocode")
+        try:  # the key goes in a header, never the URL; never log str(e)
+            async with self.http.session.get(f"{GEOCODE_URL}{p[0]:.6f},{p[1]:.6f}", headers={
+                    "X-Goog-Api-Key": self.key,
+                    "X-Goog-FieldMask": "results.types,results.location,results.addressComponents"}) as r:
+                if r.status in (401, 403):
+                    self.denied = True
+                if r.status != 200:
+                    log.warning("flats: Google geocode answered %s", r.status)
+                    return None
+                data = await r.json(content_type=None)
+        except Exception as e:
+            log.warning("flats: Google geocode failed: %s", type(e).__name__)
+            return None
+        name = ""
+        for res in (data.get("results") if isinstance(data, dict) else None) or []:
+            loc = res.get("location") if isinstance(res, dict) else None
+            if not (isinstance(loc, dict) and _is_num(loc.get("latitude")) and _is_num(loc.get("longitude"))
+                    and LOCALITY_TYPES & set(res.get("types") or [])
+                    and km(p, (loc["latitude"], loc["longitude"])) <= LOCALITY_KM):
+                continue
+            name = next((c["longText"] for c in res.get("addressComponents") or [] if isinstance(c, dict)
+                         and isinstance(c.get("longText"), str) and LOCALITY_TYPES & set(c.get("types") or [])), "")
+            if name:
+                break
+        store.cache_put("flat_places", {k: name})
+        return name or None
 
 
 async def candidate_areas(o1, o2, max_min: float, router: Router, name_of) -> list[list]:

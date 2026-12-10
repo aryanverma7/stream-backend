@@ -219,6 +219,13 @@ def route_budget() -> int:
         return 150
 
 
+def area_route_cap() -> int:
+    try:
+        return max(0, int(config.get("flats_area_route_cap", commute.AREA_ROUTE_CAP)))
+    except (TypeError, ValueError):
+        return commute.AREA_ROUTE_CAP
+
+
 def browser_fetcher():
     """One BrowserFetcher per search while flats_browser is on (it launches nothing until a page misses the
     cache), else an empty context. A browser that is not installed means a search without it, not a failed one."""
@@ -273,20 +280,29 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
             o1, o2 = [(o["lat"], o["lon"]) for o in offices]
             progress("localities between the offices")
-            day = commute.next_wednesday(datetime.now(commute.IST))  # one budget per search, areas and flats
+            day = commute.next_wednesday(datetime.now(commute.IST))  # areas and flats each have their own route cap
             budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
             key = commute.route_keys().get("google")
-            cands = []
+            cands, area_spent = [], [0]
             if key:
-                area_router = commute.Router(http, key, q.commute["travel_mode"], budget, day, "google", spent)
+                area_cap = area_route_cap() if route_limit is None else min(area_route_cap(), route_limit)
+                area_router = commute.Router(http, key, q.commute["travel_mode"], area_cap, day, "google",
+                                             area_spent)
+                namer = commute.Namer(http, key)
                 try:
-                    cands = await commute.candidate_areas(o1, o2, q.commute["max_ttt_min"], area_router,
-                                                          lambda p: commute.locality(http, key, p))
+                    cands = await commute.candidate_areas(o1, o2, q.commute["max_ttt_min"], area_router, namer)
                 except Exception as e:
                     log.warning("flats: locality search failed: %s", type(e).__name__)
                     errors["commute_areas"] = "locality search failed"
-                if area_router.stopped:
+                finally:
+                    spent[0] += area_spent[0]  # the caller's daily allowance counts every real call once
+                if namer.denied:
+                    errors["commute_areas"] = ("Google refused the locality lookup: enable the Geocoding API "
+                                               "for the Google key in Settings")
+                elif area_router.stopped:
                     errors["commute_areas"] = f"{commute.why_stopped(area_router)}; fewer localities searched"
+                if route_limit is not None:
+                    budget = max(0, min(budget, route_limit - area_spent[0]))
             mine = {a.casefold() for a in centers}
             for name, lat, lon, *_ in cands:
                 if name.casefold() not in mine:  # Google's "Koramangala" is the user's "koramangala"
@@ -371,9 +387,13 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             kept = [l for l in kept if near_enough(l, q.nearby_required)]
         if q.commute and kept:
             progress("commute times")
-            routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, spent)
+            flat_spent = [0]  # flats keep their own budget; area finding had its own cap
+            routers = [commute.Router(http, key, q.commute["travel_mode"], budget, day, p, flat_spent)
                        for p, key in commute.route_keys().items()]
-            kept = await commute.route_all(routers, kept, offices, q.commute, errors)
+            try:
+                kept = await commute.route_all(routers, kept, offices, q.commute, errors)
+            finally:
+                spent[0] += flat_spent[0]
         progress("photos")
         await photos.dedupe(kept, lambda u: photos.download(http.session, u))
     if q.commute:
