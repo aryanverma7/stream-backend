@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import time
 from datetime import datetime
 from urllib.parse import urlencode
@@ -38,6 +39,35 @@ async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | Non
     center = (float(res[0]["lat"]), float(res[0]["lon"])) if res else None
     store.geocode_put(key, center)
     return center
+
+
+FALLBACK_NEAR_KM = 60  # a fallback hit farther from the city centre than this is a state or country, not a place
+FALLBACK_CENTRE_KM = 0.5  # and one this close to the centre is the city itself
+
+
+async def geocode_office(http: Http, address: str, city: str) -> tuple[tuple[float, float], str, bool] | None:
+    """(position, the text that found it, whether that was the address as typed) for an office address, else with
+    its leading parts dropped one at a time ("Mahogany, Manayata Tech Park, Nagavara" -> "Manayata Tech Park,
+    Nagavara" -> "Nagavara"), else its last part: OpenStreetMap often lacks the building but has the park or the
+    area, which is close enough for a commute. A fallback hit must lie within FALLBACK_NEAR_KM of the city's own
+    position but not within FALLBACK_CENTRE_KM of it: that rules out the city itself and a state or country (far
+    away) whatever they are called. A neighbouring name that is a real place ("New Delhi" for Delhi, "Navi
+    Mumbai") passes, as it is a usable position; a tiny state or UT that lies within 60 km can too. At most 4 tries, each cached."""
+    parts = [p.strip() for p in address.split(",") if p.strip()]
+    tries = [", ".join(parts[i:]) for i in range(min(len(parts), 3))]
+    if len(parts) > 3:
+        tries.append(parts[-1])
+    centre = None
+    for n, text in enumerate(tries):
+        hit = await geocode(http, text, city)
+        if hit is None or not in_india(*hit):
+            continue
+        if n:
+            centre = centre or await geocode(http, city, "India")
+            if centre is None or not FALLBACK_CENTRE_KM < km(hit, centre) <= FALLBACK_NEAR_KM:
+                continue
+        return hit, text, n == 0
+    return None
 
 
 def place(l: Listing, centers: dict[str, tuple | None], radius: float) -> bool:
@@ -225,15 +255,18 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         if q.commute:
             for o in q.commute["offices"]:
                 try:
-                    hit = await geocode(http, o["address"], q.city)
+                    got = await geocode_office(http, o["address"], q.city)
                 except Exception as e:
                     log.warning("flats: office geocode failed: %s", type(e).__name__)
-                    hit = None
-                if hit is None or not in_india(*hit):
-                    errors["commute"] = f"office {o['label']} not found on the map"
+                    got = None
+                if got is None:
+                    errors["commute"] = f"office {o['label']} not found on the map; try the tech park or area name"
                     # no office, no commute: scraping every area would only return nothing
                     return {"query": vars(q), "errors": errors, "listings": [],
                             "counts": {"found": 0, "in_areas": 0, "shown": 0, "by_source": {}}}
+                hit, used, exact = got
+                if not exact:
+                    errors[f"office {o['label']}"] = f"exact address not found; placed at \"{used}\""
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
             o1, o2 = [(o["lat"], o["lon"]) for o in offices]
             progress("localities between the offices")

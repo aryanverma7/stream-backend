@@ -547,7 +547,7 @@ async def test_office_abroad_or_missing_ends_the_search_before_scraping(monkeypa
     with aioresponses() as m:  # any Overpass call would fail: nothing is mocked
         out = await search.run(q)
     assert asked == [] and out["listings"] == [] and calls(m) == 0
-    assert out["errors"] == {"commute": "office Her not found on the map"}
+    assert out["errors"] == {"commute": "office Her not found on the map; try the tech park or area name"}
 
 
 def test_corrupt_cache_row_is_a_miss():
@@ -603,3 +603,35 @@ def test_nearby_required_validation():
 def test_listing_coerces_new_fields_from_stored_rows():
     l = L(geo="moon", approx="yes", nearby=[1], commute="x", nearby_score="3")
     assert (l.geo, l.approx, l.nearby, l.commute, l.nearby_score) == (None, False, None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unknown():
+    store.geocode_put("bangalore, india", (12.97, 77.59))  # the city's own position
+    store.geocode_put("mahogany, manayata tech park, nagavara, bangalore", None)
+    store.geocode_put("manayata tech park, nagavara, bangalore", None)
+    store.geocode_put("nagavara, bangalore", (13.04, 77.62))  # ~8 km out: a place
+    assert await search.geocode_office(None, "Mahogany, Manayata Tech Park, Nagavara", "Bangalore") == \
+        ((13.04, 77.62), "Nagavara", False)
+    assert await search.geocode_office(None, "Nagavara", "Bangalore") == ((13.04, 77.62), "Nagavara", True)
+    assert await search.geocode_office(None, "Nagavara,", "Bangalore") == ((13.04, 77.62), "Nagavara", True)
+    store.geocode_put("nowhere, bangalore", None)
+    assert await search.geocode_office(None, "Nowhere", "Bangalore") is None
+    store.geocode_put("far, bangalore", (51.5, -0.12))  # abroad is no hit
+    assert await search.geocode_office(None, "Far", "Bangalore") is None
+    # a fallback at the city centre, or as far out as a state, is never an office, however it is spelled
+    for tail, where in (("Bangalore", (12.971, 77.591)), ("Bengaluru Urban", (12.972, 77.594)), ("Karnataka", (15.3, 75.7)),
+                        ("India", (22.0, 79.0))):
+        store.geocode_put(f"mahogany tower, {tail.lower()}, bangalore", None)
+        store.geocode_put(f"{tail.lower()}, bangalore", where)
+        assert await search.geocode_office(None, f"Mahogany Tower, {tail}", "Bangalore") is None
+    # a neighbouring real place inside the band is a usable fallback (Delhi: "New Delhi" is ~5 km from the node)
+    store.geocode_put("delhi, india", (28.66, 77.23))
+    store.geocode_put("tower x, new delhi, delhi", None)
+    store.geocode_put("new delhi, delhi", (28.61, 77.21))
+    assert await search.geocode_office(None, "Tower X, New Delhi", "Delhi") == ((28.61, 77.21), "New Delhi", False)
+    # a long address still tries its last part
+    for t in ("a, b, c, d, park, bangalore", "b, c, d, park, bangalore", "c, d, park, bangalore"):
+        store.geocode_put(t, None)
+    store.geocode_put("park, bangalore", (13.0, 77.6))
+    assert await search.geocode_office(None, "a, b, c, d, park", "Bangalore") == ((13.0, 77.6), "park", False)
