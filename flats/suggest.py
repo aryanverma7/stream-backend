@@ -1,8 +1,11 @@
-"""Type-ahead for the flat finder's area and office boxes: Photon (photon.komoot.io, OpenStreetMap, built for
-search-as-you-type; Nominatim's policy forbids that), India only. Answers are cached a day in memory; any
-failure is an empty list, so the box stays a plain text box. When Photon fails (the Mac Mini cannot reach it),
-Google Places Autocomplete (New) answers instead with config google_routes_api_key (needs Places API (New) on that
-key's project; empty = no fallback), at most flats_google_suggest_per_day requests a day over every user, and Photon is skipped for 10 minutes. The key travels only in the
+"""Type-ahead for the flat finder's area and office boxes. Google Places Autocomplete (New) first, with config
+google_routes_api_key (needs Places API (New) on that key's project), at most flats_google_suggest_per_day requests a
+day over every user (usage "places", also the monthly limit and the flats_google_enabled stop switch); each Google item
+carries its place_id, which the office box sends back so search.google_office can ask Place Details for its location.
+When Google is off (no key, capped, stopped) or fails, Photon (photon.komoot.io, OpenStreetMap, built for
+search-as-you-type; Nominatim's policy forbids that) answers instead, India only, without place ids; after a Photon
+failure it is skipped for 10 minutes so each keystroke is not held up by its timeout. Answers are
+cached a day in memory; any failure is an empty list, so the box stays a plain text box. The key travels only in the
 X-Goog-Api-Key header, never in a URL; failures log only the exception type, never a body, header or message."""
 from __future__ import annotations
 
@@ -21,10 +24,10 @@ URL = "https://photon.komoot.io/api/"
 GOOGLE_URL = "https://places.googleapis.com/v1/places:autocomplete"
 GOOGLE_FIELD_MASK = "suggestions.placePrediction.text.text,suggestions.placePrediction.placeId"
 GOOGLE_AREA_TYPES = ["sublocality", "neighborhood", "locality"]
-PHOTON_SKIP_SECONDS = 600
 PHOTON_HEADERS = {"User-Agent": "flat-finder (personal)"}
-photon_skip_until = 0.0  # after a Photon failure, go straight to Google until then
 google_cap_logged = ""  # the day the cap was last logged
+PHOTON_SKIP_SECONDS = 600  # after a Photon failure (from the Mac Mini it times out on IPv4), skip it this long
+photon_skip_until = 0.0
 INDIA_BBOX = "68,6,98,36"
 AREA_KINDS = {"suburb", "neighbourhood", "quarter", "city_district", "locality", "village", "town", "city", "hamlet"}
 TTL = 86400
@@ -57,17 +60,19 @@ def pick(features: list, kind: str) -> list[dict]:
 
 
 def pick_google(suggestions: list, kind: str) -> list[dict]:
-    """Places Autocomplete suggestions -> [{value, label}]: label = text's first 3 comma parts; an area's value is
-    the first part, a place's the label. Google already narrowed areas by type."""
+    """Places Autocomplete suggestions -> [{value, label, place_id}]: label = text's first 3 comma parts; an area's
+    value is the first part, a place's the label. Google already narrowed areas by type."""
     out, seen = [], set()
     for sg in suggestions:
-        text = ((sg.get("placePrediction") or {}).get("text") or {}).get("text") or ""
+        pp = sg.get("placePrediction") or {}
+        text = (pp.get("text") or {}).get("text") or ""
         parts = [x.strip() for x in text.split(",") if x.strip()]
         label = ", ".join(parts[:3])
         if not label or label.lower() in seen:
             continue
         seen.add(label.lower())
-        out.append({"value": parts[0] if kind == "area" else label, "label": label})
+        out.append({"value": parts[0] if kind == "area" else label, "label": label,
+                    "place_id": pp.get("placeId") if isinstance(pp.get("placeId"), str) else ""})
     return out[:6]
 
 
@@ -96,9 +101,9 @@ def _google_allowed(now: float) -> bool:
         if (why != "daily" or usage.cap("places") > 0) and google_cap_logged != day:
             google_cap_logged = day
             if why == "daily":
-                log.info("flats: suggest Google daily cap (%d) reached, no fallback until tomorrow", usage.cap("places"))
+                log.info("flats: suggest Google daily cap (%d) reached, Photon only until tomorrow", usage.cap("places"))
             else:
-                log.info("flats: suggest Google fallback refused (%s)", why)
+                log.info("flats: suggest Google refused (%s), Photon only", why)
         return False
     usage.add("places", now=now)
     return True
@@ -117,20 +122,21 @@ async def lookup(q: str, city: str, kind: str, session: aiohttp.ClientSession | 
     try:
         async with (session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4))) as s:
             found = None
-            if now >= photon_skip_until:
+            if (api_key := (config.get("google_routes_api_key") or "").strip()) and _google_allowed(now):
+                try:
+                    found = await _google(s, text, kind, api_key)
+                except Exception as e:  # the type only (never a body, header or message)
+                    log.info("flats: suggest Google failed (%s), using Photon", type(e).__name__)
+            if found is None:
+                if now < photon_skip_until:  # Photon just failed: answer at once rather than wait out its timeout
+                    return []
                 url = URL + "?" + urlencode({"q": text, "limit": 12, "lang": "en", "bbox": INDIA_BBOX})
                 try:
                     found = pick((await _get_json(s, url, PHOTON_HEADERS)).get("features", []), kind)
-                except Exception as e:
-                    log.info("flats: suggest Photon failed (%s), using Google for %d min", type(e).__name__, PHOTON_SKIP_SECONDS // 60)
+                except Exception:
                     photon_skip_until = now + PHOTON_SKIP_SECONDS
-            if found is None:
-                if not (api_key := (config.get("google_routes_api_key") or "").strip()):
-                    return []  # no fallback configured; not cached
-                if not _google_allowed(now):
-                    return []  # daily cap reached or 0 (fallback off); not cached
-                found = await _google(s, text, kind, api_key)
-    except Exception as e:  # never let a hint box break the form; the type only (never a body, header or message)
+                    raise
+    except Exception as e:  # never let a hint box break the form
         log.info("flats: suggest failed: %s", type(e).__name__)
         return []
     if len(cache) >= MAX_CACHE:

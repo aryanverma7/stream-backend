@@ -7,14 +7,14 @@ import json
 import re
 import time
 from datetime import datetime
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import aiohttp
 
 from core.config import config
 from core.logger import get_logger
-from flats import alerts, blocks, browser, commute, nearby, photos, society, store
-from flats.models import Listing, Query, in_india, km
+from flats import alerts, blocks, browser, commute, nearby, photos, society, store, usage
+from flats.models import Listing, Query, _is_num, in_india, km
 from flats.sources import Blocked, Http, acres99, housing, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
@@ -71,6 +71,67 @@ async def geocode_office(http: Http, address: str, city: str) -> tuple[tuple[flo
                 continue
         return hit, text, n == 0
     return None
+
+
+PLACE_URL = "https://places.googleapis.com/v1/places/"
+ADDRESS_URL = "https://geocode.googleapis.com/v4/geocode/address/"
+COARSE = {"country", "administrative_area_level_1", "administrative_area_level_2", "administrative_area_level_3",
+          "locality", "political", "postal_code"}  # Google fell back to the city or state, not the office
+
+
+def _latlon(loc) -> tuple[float, float] | None:
+    if isinstance(loc, dict) and _is_num(loc.get("latitude")) and _is_num(loc.get("longitude")) \
+            and in_india(loc["latitude"], loc["longitude"]):
+        return loc["latitude"], loc["longitude"]
+    return None
+
+
+async def google_office(http: Http, office: dict, city: str, now: float | None = None) -> tuple[float, float] | None:
+    """An office's position from Google: Place Details (field `location` only, usage "places") for the place_id the
+    office box's suggestion carried, else the Geocoding API (usage "geocode") for the typed address. Positions are
+    cached in flat_places under `pid|<id>` / `addr|<city>|<address>` for at most 30 days (Google's terms; place ids
+    themselves may be kept), a miss as []. None when there is no key, Google is capped or stopped, the request fails,
+    or nothing finer than a city was found: the caller then falls back to OpenStreetMap (geocode_office). A place_id
+    that gives nothing is retried once as the typed address (Geocoding) first. The key goes only in the
+    X-Goog-Api-Key header; failures log only the error type."""
+    pid = office.get("place_id") or ""
+    if pid and (hit := await _google_office(http, office, city, pid, now)) is not None:
+        return hit
+    return await _google_office(http, office, city, "", now)
+
+
+async def _google_office(http: Http, office: dict, city: str, pid: str, now: float | None) -> tuple[float, float] | None:
+    key = commute.route_keys().get("google")
+    ck =f"pid|{pid}" if pid else f"addr|{city.casefold()}|{office['address'].casefold()}"
+    if (hit := store.cache_get("flat_places", ck, now)) is not None:
+        return tuple(hit) if hit else None
+    api = "places" if pid else "geocode"
+    if not key or usage.refused(api, now):
+        return None
+    usage.add(api, now=now)
+    if pid:
+        url, mask = PLACE_URL + pid, "location"
+    else:
+        text = office["address"] if city.casefold() in office["address"].casefold() else f"{office['address']}, {city}"
+        url, mask = ADDRESS_URL + quote(text, safe="") + "?regionCode=in", "results.location,results.types"
+    try:
+        async with http.session.get(url, headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": mask}) as r:
+            if r.status != 200:
+                log.warning("flats: Google office lookup answered %s", r.status)
+                return None
+            data = await r.json(content_type=None)
+    except Exception as e:
+        log.warning("flats: Google office lookup failed: %s", type(e).__name__)
+        return None
+    if not isinstance(data, dict):
+        return None
+    if pid:
+        hit = _latlon(data.get("location"))
+    else:
+        hit = next((p for res in data.get("results") or [] if isinstance(res, dict)
+                    and not set(res.get("types") or []) <= COARSE and (p := _latlon(res.get("location")))), None)
+    store.cache_put("flat_places", {ck: list(hit) if hit else []}, now)
+    return hit
 
 
 def place(l: Listing, centers: dict[str, tuple | None], radius: float) -> bool:
@@ -267,8 +328,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         offices = []
         if q.commute:
             for o in q.commute["offices"]:
-                try:
-                    got = await geocode_office(http, o["address"], q.city)
+                try:  # Google first; OpenStreetMap when Google is off, capped, failing or finds only the city
+                    g = await google_office(http, o, q.city)
+                    got = (g, o["address"], True) if g else await geocode_office(http, o["address"], q.city)
                 except Exception as e:
                     log.warning("flats: office geocode failed: %s", type(e).__name__)
                     got = None

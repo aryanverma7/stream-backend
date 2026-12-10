@@ -782,7 +782,7 @@ OFF = [{"label": "Me", "address": "Embassy Tech Village"}, {"label": "Her", "add
 
 def test_commute_query_defaults_and_areas_optional():
     q = Query(mode="rent", city="Bengaluru", areas=[], commute={"offices": OFF})
-    assert q.commute == {"offices": OFF, "max_ttt_min": 60, "max_gap_min": 10, "travel_mode": "car"}
+    assert q.commute == {"offices": [{**o, "place_id": ""} for o in OFF], "max_ttt_min": 60, "max_gap_min": 10, "travel_mode": "car"}
     assert q.max_pages == 1
     assert Query(mode="rent", city="B", areas=["x"]).max_pages == 2
     assert Query(mode="rent", city="B", areas=[], commute={"offices": OFF}, max_pages=3).max_pages == 3
