@@ -260,9 +260,9 @@ class _Nodriver:
                 bodies.append((await tab.send(cdp.network.get_response_body(rid)))[0])
         return None, await tab.get_content(), bodies
 
-    async def resolve(self, site, area, mode, city=""):
+    async def resolve(self, site, area, mode, city="", names=()):
         from flats import resolve
-        return await resolve.resolve(self.browser, site, area, mode, city)
+        return await resolve.resolve(self.browser, site, area, mode, city, names)
 
     async def close(self):
         self.browser.stop()
@@ -368,7 +368,7 @@ class BrowserFetcher:
                 await self._close()
                 return await self._once(url, headers)
 
-    async def resolve(self, site: str, area: str, mode: str, city: str = "", delay: tuple[float, float] = (2.0, 4.0)) -> str:
+    async def resolve(self, site: str, area: str, mode: str, city: str = "", names=(), delay: tuple[float, float] = (2.0, 4.0)) -> str:
         """The site's own results URL for the area, found through its home-page search box (nodriver only)."""
         if not self.can_resolve:
             raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
@@ -380,7 +380,7 @@ class BrowserFetcher:
                     self.session = await self.launch(self._proxy())
                 if not hasattr(self.session, "resolve"):
                     raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
-                return await self.session.resolve(site, area, mode, city)
+                return await self.session.resolve(site, area, mode, city, names)
             except asyncio.CancelledError:
                 raise
             except (Blocked, BrowserUnavailable, LookupError) as e:
