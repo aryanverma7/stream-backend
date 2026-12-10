@@ -877,3 +877,15 @@ async def test_a_page_that_never_finishes_is_cut_off_and_the_browser_restarted(m
     assert fake.closed == 1  # the stuck browser was closed
     await f.get("https://www.99acres.com/search?x=2")  # the next page gets a fresh launch
     assert len(fake.launched) == 2
+
+
+async def test_a_browser_that_never_starts_is_cut_off(monkeypatch):
+    from flats import browser
+
+    async def never(proxy):
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(browser, "PAGE_TIMEOUT", 0.05)
+    f = BrowserFetcher(launch=never, sleep=_nosleep, proxies=[])
+    with pytest.raises(RuntimeError, match="took over"):
+        await f.get("https://www.99acres.com/search?x=1")

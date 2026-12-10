@@ -295,7 +295,8 @@ class Namer:
                     and km(p, (loc["latitude"], loc["longitude"])) <= LOCALITY_KM):
                 continue
             name = next((c["longText"] for c in res.get("addressComponents") or [] if isinstance(c, dict)
-                         and isinstance(c.get("longText"), str) and LOCALITY_TYPES & set(c.get("types") or [])), "")
+                         and isinstance(c.get("longText"), str) and name_ok(c["longText"])
+                         and LOCALITY_TYPES & set(c.get("types") or [])), "")
             if name:
                 break
         if not name_ok(name):

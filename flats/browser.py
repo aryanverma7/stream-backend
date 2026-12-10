@@ -346,7 +346,7 @@ class BrowserFetcher:
         try:
             if self.session is None:
                 log.info("flats: starting browser via %s", where(self._proxy()))
-                self.session = await self.launch(self._proxy())
+                self.session = await asyncio.wait_for(self.launch(self._proxy()), PAGE_TIMEOUT)
             # the launch's own user agent, always: one identity per launch
             headers = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}
             status, body, *xhr = await asyncio.wait_for(self.session.fetch(url, headers), PAGE_TIMEOUT)
@@ -384,7 +384,7 @@ class BrowserFetcher:
             try:
                 if self.session is None:
                     log.info("flats: starting browser via %s", where(self._proxy()))
-                    self.session = await self.launch(self._proxy())
+                    self.session = await asyncio.wait_for(self.launch(self._proxy()), PAGE_TIMEOUT)
                 if not hasattr(self.session, "resolve"):
                     raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
                 return await asyncio.wait_for(self.session.resolve(site, area, mode, city, names), RESOLVE_TIMEOUT)
