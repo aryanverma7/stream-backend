@@ -611,8 +611,9 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
     store.geocode_put("manayata tech park, nagavara, bangalore", None)
     store.geocode_put("nagavara, bangalore", (13.04, 77.62))
     assert await search.geocode_office(None, "Mahogany, Manayata Tech Park, Nagavara", "Bangalore") == \
-        ((13.04, 77.62), "Nagavara")
-    assert await search.geocode_office(None, "Nagavara", "Bangalore") == ((13.04, 77.62), "Nagavara")
+        ((13.04, 77.62), "Nagavara", False)
+    assert await search.geocode_office(None, "Nagavara", "Bangalore") == ((13.04, 77.62), "Nagavara", True)
+    assert await search.geocode_office(None, "Nagavara,", "Bangalore") == ((13.04, 77.62), "Nagavara", True)
     store.geocode_put("nowhere, bangalore", None)
     assert await search.geocode_office(None, "Nowhere", "Bangalore") is None
     store.geocode_put("far, bangalore", (51.5, -0.12))  # abroad is no hit
@@ -622,8 +623,15 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
     store.geocode_put("bangalore, bangalore", (12.97, 77.59))
     store.geocode_put("bengaluru, bangalore", (12.97, 77.59))
     assert await search.geocode_office(None, "Mahogany Tower, Bangalore", "Bangalore") is None
+    for t in ("mahogany tower, bangalore, karnataka, bangalore", "bangalore, karnataka, bangalore"):
+        store.geocode_put(t, None)
+    store.geocode_put("karnataka, bangalore", (15.3, 75.7))  # the state centre: never an office
+    store.geocode_put("bangalore, india, bangalore", (12.97, 77.59))
+    assert await search.geocode_office(None, "Mahogany Tower, Bangalore, Karnataka", "Bangalore") is None
+    assert search._only_place_names("Bengaluru, Karnataka 560045 India", "Bangalore")
+    assert not search._only_place_names("Nagavara, Karnataka", "Bangalore")
     # a long address still tries its last part
     for t in ("a, b, c, d, park, bangalore", "b, c, d, park, bangalore", "c, d, park, bangalore"):
         store.geocode_put(t, None)
     store.geocode_put("park, bangalore", (13.0, 77.6))
-    assert await search.geocode_office(None, "a, b, c, d, park", "Bangalore") == ((13.0, 77.6), "park")
+    assert await search.geocode_office(None, "a, b, c, d, park", "Bangalore") == ((13.0, 77.6), "park", False)
