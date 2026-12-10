@@ -41,36 +41,31 @@ async def geocode(http: Http, area: str, city: str) -> tuple[float, float] | Non
     return center
 
 
-_STATES = ("andhra pradesh", "bihar", "delhi", "gujarat", "haryana", "karnataka", "kerala", "madhya pradesh",
-           "maharashtra", "odisha", "punjab", "rajasthan", "tamil nadu", "telangana", "uttar pradesh", "west bengal")
-
-
-def _only_place_names(text: str, city: str) -> bool:
-    """True when nothing is left of the text once the city, a state, "india" and PIN codes are taken out: such a
-    fallback is the city or state centre, never an office."""
-    from flats.resolve import city_words
-    t = " " + re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() + " "
-    for w in [*city_words(city), *_STATES, "india"]:
-        t = t.replace(f" {w} ", " ")
-    return not re.sub(r"\b\d{6}\b", " ", t).strip()
+FALLBACK_NEAR_KM = 60  # a fallback hit farther from the city centre than this is a state or country, not a place
+FALLBACK_CENTRE_KM = 1  # and one this close to the centre is the city itself
 
 
 async def geocode_office(http: Http, address: str, city: str) -> tuple[tuple[float, float], str, bool] | None:
     """(position, the text that found it, whether that was the address as typed) for an office address, else with
     its leading parts dropped one at a time ("Mahogany, Manayata Tech Park, Nagavara" -> "Manayata Tech Park,
     Nagavara" -> "Nagavara"), else its last part: OpenStreetMap often lacks the building but has the park or the
-    area, which is close enough for a commute. A fallback that is only the city or state is never used (that is
-    the centre of the city). At most 4 tries, each cached."""
+    area, which is close enough for a commute. A fallback hit must lie within FALLBACK_NEAR_KM of the city's own
+    position but not within FALLBACK_CENTRE_KM of it: that rules out the city, its state and the country whatever
+    they are called ("Bangalore", "Karnataka", "New Delhi"). At most 4 tries, each cached."""
     parts = [p.strip() for p in address.split(",") if p.strip()]
     tries = [", ".join(parts[i:]) for i in range(min(len(parts), 3))]
     if len(parts) > 3:
         tries.append(parts[-1])
+    centre = None
     for n, text in enumerate(tries):
-        if n and _only_place_names(text, city):
-            continue
         hit = await geocode(http, text, city)
-        if hit is not None and in_india(*hit):
-            return hit, text, n == 0
+        if hit is None or not in_india(*hit):
+            continue
+        if n:
+            centre = centre or await geocode(http, city, "India")
+            if centre is None or not FALLBACK_CENTRE_KM < km(hit, centre) <= FALLBACK_NEAR_KM:
+                continue
+        return hit, text, n == 0
     return None
 
 
