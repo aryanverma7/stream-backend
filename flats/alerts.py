@@ -55,14 +55,13 @@ def add(source: str, kind: str, message: str, now: float | None = None) -> int |
     except Exception as e:
         log.warning("flats: alert %s/%s not recorded: %s", source, kind, type(e).__name__)
         return None
-    if kind == "blocked":
-        _notify_blocked(source, text, now)
     return aid
 
 
-def _notify_blocked(source: str, text: str, now: float) -> None:
-    """The first block per source per local day DMs the streamer (outbox dedupe key; the outbox drops it while
-    Discord notifications are off). Never raises."""
+def notify_blocked(source: str, text: str, now: float | None = None) -> None:
+    """A search source's first block per local day DMs the streamer (outbox dedupe key; the outbox drops it while
+    Discord notifications are off). Called by search.run only, with a URL-free text. Never raises."""
+    now = time.time() if now is None else now
     day = time.strftime("%Y-%m-%d", time.localtime(now))
     try:
         notify_outbox.ensure_schema()

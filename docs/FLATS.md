@@ -365,7 +365,7 @@ each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS
 **Scraper alerts (task 079, `flats/alerts.py`)**: table `flat_alerts (id, at, source, kind, message, acked)`. `add(source,
 kind, message)` redacts proxy URLs/userinfo/passwords (`browser.redact` over `flats_proxies`, plus `password=`/`key=`/
 `token=` values), caps the message at 300 chars, records the same source+kind at most once per 10 min, and prunes to the
-newest 500 rows of the last 30 days. Kinds, raised by `search.run`'s `one_source`: `blocked` (a `Blocked`; message "<source> blocked by the site, backing off until HH:MM", no URL; the first per source per local day also DMs the streamer through `notify_outbox`, dedupe `flats_blocked:<source>:<day>`; Housing's HTTP-200 "Request Blocked" / "Security Alert" page counts as a block), `proxy_exhausted`
+newest 500 rows of the last 30 days. Kinds, raised by `search.run`'s `one_source`: `blocked` (a `Blocked`; message "<source> blocked by the site, backing off until HH:MM", no URL; a search source's first `blocked` or `proxy_exhausted` per local day also DMs the streamer through `notify_outbox` (`alerts.notify_blocked`, called from `search.run` only, so `mem_api` sign-in refusals never DM), dedupe `flats_blocked:<source>:<day>`; Housing's HTTP-200 "Request Blocked" / "Security Alert" page counts as a block), `proxy_exhausted`
 (a `Blocked` after the browser fetcher in `retry` mode already rotated proxy), `cooldown` (skipped while `blocks.wait`),
 `fetch_failed` (any other error on an area), `browser_unavailable`, `empty_result` (pages came back but 0 listings over
 every area). `mem_api._paused` (a site refusing a sign-in or reveal) adds `blocked` under the site name. A source's last
