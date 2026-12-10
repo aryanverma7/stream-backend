@@ -399,3 +399,10 @@ def test_housing_failed_answer_dropped_good_one_kept():
     page = browser.with_xhr(LONG, [FAIL, (FX / "housing_bulk.json").read_text()])
     assert page.count('id="hub-xhr"') == 1 and "Checksum" not in page
     assert len(housing.parse(page, "buy")) == 2
+
+
+def test_magicbricks_asks_for_bangalore_not_bengaluru():
+    from flats.sources import magicbricks
+    q = Query(city="Bengaluru", areas=["Whitefield"], mode="rent")
+    assert "cityName=Bangalore" in magicbricks.search_url(q, "Whitefield", 1)
+    assert magicbricks.city_name("pune") == "Pune"
