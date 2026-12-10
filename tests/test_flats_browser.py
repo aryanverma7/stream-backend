@@ -1,5 +1,6 @@
 """Flat finder: BrowserFetcher with a fake backend (no real browser is ever started here)."""
 import asyncio
+import json
 import logging
 from types import SimpleNamespace
 
@@ -540,8 +541,9 @@ class Resolver:
     def __init__(self, answer):
         self.answer, self.calls = answer, []
 
-    async def resolve(self, site, area, mode, city=""):
+    async def resolve(self, site, area, mode, city="", names=()):
         self.calls.append((site, area, mode))
+        self.names = names
         if isinstance(self.answer, BaseException):
             raise self.answer
         return self.answer
@@ -700,3 +702,158 @@ async def test_the_search_box_is_waited_for():
         assert await resolve._wait_input(T()) == "box" and len(calls) == 3
     finally:
         resolve._pick_input = orig
+
+
+def test_a_suggestion_or_url_may_spell_the_area_apart():
+    from flats.resolve import loose_same, match_suggestion, queries, url_names
+    texts = ["Jayanagar, Bengaluru", "Jayanti Nagar, Horamavu, Bengaluru"]
+    assert match_suggestion(texts, "jayantinagara", "Bengaluru") == 1
+    assert match_suggestion(["Jayanti Nagar, Chennai", "Jayanti Nagar, Horamavu, Bangalore"], "Jayantinagara", "Bengaluru") == 1
+    assert match_suggestion(["Indiranagar, Bengaluru"], "Jayantinagara", "Bengaluru") is None
+    assert not loose_same("Sector 1", "Sector 10") and not loose_same("Agara", "Agara Lake")  # numbers; under 6
+    assert url_names("https://housing.com/rent/flats-for-rent-in-jayanti-nagar-horamavu-bengaluru-P1x", "Jayantinagara")
+    assert not url_names("https://housing.com/rent/flats-for-rent-in-sector-10-noida-x1", "Sector 1")
+    assert queries("Jayantinagara", ["Horamavu", "jayantinagara", "Kalkere", "Hennur Road"]) == [
+        ("Jayantinagara", "Jayantinagara"), ("Jayan", "Jayantinagara"), ("Horamavu", "Horamavu"), ("Kalkere", "Kalkere")]
+
+
+class Page:
+    """A fake nodriver browser + tab for resolve(): `suggest` maps the typed text to the suggestion texts shown,
+    clicking one moves the tab to `moves_to`."""
+
+    def __init__(self, suggest, moves_to):
+        from flats import resolve
+        self.R, self.suggest, self.moves_to = resolve, suggest, moves_to
+        self.url, self.typed, self.queries, self.tabs = resolve.HOME["housing"], "", [], [self]
+        self.tid = 1
+        el = self
+
+        class Opt:
+            async def click(self):
+                el.url = el.moves_to
+        self.opt = Opt()
+
+    async def get(self, url, new_tab=False):
+        return self
+
+    async def update_targets(self):
+        pass
+
+    async def send(self, *_):
+        pass
+
+    async def bring_to_front(self):
+        pass
+
+    async def sleep(self, _=0):
+        pass
+
+    async def close(self):
+        pass
+
+    async def get_content(self):
+        return "<html><body>home</body></html>"
+
+    async def click(self):
+        pass
+
+    async def clear_input(self):
+        self.typed = ""
+
+    async def send_keys(self, ch):
+        self.typed += ch
+
+    async def select_all(self, _):
+        return [self]
+
+    async def select(self, _):
+        return self.opt
+
+    async def evaluate(self, js):
+        if js == "location.href":
+            return self.url
+        if "querySelectorAll('input')" in js:
+            return json.dumps([{"type": "text", "placeholder": "Search locality", "aria": "", "name": "", "id": "",
+                                "visible": True}])
+        if "data-hub-probe-pick" in js:
+            return True
+        if "data-hub-probe-box" in js:
+            self.queries.append(self.typed)
+            items = self.suggest.get(self.typed, [])
+            return "<ul>" + "".join(f"<li>{t}</li>" for t in items) + "</ul>" if items else ""
+        return ""
+
+
+@pytest.fixture
+def nodriver(monkeypatch):
+    import sys
+    from types import SimpleNamespace as NS
+    monkeypatch.setitem(sys.modules, "nodriver", NS(cdp=NS(emulation=NS(set_timezone_override=lambda tz: None),
+                                                           input_=NS(dispatch_key_event=lambda *a, **k: None))))
+
+
+async def test_resolve_tries_other_names_in_the_same_page(nodriver):
+    url = "https://housing.com/rent/flats-for-rent-in-cox-town-bengaluru-P9"
+    p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, url)
+    assert await p.R.resolve(p, "housing", "MSO Colony", "rent", "Bengaluru", ["Jeevanahalli", "Cox Town"]) == url
+    assert p.queries == ["MSO Colony", "MSO C", "Jeevanahalli", "Cox Town"]
+
+
+async def test_resolve_stops_after_four_queries(nodriver):
+    p = Page({"Five": ["Five, Bengaluru"]}, "https://housing.com/rent/x-five-bengaluru")
+    with pytest.raises(LookupError):
+        await p.R.resolve(p, "housing", "MSO Colony", "rent", "Bengaluru", ["One", "Two", "Three", "Five"])
+    assert p.queries == ["MSO Colony", "MSO C", "One", "Two"]
+
+
+async def test_resolve_refuses_another_city_even_on_a_loose_match(nodriver):
+    p = Page({"Jayantinagara": ["Jayanti Nagar, Chennai"]}, "https://housing.com/rent/x-jayanti-nagar-P1")
+    with pytest.raises(LookupError):
+        await p.R.resolve(p, "housing", "Jayantinagara", "rent", "Bengaluru")
+    p = Page({"Jayantinagara": ["Jayantinagara, Chennai"]}, "https://housing.com/rent/x-jayantinagara-P1")
+    with pytest.raises(LookupError, match="city"):  # a whole-word hit still meets the final city check
+        await p.R.resolve(p, "housing", "Jayantinagara", "rent", "Bengaluru")
+
+
+async def test_a_loose_match_in_another_city_does_not_stop_the_later_queries(nodriver):
+    p = Page({"Jayantinagara": ["Jayanti Nagar, Chennai"], "Jayan": ["Jayanti Nagar, Horamavu, Bengaluru"]},
+             "https://housing.com/rent/x-jayanti-nagar-P1")
+    assert await p.R.resolve(p, "housing", "Jayantinagara", "rent", "Bengaluru") == p.moves_to
+    assert p.queries == ["Jayantinagara", "Jayan"]
+
+
+def test_a_url_word_must_be_most_of_the_name():
+    from flats.resolve import url_names
+    assert not url_names("https://housing.com/rent/flats-for-rent-in-btm-layout-bengaluru-P1", "HSR Layout")
+    assert url_names("https://housing.com/rent/flats-for-rent-in-hsr-layout-bengaluru-P1", "HSRLayout")
+
+
+async def test_area_names_survives_a_malformed_nominatim_answer(monkeypatch):
+    import re as _re
+    from aioresponses import aioresponses
+    from flats import sources
+    monkeypatch.setattr(sources, "nominatim_wait", lambda: 0)
+    nom = _re.compile(r"^https://nominatim\.openstreetmap\.org/search")
+    for i, body in enumerate(({"error": "x"}, ["Horamavu"], [{"address": "Horamavu", "display_name": None}])):
+        with aioresponses() as m:
+            m.get(nom, payload=body)
+            assert await sources.area_names(f"Odd place {i}", "Bengaluru") == []
+    with aioresponses() as m:
+        m.get(nom, payload=[{"address": {"suburb": "Horamavu", "road": "Hennur Road"},
+                             "display_name": "Jayanti Nagar, HRBR Layout, Bengaluru"}])
+        assert await sources.area_names("Jayantinagara", "Bengaluru") == ["Horamavu", "HRBR Layout"]  # never the road
+
+
+async def test_ensure_area_url_passes_other_names_and_keeps_the_url_under_the_typed_area(monkeypatch):
+    from flats import sources
+    from flats.sources import area_url, ensure_area_url
+    sources._resolve_failed.clear()
+
+    async def names(area, city):
+        return ["Cox Town"]
+    monkeypatch.setattr(sources, "area_names", names)
+    good = "https://housing.com/rent/flats-for-rent-in-cox-town-bengaluru-P9"
+    r = Resolver(good)
+    r.can_resolve = True
+    await ensure_area_url(r, "housing", "Bengaluru", "MSO Colony", "rent")
+    assert r.names == ["Cox Town"] and area_url("housing", "Bengaluru", "MSO Colony", {}, "rent") == good

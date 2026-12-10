@@ -5,6 +5,7 @@ helpers (input picking, suggestion reading) are tested on saved HTML; the browse
 from __future__ import annotations
 
 import json
+import os
 import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -19,6 +20,9 @@ CITY_NAMES = ({"bengaluru", "bangalore"}, {"gurugram", "gurgaon"}, {"mumbai", "b
 KEY_DELAY = 0.15
 SUGGEST_WAIT = 4
 MOVE_WAIT = 15
+QUERIES_MAX = 4  # the area, a shortened prefix of it, then other names of the place
+PREFIX_MIN = 5
+LOOSE_MIN = 6
 
 
 def _visible_attr(a: dict) -> bool:
@@ -123,15 +127,62 @@ def has_words(text: str, words: str) -> bool:
     return bool(words) and f" {words} " in f" {_norm(text)} "
 
 
+def _compact(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def loose_same(a: str, b: str) -> bool:
+    """Spaces, hyphens and punctuation ignored, one contains the other or they share an 80% prefix ("Jayantinagara"
+    is "Jayanti Nagar"). Both must be at least 6 characters, the shorter at least 80% of the longer ("layout" is not
+    "HSR Layout"), and hold the same numbers (Sector 1 is not Sector 10)."""
+    a, b = _compact(a), _compact(b)
+    short, long_ = sorted((len(a), len(b)))
+    if short < LOOSE_MIN or short < 0.8 * long_ or re.findall(r"\d+", a) != re.findall(r"\d+", b):
+        return False
+    return a in b or b in a or len(os.path.commonprefix([a, b])) >= 0.8 * long_
+
+
 def match_suggestion(texts: list[str], area: str, city: str = "") -> int | None:
-    """The suggestion that names the area as whole words, case, spaces and punctuation ignored. Best first: the
-    area is the whole first part of the text and the city shows, then the city shows, then the area is the whole
-    first part, then the first that merely names it."""
+    """The suggestion that names the area as whole words, case, spaces and punctuation ignored, else one that names
+    it loosely (loose_same, the whole text or one comma part; with a city given, only where the city shows, so a
+    same-sounding place elsewhere is passed over and the next query still runs). Best first: the area is the whole
+    first part of the text and the city shows, then the city shows, then the area is the whole first part, then the
+    first that names it."""
     want = _norm(area)
-    hits = [i for i, t in enumerate(texts) if has_words(t, want)]
-    if not hits:
-        return None
-    return max(hits, key=lambda i: (2 * (_norm(texts[i].split(",")[0]) == want) + has_city(texts[i], city), -i))
+    for same in (lambda t: has_words(t, want),
+                 lambda t: (not city or has_city(t, city)) and any(loose_same(p, area) for p in (t, *t.split(",")))):
+        hits = [i for i, t in enumerate(texts) if same(t)]
+        if hits:
+            return max(hits, key=lambda i: (2 * (_norm(texts[i].split(",")[0]) == want) + has_city(texts[i], city), -i))
+    return None
+
+
+def url_names(url: str, place: str) -> bool:
+    """The URL's path names the place: its slug as whole words, or loosely (loose_same) a run of up to 4 of its words."""
+    u = urlsplit(url)
+    path = f"{u.path}?{u.query}".lower()
+    s = "-".join(re.findall(r"[a-z0-9]+", place.lower()))
+    if s and re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", path):
+        return True
+    w = re.findall(r"[a-z0-9]+", path)
+    return any(loose_same("".join(w[i:j]), place) for i in range(len(w)) for j in range(i + 1, min(i + 5, len(w) + 1)))
+
+
+def queries(area: str, names=()) -> list[tuple[str, str]]:
+    """(text to type, what the suggestion must name), at most QUERIES_MAX: the area, a prefix of it (a site may
+    spell it apart, "Jayan" finds "Jayanti Nagar"), then the place's other names (its suburb, road, layout)."""
+    a = " ".join(area.split())
+    out = [(a, a)]
+    p = a[:max(PREFIX_MIN, len(a) // 3)].strip()
+    if len(p) >= PREFIX_MIN and p != a:
+        out.append((p, a))
+    seen = {_norm(a)}
+    for n in names:
+        n = " ".join(str(n).split())
+        if _norm(n) and _norm(n) not in seen:
+            seen.add(_norm(n))
+            out.append((n, n))
+    return out[:QUERIES_MAX]
 
 
 INPUTS_JS = """JSON.stringify(Array.from(document.querySelectorAll('input')).map(e => {
@@ -142,6 +193,7 @@ INPUTS_JS = """JSON.stringify(Array.from(document.querySelectorAll('input')).map
 }))"""
 
 BOX_JS = """(() => {
+  document.querySelectorAll('[data-hub-probe-box]').forEach(e => e.removeAttribute('data-hub-probe-box'));
   const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const word = %s;
   const sel = ['[role=listbox]', '[class*=suggest i],[id*=suggest i],[class*=autocomplete i],[id*=autocomplete i],'
@@ -184,6 +236,25 @@ async def _type(el, text: str, tab) -> None:
     for ch in text:
         await el.send_keys(ch)
         await tab.sleep(KEY_DELAY)
+
+
+async def _suggest(tab, el, area: str, city: str, names=()) -> tuple[int, list[str]]:
+    """Type each query (queries()) into the box until a suggestion names its place: (its index, the suggestions)."""
+    for typed, target in queries(area, names):
+        await el.click()
+        try:
+            await el.clear_input()
+        except Exception:
+            pass
+        await _type(el, typed, tab)
+        await tab.sleep(SUGGEST_WAIT)
+        word = _norm(typed).split(" ")[0] if _norm(typed) else ""
+        box = await tab.evaluate(BOX_JS % json.dumps(word))
+        texts = suggestion_texts(box) if box else []
+        i = match_suggestion(texts, target, city)
+        if i is not None:
+            return i, texts
+    raise LookupError(f"no suggestion names the area ({len(queries(area, names))} queries)")
 
 
 async def _pick_input(tab):
@@ -268,9 +339,9 @@ async def _wait_input(tab, seconds: int = 12):
             await tab.sleep(1)
 
 
-async def resolve(browser, site: str, area: str, mode: str, city: str = "") -> str:
-    """Open the site's home page in a new tab, choose Rent/Buy, type the area, click the suggestion that names it
-    and return the URL the site moves to (the city must show in that suggestion or URL). Raises LookupError when a step finds nothing; cookies are never read."""
+async def resolve(browser, site: str, area: str, mode: str, city: str = "", names=()) -> str:
+    """Open the site's home page in a new tab, choose Rent/Buy, type the area (then a prefix of it, then its other
+    `names`, at most QUERIES_MAX in all, in the same page), click the suggestion that names it and return the URL the site moves to (the city must show in that suggestion or URL). Raises LookupError when a step finds nothing; cookies are never read."""
     from nodriver import cdp
     from flats.browser import TIMEZONE, check
 
@@ -288,15 +359,7 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "") -> s
             await (await tab.select("[data-hub-probe-tab]")).click()
             await tab.sleep(1)
         el, _, _ = await _wait_input(tab)
-        await el.click()
-        await _type(el, area, tab)
-        await tab.sleep(SUGGEST_WAIT)
-        word = _norm(area).split(" ")[0] if _norm(area) else ""
-        box = await tab.evaluate(BOX_JS % json.dumps(word))
-        texts = suggestion_texts(box) if box else []
-        i = match_suggestion(texts, area, city)
-        if i is None:
-            raise LookupError(f"no suggestion contains the area ({len(texts)} suggestions)")
+        i, texts = await _suggest(tab, el, area, city, names)
         start = await tab.evaluate("location.href")
         known = await _tab_ids(browser)  # anything opened after this is the site's doing
         if await tab.evaluate(MARK_OPTION_JS % i):

@@ -162,11 +162,50 @@ def area_url(source: str, city: str, area: str, params: dict, mode: str | None =
 
 _resolve_failed: dict[str, float] = {}
 RESOLVE_RETRY_SECONDS = 3600
+NAME_PARTS = ("suburb", "neighbourhood", "quarter", "residential")  # Nominatim address parts, then layouts (never the road: a road runs through other localities)
+_last_nominatim = 0.0
+
+
+def nominatim_wait() -> float:
+    """Seconds to wait before the next Nominatim request, the slot taken now (its rule: at most 1 request per
+    second, shared by every caller)."""
+    global _last_nominatim
+    wait = max(0.0, 1.0 - (time.monotonic() - _last_nominatim))
+    _last_nominatim = time.monotonic() + wait
+    return wait
+
+
+async def area_names(area: str, city: str) -> list[str]:
+    """Other names of the place, for a site that does not know the typed one: its suburb, neighbourhood and layout
+    as OpenStreetMap Nominatim gives them (one request, 1 s apart, cached 30 days in flat_places as
+    names|<city>|<area>). A failed lookup is [] and not cached."""
+    key = f"names|{_city(city)}|{slug(area)}"
+    if (hit := store.cache_get("flat_places", key)) is not None:
+        return hit
+    url = "https://nominatim.openstreetmap.org/search?" + urlencode(
+        {"q": f"{area}, {city}, India", "format": "json", "limit": 1, "countrycodes": "in", "addressdetails": 1})
+    try:
+        await asyncio.sleep(nominatim_wait())
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10),
+                                         headers={"User-Agent": "flat-finder (personal)"}) as s:
+            async with s.get(url) as r:
+                r.raise_for_status()
+                res = await r.json(content_type=None)
+        first = res[0] if isinstance(res, list) and res and isinstance(res[0], dict) else {}
+        addr = first.get("address") if isinstance(first.get("address"), dict) else {}
+        layouts = [p.strip() for p in str(first.get("display_name") or "").split(",") if "layout" in p.lower()]
+        names = list(dict.fromkeys([str(addr[k]) for k in NAME_PARTS if addr.get(k)] + layouts))
+    except Exception as e:
+        log.info("flats: other names for %r not found (%s)", area, type(e).__name__)
+        return []
+    store.cache_put("flat_places", {key: names})
+    return names
 
 
 async def ensure_area_url(http, source: str, city: str, area: str, mode: str) -> None:
     """Find and keep the site's own URL for this area when neither the owner's table nor an earlier search has
-    one. Failure only logs (a wrong or missing URL falls back to the hub's guess) and is not retried for an hour;
+    one, trying the area's other names (area_names) when the site does not know it; the URL is kept under the typed
+area. Failure only logs (a wrong or missing URL falls back to the hub's guess) and is not retried for an hour;
     Blocked goes to the caller as for any page (a browser that cannot do the lookup, like camoufox, just fails it)."""
     if _stored_area_url(source, city, area, mode):
         return
@@ -175,8 +214,11 @@ async def ensure_area_url(http, source: str, city: str, area: str, mode: str) ->
     if now - _resolve_failed.get(key, -RESOLVE_RETRY_SECONDS) < RESOLVE_RETRY_SECONDS:
         return
     try:
-        url = await http.resolve(source, area, mode, city)
-        if not area_url_ok(url, source) or link_mode(url) != mode or not re.search(rf"(?<![a-z0-9]){re.escape(slug(area))}(?![a-z0-9])", url.lower()):
+        from flats.resolve import url_names
+        # other names only for a fetcher that can look up (a camoufox one cannot: no request for nothing)
+        names = await area_names(area, city) if getattr(http, "can_resolve", False) else []
+        url = await http.resolve(source, area, mode, city, names)
+        if not area_url_ok(url, source) or link_mode(url) != mode or not any(url_names(url, p) for p in (area, *names)):
             raise LookupError("the site led somewhere that is not this area")
     except Blocked:
         raise
