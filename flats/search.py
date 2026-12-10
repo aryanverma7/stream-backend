@@ -48,15 +48,18 @@ FALLBACK_CENTRE_KM = 0.5  # and one this close to the centre is the city itself
 async def geocode_office(http: Http, address: str, city: str) -> tuple[tuple[float, float], str, bool] | None:
     """(position, the text that found it, whether that was the address as typed) for an office address, else with
     its leading parts dropped one at a time ("Mahogany, Manayata Tech Park, Nagavara" -> "Manayata Tech Park,
-    Nagavara" -> "Nagavara"), else its last part: OpenStreetMap often lacks the building but has the park or the
-    area, which is close enough for a commute. A fallback hit must lie within FALLBACK_NEAR_KM of the city's own
+    Nagavara" -> "Nagavara"), else its last part, else that last part with trailing words cut one at a time down to
+    two ("Bagmane Constellation Service Road" -> "Bagmane Constellation Service" -> "Bagmane Constellation"):
+    OpenStreetMap often lacks the building but has the park or the area, which is close enough for a commute. A fallback hit must lie within FALLBACK_NEAR_KM of the city's own
     position but not within FALLBACK_CENTRE_KM of it: that rules out the city itself and a state or country (far
     away) whatever they are called. A neighbouring name that is a real place ("New Delhi" for Delhi, "Navi
-    Mumbai") passes, as it is a usable position; a tiny state or UT that lies within 60 km can too. At most 4 tries, each cached."""
+    Mumbai") passes, as it is a usable position; a tiny state or UT that lies within 60 km can too. At most 6 tries, each cached."""
     parts = [p.strip() for p in address.split(",") if p.strip()]
     tries = [", ".join(parts[i:]) for i in range(min(len(parts), 3))]
     if len(parts) > 3:
         tries.append(parts[-1])
+    words = parts[-1].split() if parts else []
+    tries = (tries + [" ".join(words[:k]) for k in range(len(words) - 1, 1, -1)])[:6]
     centre = None
     for n, text in enumerate(tries):
         hit = await geocode(http, text, city)

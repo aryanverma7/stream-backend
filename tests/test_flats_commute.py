@@ -635,3 +635,11 @@ async def test_an_office_falls_back_to_the_park_or_area_when_the_building_is_unk
         store.geocode_put(t, None)
     store.geocode_put("park, bangalore", (13.0, 77.6))
     assert await search.geocode_office(None, "a, b, c, d, park", "Bangalore") == ((13.0, 77.6), "park", False)
+    # the last part loses trailing words one at a time, keeping two ("... Service Road" -> "Bagmane Constellation")
+    aquila = "Amazon Development Center, Aquila, Bagmane Constellation Service Road"
+    for t in (aquila, "aquila, bagmane constellation service road", "bagmane constellation service road",
+              "bagmane constellation service"):
+        store.geocode_put(f"{t}, bangalore".lower(), None)
+    store.geocode_put("bagmane constellation, bangalore", (12.98, 77.69))  # ~10 km out
+    assert await search.geocode_office(None, aquila, "Bangalore") == \
+        ((12.98, 77.69), "Bagmane Constellation", False)
