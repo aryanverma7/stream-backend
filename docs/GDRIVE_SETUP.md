@@ -115,6 +115,15 @@ Google calls `drive.readonly` a restricted scope. Until Google reviews the app, 
 
 Only files made by this app are visible to it. It cannot see the rest of your Drive.
 
+## The editor's leave
+
+Leave is kept in the app's database, not on Drive. The editor (or you) can take sick days and exam days
+from the editor page; they are granted at once. The allowance is in Settings > Editor app: "Sick leave per
+month" (default 2) and "Exam leave per quarter" (default 4, quarters are Jan-Mar, Apr-Jun, Jul-Sep,
+Oct-Dec). Unused days do not carry over, and a cancelled day is given back. When the editor takes or
+cancels leave you get a Discord DM straight away. A week with leave is judged by minutes, and its target
+is cut by one seventh per leave day.
+
 Open the dashboard and the editor in a browser profile with no extensions: an extension can read
 every page you open, including your comments and the editor's Drive links.
 

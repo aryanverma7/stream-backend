@@ -26,6 +26,7 @@ from editor import editor_service as svc
 from editor import editor_store as es
 from editor import gdrive
 from editor import gdrive_oauth
+from editor import leaves
 from editor import notices
 from editor import notify_outbox
 from editor import share_links as sl
@@ -817,6 +818,26 @@ async def delete_todo(request, me):
     return _ok({"deleted": True})
 
 
+# -- the editor's leave (both roles take; the editor cancels only his own days not yet past) --
+
+@_route
+async def list_leaves(request, me):
+    return _ok(leaves.view())
+
+
+@_route
+async def take_leave(request, me):
+    body = await _body(request)
+    leaves.take(body.get("kind"), body.get("from"), body.get("to"), body.get("note"), me["username"])
+    return _ok(leaves.view(), 201)
+
+
+@_route
+async def cancel_leave(request, me):
+    _found(leaves.cancel(_id(request), me["username"]))
+    return _ok(leaves.view())
+
+
 # -- notice board (the streamer writes, the editor reads and says "Got it") --
 
 @_route
@@ -973,6 +994,9 @@ def register_routes(app: web.Application) -> None:
     r.add_put(f"{p}/iterations/{{id:{_ID}}}/transcript/lines/{{index:\\d{{1,6}}}}", edit_transcript_line)
     r.add_get(f"{p}/notifications", notifications)
     r.add_post(f"{p}/notifications/seen", notifications_seen)
+    r.add_get(f"{p}/leaves", list_leaves)
+    r.add_post(f"{p}/leaves", take_leave)
+    r.add_post(f"{p}/leaves/{{id:{_ID}}}/cancel", cancel_leave)
     r.add_get(f"{p}/notices", list_notices)
     r.add_post(f"{p}/notices", add_notice)
     r.add_patch(f"{p}/notices/{{id:{_ID}}}", update_notice)
