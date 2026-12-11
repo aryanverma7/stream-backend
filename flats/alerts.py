@@ -65,7 +65,7 @@ def notify_blocked(source: str, text: str, now: float | None = None) -> None:
     day = time.strftime("%Y-%m-%d", time.localtime(now))
     try:
         notify_outbox.ensure_schema()
-        notify_outbox.enqueue("streamer", f"Flat finder: {text}", f"flats_blocked:{source}:{day}", now)
+        notify_outbox.enqueue("streamer", f"Flat finder: {text}", f"flats_blocked:{source}:{day}", now, channel="flats")
     except Exception as e:
         log.warning("flats: blocked DM not queued (%s)", type(e).__name__)
 

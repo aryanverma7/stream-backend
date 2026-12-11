@@ -220,3 +220,34 @@ async def test_switching_off_drops_rows_already_pending(setup, monkeypatch):
     monkeypatch.setitem(config._data, "discord_notifications_enabled", True)
     await ob.deliver_due(10)
     assert setup == []
+
+
+C1 = "111122223333444455"
+
+
+@pytest.mark.asyncio
+async def test_streamer_row_with_channel_set_posts_to_the_channel(setup, monkeypatch):
+    posted = []
+
+    async def chan(cid, content):
+        posted.append((cid, content))
+        return "m"
+    monkeypatch.setattr(discord_dm, "send_channel", chan)
+    monkeypatch.setitem(config._data, "discord_channel_flats", C1)
+    ob.enqueue("streamer", "blocked", "a", now=1, channel="flats")
+    ob.enqueue("streamer", "google", "b", now=1, channel="google")  # no channel id set: DM
+    ob.enqueue("editor", "ready", "c", now=1, channel="flats")  # the editor always gets a DM
+    ob.enqueue("streamer", "plain", "d", now=1)
+    await ob.deliver_due(5)
+    assert posted == [(C1, "blocked")]
+    assert setup == [(S1, "google"), (E1, "ready"), (S1, "plain")]
+    assert db.get().execute("SELECT COUNT(*) FROM dm_outbox WHERE status='sent'").fetchone()[0] == 4
+
+
+def test_channel_column_added_to_an_old_table():
+    db.get().executescript(ob._DDL)  # the table as it was, without channel
+    db.get().execute("INSERT INTO dm_outbox(recipient_role, content, dedupe_key, status, next_attempt_at,"
+                     " created_at) VALUES('streamer','x','old','pending',1,1)")
+    assert ob.enqueue("streamer", "y", "new", now=1, channel="editor") is True
+    rows = db.get().execute("SELECT dedupe_key, channel FROM dm_outbox ORDER BY id").fetchall()
+    assert [tuple(r) for r in rows] == [("old", None), ("new", "editor")]

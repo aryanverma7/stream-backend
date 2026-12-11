@@ -21,6 +21,20 @@ The site can send Discord direct messages (DMs) to you and to your editor: a new
    - Delete reminders (to the editor), hourly between 12:00 and 22:00 Mac Mini time, starting 3 hours after he clicks Download, until he deletes the file.
    - "The site is back online" (to the editor) after an outage longer than 10 minutes.
 
+## Server channels
+
+Your own notifications can go to channels in your Discord server instead of your DMs, one channel per kind. The editor's messages always stay DMs.
+
+1. Create the channels you want, e.g. `#editor`, `#flats`, `#google`.
+2. In each channel's settings, Permissions, give the bot (or its role) **View Channel** and **Send Messages**.
+3. With Developer Mode on (step 3 above), right-click each channel, Copy Channel ID.
+4. Paste the IDs in Settings, "Editor app":
+   - Editor-app channel (`discord_channel_editor`): new versions to review, comment digests, editor leave, the Monday quota summary.
+   - Flat finder channel (`discord_channel_flats`): flat finder block alerts.
+   - Google usage channel (`discord_channel_google`): Google limit and spend alerts.
+
+An empty box means that kind stays a DM. Discord notifications must still be switched on.
+
 ## If something is wrong
 
 - The admin storage view (`GET /api/editor/storage`, shown in the Plan 5 UI) has a `discord` block: pending and dropped counts and the last error.

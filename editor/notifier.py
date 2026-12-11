@@ -56,11 +56,11 @@ def _handle(ev: dict, now: float) -> None:
                 log.warning("Event %s: row gone, skipped", ev["id"])
                 return
             notify_outbox.enqueue("streamer", f"{edit['name']} v{it['version']} is ready to review.",
-                                  f"iteration_ready:{it['id']}", now)
+                                  f"iteration_ready:{it['id']}", now, channel="editor")
     elif kind in ("leave_taken", "leave_cancelled"):
         # at once, not a digest; the summary is the whole message (leaves.py). The streamer's own is not news.
         if role_for_username(actor) == "editor":
-            notify_outbox.enqueue("streamer", ev["summary"], f"leave:{ev['id']}", now)
+            notify_outbox.enqueue("streamer", ev["summary"], f"leave:{ev['id']}", now, channel="editor")
     elif kind == "guest_notes_added":
         db.get().execute("INSERT OR IGNORE INTO digest_pending(recipient_role, event_id, actor, at)"
                          " VALUES(?,?,?,?)", ("streamer", ev["id"], actor, ev["at"]))
@@ -141,7 +141,8 @@ def _flush(now: float) -> None:
                     if text:
                         notify_outbox.enqueue("editor", text, f"ready:{max_id}", now)
                 elif rows:
-                    notify_outbox.enqueue(recipient, _digest(rows), f"digest:{recipient}:{max_id}", now)
+                    notify_outbox.enqueue(recipient, _digest(rows), f"digest:{recipient}:{max_id}", now,
+                                          channel="editor")  # used only for streamer rows
         except Exception:
             log.exception("Digest for %s failed", recipient)
 

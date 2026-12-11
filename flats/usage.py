@@ -137,7 +137,7 @@ def _notify(api: str, why: str, now: float | None) -> None:
                 f"Rs {month_limit():g}. Google requests are paused until next month or until the limit is raised.")
     try:
         notify_outbox.ensure_schema()
-        notify_outbox.enqueue("streamer", text, key, now)
+        notify_outbox.enqueue("streamer", text, key, now, channel="google")
         _notified.add(key)  # ponytail: grows by ~2 keys a day per process; prune if the process ever runs for years
     except Exception as e:
         log.warning("flats: Google limit DM not queued (%s)", type(e).__name__)
