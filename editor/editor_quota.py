@@ -448,6 +448,6 @@ async def run(now: float) -> None:
         if config.get("editor_quota_monday_summary", True) and (lt.tm_wday > 0 or lt.tm_hour >= MONDAY_HOUR) \
                 and len(s["weeks"]) > 1:
             last = s["weeks"][1]
-            notify_outbox.enqueue("streamer", monday_text(last), f"quota_monday:{last['week']}", now)
+            notify_outbox.enqueue("streamer", monday_text(last), f"quota_monday:{last['week']}", now, channel="editor")
     except Exception:
         log.exception("quota reminders failed")

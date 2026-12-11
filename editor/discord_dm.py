@@ -73,12 +73,26 @@ async def _create_channel(user_id: str, token: str) -> str:
     return str(data["id"])
 
 
-async def send_dm(user_id: str, content: str) -> str:
+def _prepare(content: str) -> "tuple[str, str]":
     token = config.get("discord_bot_token", "")
     if not token:
         raise DiscordNotConfigured("No Discord bot token configured.")
     if len(content) > _MAX_CONTENT:
         content = content[:_MAX_CONTENT - 1] + "…"
+    return token, content
+
+
+async def send_channel(channel_id: str, content: str) -> str:
+    """Post to a server channel the bot can see and write in."""
+    token, content = _prepare(content)
+    status, data = await _post(f"{API}/channels/{channel_id}/messages", {"content": content}, token)
+    if status >= 400 or not data.get("id"):
+        raise _fail("posting to the channel", status, data)
+    return str(data["id"])
+
+
+async def send_dm(user_id: str, content: str) -> str:
+    token, content = _prepare(content)
     key = f"discord_dm_channel_{user_id}"
     channel = db.meta_get(key)
     cached = bool(channel)

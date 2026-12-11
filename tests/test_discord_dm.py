@@ -118,3 +118,22 @@ async def test_network_error_is_status_0():
         with pytest.raises(discord_dm.DiscordError) as e:
             await discord_dm.send_dm("u1", "hi")
     assert e.value.status == 0
+
+
+@pytest.mark.asyncio
+async def test_send_channel_posts_straight_to_the_channel():
+    with aioresponses() as m:
+        m.post(f"{API}/channels/c9/messages", payload={"id": "m9"})
+        assert await discord_dm.send_channel("c9", "x" * 3000) == "m9"
+        sent = posts(m, f"{API}/channels/c9/messages")[0].kwargs["json"]["content"]
+        assert not posts(m, CH)  # no DM channel opened
+    assert len(sent) == 2000
+
+
+@pytest.mark.asyncio
+async def test_send_channel_403_raises():
+    with aioresponses() as m:
+        m.post(f"{API}/channels/c9/messages", status=403, payload={"code": 50001, "message": "Missing Access"})
+        with pytest.raises(discord_dm.DiscordError) as e:
+            await discord_dm.send_channel("c9", "hi")
+    assert e.value.status == 403 and "channel" in str(e.value)

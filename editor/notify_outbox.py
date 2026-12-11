@@ -31,13 +31,19 @@ CREATE TABLE IF NOT EXISTS dm_outbox(
 CREATE INDEX IF NOT EXISTS dm_outbox_due ON dm_outbox(status, next_attempt_at);
 """
 _ERR_KEY = "dm_last_error"
+# purpose -> config key of the server channel a streamer row goes to; empty = DM as before
+CHANNEL_KEYS = {"editor": "discord_channel_editor", "flats": "discord_channel_flats",
+                "google": "discord_channel_google"}
 _logged_roles: set[str] = set()
 
 
 def _c():
     db.ensure(db._META_DDL)  # meta_set/meta_delete run inside transactions; ensure first
     db.ensure(_DDL)
-    return db.get()
+    conn = db.get()
+    if "channel" not in {r["name"] for r in conn.execute("PRAGMA table_info(dm_outbox)")}:
+        db.ensure("ALTER TABLE dm_outbox ADD COLUMN channel TEXT;")
+    return conn
 
 
 def ensure_schema() -> None:
@@ -45,16 +51,18 @@ def ensure_schema() -> None:
     _c()
 
 
-def enqueue(recipient_role: str, content: str, dedupe_key: str, now: "float | None" = None) -> bool:
+def enqueue(recipient_role: str, content: str, dedupe_key: str, now: "float | None" = None,
+            channel: "str | None" = None) -> bool:
     """False when dedupe_key already exists. One statement, no transaction of its own, so it joins the
-    caller's. While notifications are off the row is stored 'dropped' (key kept): no stale replay later."""
+    caller's. While notifications are off the row is stored 'dropped' (key kept): no stale replay later.
+    channel is a purpose (CHANNEL_KEYS): a streamer row goes to that server channel when one is set."""
     now = time.time() if now is None else now
     off = not config.get("discord_notifications_enabled", False)
     cur = _c().execute(
         "INSERT OR IGNORE INTO dm_outbox(recipient_role, content, dedupe_key, status, next_attempt_at,"
-        " created_at, last_error) VALUES(?,?,?,?,?,?,?)",
+        " created_at, last_error, channel) VALUES(?,?,?,?,?,?,?,?)",
         (recipient_role, content, dedupe_key, "dropped" if off else "pending", now, now,
-         "notifications disabled" if off else None))
+         "notifications disabled" if off else None, channel))
     return cur.rowcount == 1
 
 
@@ -71,10 +79,20 @@ def reset_stuck_sending() -> int:
     return cur.rowcount
 
 
+def _channel_id(row) -> str:
+    """The server channel id for a streamer row whose purpose has one set, else '' (DM)."""
+    key = CHANNEL_KEYS.get(row["channel"] or "")
+    if row["recipient_role"] != "streamer" or not key:
+        return ""
+    value = str(config.get(key, "") or "").strip()
+    return value if value.isdigit() else ""
+
+
 async def _deliver_one(row, now: float) -> None:
     conn = _c()
     role = row["recipient_role"]
-    user_id = clean_discord_id(config.get(_ID_KEYS[role], ""))
+    channel_id = _channel_id(row)
+    user_id = channel_id or clean_discord_id(config.get(_ID_KEYS[role], ""))
     if user_id is None:  # a username or mention: Discord would answer 400; wait pending until it is fixed
         db.meta_set(_ERR_KEY, f"{role.capitalize()} Discord user ID is not a numeric user ID:"
                               " fix it in Settings > Editor app.")
@@ -96,7 +114,10 @@ async def _deliver_one(row, now: float) -> None:
     if not claimed:
         return
     try:
-        await discord_dm.send_dm(user_id, row["content"])
+        if channel_id:
+            await discord_dm.send_channel(channel_id, row["content"])
+        else:
+            await discord_dm.send_dm(user_id, row["content"])
     except Exception as e:
         known = isinstance(e, (discord_dm.DiscordError, discord_dm.DiscordNotConfigured))
         err = f"{role.capitalize()}: " + (str(e)[:300] if known else type(e).__name__)

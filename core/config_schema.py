@@ -101,6 +101,9 @@ _ROWS = {
     "discord_bot_token": (_ED, "secret", "Discord bot token", "The bot token from the Discord Developer Portal, used to send DMs.", {"needed": "discord_notifications_enabled"}),
     "streamer_discord_user_id": (_ED, "text", "Streamer Discord user ID", "The streamer's Discord user ID, for new-version DMs.", {"needed": "discord_notifications_enabled"}),
     "discord_notifications_enabled": (_ED, "bool", "Discord notifications", "Send Discord DMs; the bell works either way."),
+    "discord_channel_editor": (_ED, "text", "Editor-app channel", "Server channel ID for your editor-app notifications (new versions, comment digests, leave, Monday quota summary); empty = DM."),
+    "discord_channel_flats": (_ED, "text", "Flat finder channel", "Server channel ID for flat finder block alerts; empty = DM."),
+    "discord_channel_google": (_ED, "text", "Google usage channel", "Server channel ID for Google limit and spend alerts; empty = DM."),
     "public_base_url": (_LS, "text", "Public URL", "Public https address of this backend, no / at the end; used for logins and the tunnel health check.", {"needed": True}),
     "spotify_client_id": (_SP, "text", "Client ID", "Client ID of the Spotify app.", {"needed": "spotify_song_requests_enabled"}),
     "spotify_client_secret": (_SP, "secret", "Client secret", "Client secret of the Spotify app.", {"needed": "spotify_song_requests_enabled"}),
@@ -256,6 +259,8 @@ _RULES = {
                              "Must look like https://hub.example.com: https, no / at the end, no path"),
     "pc_stats_url": _WEB_LINK,
     "discord_invite_url": _WEB_LINK,
+    **{k: _text(r"[0-9]+", "Digits only: Developer Mode on, then right-click the channel > Copy Channel ID")
+       for k in ("discord_channel_editor", "discord_channel_flats", "discord_channel_google")},
     "discord_live_image_url": _WEB_LINK,
     "discord_webhook_url": _text(r"https://(?:[a-z]+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/\S+",
                                  "Must be a Discord webhook link: https://discord.com/api/webhooks/..."),
