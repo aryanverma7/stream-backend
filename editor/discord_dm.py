@@ -73,6 +73,11 @@ async def _create_channel(user_id: str, token: str) -> str:
     return str(data["id"])
 
 
+def _message(content: str) -> dict:
+    # Editor-written text: "@everyone" or a role mention must never ping anyone.
+    return {"content": content, "allowed_mentions": {"parse": []}}
+
+
 def _prepare(content: str) -> "tuple[str, str]":
     token = config.get("discord_bot_token", "")
     if not token:
@@ -85,7 +90,7 @@ def _prepare(content: str) -> "tuple[str, str]":
 async def send_channel(channel_id: str, content: str) -> str:
     """Post to a server channel the bot can see and write in."""
     token, content = _prepare(content)
-    status, data = await _post(f"{API}/channels/{channel_id}/messages", {"content": content}, token)
+    status, data = await _post(f"{API}/channels/{channel_id}/messages", _message(content), token)
     if status >= 400 or not data.get("id"):
         raise _fail("posting to the channel", status, data)
     return str(data["id"])
@@ -98,11 +103,11 @@ async def send_dm(user_id: str, content: str) -> str:
     cached = bool(channel)
     if not channel:
         channel = await _create_channel(user_id, token)
-    status, data = await _post(f"{API}/channels/{channel}/messages", {"content": content}, token)
+    status, data = await _post(f"{API}/channels/{channel}/messages", _message(content), token)
     if status == 404 and cached:
         db.meta_delete(key)
         channel = await _create_channel(user_id, token)
-        status, data = await _post(f"{API}/channels/{channel}/messages", {"content": content}, token)
+        status, data = await _post(f"{API}/channels/{channel}/messages", _message(content), token)
     if status >= 400 or not data.get("id"):
         raise _fail("sending", status, data)
     return str(data["id"])

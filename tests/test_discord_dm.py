@@ -131,6 +131,18 @@ async def test_send_channel_posts_straight_to_the_channel():
 
 
 @pytest.mark.asyncio
+async def test_no_message_can_ping_anyone():
+    with aioresponses() as m:
+        m.post(f"{API}/channels/c9/messages", payload={"id": "m9"})
+        m.post(CH, payload={"id": "c1"})
+        m.post(f"{API}/channels/c1/messages", payload={"id": "m1"})
+        await discord_dm.send_channel("c9", "@everyone look")
+        await discord_dm.send_dm("u1", "@here look")
+        for url in (f"{API}/channels/c9/messages", f"{API}/channels/c1/messages"):
+            assert posts(m, url)[0].kwargs["json"]["allowed_mentions"] == {"parse": []}
+
+
+@pytest.mark.asyncio
 async def test_send_channel_403_raises():
     with aioresponses() as m:
         m.post(f"{API}/channels/c9/messages", status=403, payload={"code": 50001, "message": "Missing Access"})
