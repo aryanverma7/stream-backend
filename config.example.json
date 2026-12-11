@@ -91,6 +91,8 @@
   "editor_discord_user_id": "",
   "editor_quota_friday_reminder": true,
   "editor_quota_monday_summary": true,
+  "editor_sick_leaves_per_month": 2,
+  "editor_exam_leaves_per_quarter": 4,
   "discord_bot_token": "",
   "streamer_discord_user_id": "",
   "discord_notifications_enabled": false,

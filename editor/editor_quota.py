@@ -13,6 +13,8 @@ removing Final removes the credit. It counts toward one item of that day's forma
 kind counts as video), the item naming its game (case-insensitive) first, else the any-game item, else
 none ("unmatched": it still adds minutes). A week under one format is met when every item is done; a week
 whose format changed is judged by minutes (`target_minutes`: each day's format minutes / 7, summed).
+A week with leave days (editor/leaves.py, live ones) is judged by minutes too, every target scaled by
+(7 - leave days) / 7.
 Each week stands alone (no carry-over). Tracking starts at meta quota_start_week. An excused week is
 never "missed".
 
@@ -29,6 +31,7 @@ from core import db
 from core.config import config
 from core.logger import get_logger
 from editor import editor_store as es
+from editor import leaves
 from editor import notify_outbox
 
 log = get_logger(__name__)
@@ -311,13 +314,15 @@ def _match(edit: dict, items: list):
     return (exact or anyg or [None])[0]
 
 
-def _week(w: str, edits: list, formats: list, defaults: list) -> dict:
+def _week(w: str, edits: list, formats: list, defaults: list, leave_days=frozenset()) -> dict:
     monday = date.fromisoformat(w)
     segs: dict = {}
     by_day: dict = {}
     minutes = 0.0
+    leave = 0
     for i in range(7):
         day = (monday + timedelta(days=i)).isoformat()
+        leave += day in leave_days
         key, f = _applies(day, formats, defaults)
         seg = segs.setdefault(key, {**f, "days": 0, "items": [dict(it, done=0) for it in f["items"]]})
         seg["days"] += 1
@@ -333,11 +338,13 @@ def _week(w: str, edits: list, formats: list, defaults: list) -> dict:
             seg["items"][i]["done"] += 1
             done_minutes += seg["items"][i]["minutes"]
     segments = list(segs.values())
+    scale = (7 - leave) / 7
     for seg in segments:
         for it in seg["items"]:
-            it["target"] = round(it["count"] * seg["days"] / 7)
-    out = {"segments": segments, "target_minutes": round(minutes / 7, 1), "done_minutes": round(done_minutes, 1)}
-    if len(segments) == 1:
+            it["target"] = round(it["count"] * seg["days"] / 7 * scale)
+    out = {"segments": segments, "target_minutes": round(minutes / 7 * scale, 1),
+           "done_minutes": round(done_minutes, 1), "leave_days": leave}
+    if len(segments) == 1 and not leave:
         out["met"] = all(it["done"] >= it["target"] for it in segments[0]["items"])
     else:
         out["met"] = out["done_minutes"] >= out["target_minutes"]
@@ -355,13 +362,14 @@ def summary(now: "float | None" = None) -> dict:
     start, current = start_week(now), week_of(now)
     excused = {r["week"]: r["note"] for r in _c().execute("SELECT week, note FROM quota_excused").fetchall()}
     formats, defaults = _formats(), _defaults()
+    leave_days = leaves.live_days(start, (date.fromisoformat(current) + timedelta(days=6)).isoformat())
     by_week: dict = {}
     for t in _credited(week_start_ts(start)):
         by_week.setdefault(week_of(t["final_upload_at"]), []).append(t)
     weeks, w = [], start
     while w <= current:
         edits = by_week.get(w, [])
-        v = _week(w, edits, formats, defaults)
+        v = _week(w, edits, formats, defaults, leave_days)
         # target/done/short: the old {videos, reels} shape, for sites from before formats
         target = _sums([it for s in v["segments"] for it in s["items"]], "target")
         done = {"videos": sum(t["kind"] == "video" for t in edits),
@@ -394,14 +402,20 @@ def _items(wk: dict) -> list:
     return [it for s in wk["segments"] for it in s["items"]]
 
 
+def _by_minutes(wk: dict) -> bool:
+    return len(wk["segments"]) > 1 or bool(wk.get("leave_days"))
+
+
 def _counts(wk: dict) -> str:
-    if len(wk["segments"]) > 1:
-        return f"about {wk['done_minutes']:g} of {wk['target_minutes']:g} minutes"
+    n = wk.get("leave_days", 0)
+    if _by_minutes(wk):
+        leave = f" ({n} leave day{'' if n == 1 else 's'})" if n else ""
+        return f"about {wk['done_minutes']:g} of {wk['target_minutes']:g} minutes{leave}"
     return ", ".join(f"{_label(it, 2)} {it['done']}/{it['target']}" for it in _items(wk))
 
 
 def _to_go(wk: dict) -> str:
-    if len(wk["segments"]) > 1:
+    if _by_minutes(wk):
         return f"about {max(0.0, round(wk['target_minutes'] - wk['done_minutes'], 1)):g} minutes"
     return ", ".join(f"{n} {_label(it, n)}" for it in _items(wk) if (n := max(0, it["target"] - it["done"])))
 

@@ -1,5 +1,6 @@
 """
-Turns the editor app's events log into Discord DMs via the outbox. A new version is DMed at once;
+Turns the editor app's events log into Discord DMs via the outbox. A new version, and the editor
+taking or cancelling leave, is DMed at once;
 finished VOD/tape uploads, and comments, replies, resolves and start-overs, collect in digest_pending
 and go out as one DM once DIGEST_QUIET_SECONDS pass with nothing new (several files sent at once are
 one "8 new tapes are ready" message).
@@ -56,6 +57,10 @@ def _handle(ev: dict, now: float) -> None:
                 return
             notify_outbox.enqueue("streamer", f"{edit['name']} v{it['version']} is ready to review.",
                                   f"iteration_ready:{it['id']}", now)
+    elif kind in ("leave_taken", "leave_cancelled"):
+        # at once, not a digest; the summary is the whole message (leaves.py). The streamer's own is not news.
+        if role_for_username(actor) == "editor":
+            notify_outbox.enqueue("streamer", ev["summary"], f"leave:{ev['id']}", now)
     elif kind == "guest_notes_added":
         db.get().execute("INSERT OR IGNORE INTO digest_pending(recipient_role, event_id, actor, at)"
                          " VALUES(?,?,?,?)", ("streamer", ev["id"], actor, ev["at"]))

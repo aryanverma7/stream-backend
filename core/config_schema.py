@@ -95,6 +95,8 @@ _ROWS = {
     "editor_google_email": (_ED, "text", "Editor Google account", "The editor's Google account, which VODs and the brand kit are shared with.", {"needed": True}),
     "editor_quota_friday_reminder": (_ED, "bool", "Quota reminder", "DM the editor on Friday evening while the week's quota is behind."),
     "editor_quota_monday_summary": (_ED, "bool", "Quota summary", "DM the streamer on Monday morning with last week's quota."),
+    "editor_sick_leaves_per_month": (_ED, "number", "Sick leave per month", "Sick days the editor may take each calendar month. Unused days don't carry over."),
+    "editor_exam_leaves_per_quarter": (_ED, "number", "Exam leave per quarter", "Exam days the editor may take each calendar quarter (Jan-Mar, Apr-Jun, ...). Unused days don't carry over."),
     "editor_discord_user_id": (_ED, "text", "Editor Discord user ID", "The editor's Discord user ID, which reminders and notifications are DMed to.", {"needed": "discord_notifications_enabled"}),
     "discord_bot_token": (_ED, "secret", "Discord bot token", "The bot token from the Discord Developer Portal, used to send DMs.", {"needed": "discord_notifications_enabled"}),
     "streamer_discord_user_id": (_ED, "text", "Streamer Discord user ID", "The streamer's Discord user ID, for new-version DMs.", {"needed": "discord_notifications_enabled"}),
