@@ -59,7 +59,7 @@ RESOLVE_TIMEOUT = 150  # seconds, one area-URL lookup
 
 
 PAGES_PER_HOUR = 20  # flats_browser_pages_per_hour's default, per source
-AREA_GAP = (30.0, 60.0)  # seconds, extra before a source's first real load in each area after the first
+AREA_GAP = (10.0, 20.0)  # seconds, extra before a source's first real load in each area after the first
 SITE_NAMES = {"acres99": "99acres", "housing": "Housing.com"}
 _SOURCE_OF_HOST = {h: s for s, h in AREA_URL_HOSTS.items()}
 _LOADS_DDL = ("CREATE TABLE IF NOT EXISTS flat_browser_loads (source TEXT NOT NULL, at REAL NOT NULL);"

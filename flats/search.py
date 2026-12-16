@@ -15,7 +15,7 @@ from core.logger import get_logger
 from flats import alerts, blocks, browser, commute, nearby, photos, society, store, usage
 from flats.models import Listing, Query, _is_num, in_india, km
 from flats import sources
-from flats.sources import Blocked, Http, PageLimit,acres99, housing, magicbricks, nobroker, squareyards
+from flats.sources import Blocked, Http, PageLimit, acres99, housing, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
 SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards,

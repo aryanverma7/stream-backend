@@ -99,7 +99,7 @@ async def test_new_area_waits_the_area_gap_once():
         f.new_area("housing")
         await f.get(HOUSING.format("b"), delay=(10, 25))
         await f.get(HOUSING.format("c"), delay=(10, 25))
-    assert len(sleeps) == 4 and 30 <= sleeps[2] <= 60
+    assert len(sleeps) == 4 and 10 <= sleeps[2] <= 20
     assert all(10 <= t <= 25 for t in (sleeps[0], sleeps[1], sleeps[3]))
 
 
