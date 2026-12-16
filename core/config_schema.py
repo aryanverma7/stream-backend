@@ -93,6 +93,7 @@ _ROWS = {
     "gdrive_refresh_token": (_ED, "secret", "Drive refresh token", "Google Drive refresh token, written by the Drive connect flow.", {"needed": True}),
     "gdrive_public_api_key": (_ED, "secret", "Drive public API key", "Website-restricted Google API key that lets share-link guests play a video. Public by design; not your OAuth secret.", {}),
     "editor_google_email": (_ED, "text", "Editor Google account", "The editor's Google account, which VODs and the brand kit are shared with.", {"needed": True}),
+    "editor_google_signin": (_ED, "bool", "Editor signs in with Google", "On: the editor's browser uses their own Google sign-in (safer; needs the site address under Authorized JavaScript origins of the Drive OAuth client). Off: their browser gets the backend's Drive token, which can read, share and delete every file this app made, backups included."),
     "editor_quota_friday_reminder": (_ED, "bool", "Quota reminder", "DM the editor on Friday evening while the week's quota is behind."),
     "editor_quota_monday_summary": (_ED, "bool", "Quota summary", "DM the streamer on Monday morning with last week's quota."),
     "editor_sick_leaves_per_month": (_ED, "number", "Sick leave per month", "Sick days the editor may take each calendar month. Unused days don't carry over."),

@@ -967,3 +967,10 @@ async def test_only_the_admin_gets_the_backends_drive_token(drive, monkeypatch):
         me = (await a.editor("GET", "/api/editor/me"))[1]
         assert (me["google_client_id"], me["editor_google_email"]) == ("CID", "ed@x.example")
         assert "google_client_id" not in (await a.admin("GET", "/api/editor/me"))[1]
+        # editor_google_signin off (the owner's stopgap while the OAuth origin is unset): the editor gets the
+        # backend's token like the admin, and /me sends no client id, so the site shows no sign-in banner
+        monkeypatch.setitem(config._data, "editor_google_signin", False)
+        status, body = await a.editor("GET", paths[0])
+        assert status == 200 and body["auth"] == "backend" and body["access_token"] == "TOKEN"
+        me = (await a.editor("GET", "/api/editor/me"))[1]
+        assert "google_client_id" not in me and me["editor_google_email"] == "ed@x.example"
