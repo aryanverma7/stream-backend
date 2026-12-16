@@ -17,7 +17,7 @@ from flats.sources import area_url, cached_page, ensure_area_url, log, slug, to_
 NAME = "housing"
 BROWSER = True
 BASE = "https://housing.com"
-DELAY = (4.0, 9.0)
+DELAY = (10.0, 25.0)  # one person reading a results page (task 122)
 _XHR = re.compile(r'<script type="application/json" id="hub-xhr">(.*?)</script>', re.S)
 _CITY = {"bangalore": "bengaluru", "gurgaon": "gurugram", "bombay": "mumbai"}
 _POSTER = {"Owner": "owner", "Agent": "agent", "Seller": "agent", "Builder": "builder"}

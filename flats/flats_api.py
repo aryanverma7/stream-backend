@@ -167,7 +167,7 @@ async def start(request):
             return web.json_response({"error": "A search is already running"}, status=409)
         jobs.pop(old)
     jid = uuid.uuid4().hex[:12]
-    job = jobs[jid] = {"status": "running", "progress": [], "result": None, "error": None, "user": name,
+    job = jobs[jid] = {"status": "running", "progress": [], "sources": {}, "result": None, "error": None, "user": name,
                        "admin": admin, "show_hidden": q.show_hidden}
     if not admin:
         started[name].append(clock())
@@ -178,7 +178,8 @@ async def start(request):
         spent, geo_spent = [0], [0]
         try:
             job["result"] = await search.run(q, job["progress"].append, name, limit, spent, shared=admin,
-                                             geocode_limit=geo_limit, geocode_spent=geo_spent)
+                                             geocode_limit=geo_limit, geocode_spent=geo_spent,
+                                             source_status=lambda n, **f: job["sources"].setdefault(n, {}).update(f))
             job["status"] = "done"
         except Exception as e:
             job.update(status="failed", error=f"{type(e).__name__}: {e}")

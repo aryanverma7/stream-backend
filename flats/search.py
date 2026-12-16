@@ -15,7 +15,7 @@ from core.logger import get_logger
 from flats import alerts, blocks, browser, commute, nearby, photos, society, store, usage
 from flats.models import Listing, Query, _is_num, in_india, km
 from flats import sources
-from flats.sources import Blocked, Http, acres99, housing, magicbricks, nobroker, squareyards
+from flats.sources import Blocked, Http, PageLimit, acres99, housing, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
 SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards,
@@ -302,8 +302,9 @@ def fetcher_for(source, http, page_browser):
 
 async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: int | None = None,
               spent: list[int] | None = None, shared: bool = True, geocode_limit: int | None = None,
-              geocode_spent: list[int] | None = None) -> dict:
-    """user: whose imported pages join the search (each person sees only their own). shared: False for
+              geocode_spent: list[int] | None = None, source_status=lambda name, **fields: None) -> dict:
+    """source_status(name, **fields): per-site progress for the page (state waiting|fetching|done|failed|skipped,
+    area, areas_done, areas_total, listings, error: a short reason, never a URL). user: whose imported pages join the search (each person sees only their own). shared: False for
     anyone but the admin: the search then writes nothing to flat_listings and only reads first_seen. route_limit lowers
     the per-search route budget; spent[0] counts the real route calls made (the caller's daily allowance).
     geocode_limit lowers the per-search reverse lookups the same way; geocode_spent[0] counts the real ones."""
@@ -381,45 +382,70 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
         areas = list(centers)
 
         async def one_source(name: str) -> list[Listing]:
-            got, fetched = [], False
+            got, fetched, failed = [], False, False
+            source_status(name, state="waiting", area=None, areas_done=0, areas_total=len(areas), listings=0,
+                          error=None)
             if (wait := blocks.wait(f"source:{name}")) is not None:  # refused lately: skipped until retry_after
                 errors[name] = f"blocked earlier, skipped; tried again in {wait // 60 + 1} min"
                 alerts.add(name, "cooldown", errors[name])
+                source_status(name, state="skipped", error=errors[name])
                 return got
             fetcher = fetcher_for(SOURCES[name], http, page_browser)
-            for a in areas:
+            on_browser = getattr(SOURCES[name], "BROWSER", False)
+            for i, a in enumerate(areas):
+                if i and hasattr(fetcher, "new_area"):  # a person pauses before the next area (browser.AREA_GAP)
+                    fetcher.new_area(name)
                 try:
                     progress(f"{name}: {a}")
+                    source_status(name, state="fetching", area=a)
                     got += await SOURCES[name].fetch(q, a, centers[a], fetcher)
                     fetched = True
+                    source_status(name, areas_done=i + 1, listings=len(got))
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
-                    until = blocks.refused(f"source:{name}")
+                    until = blocks.refused(f"source:{name}", **(
+                        {"first": blocks.BROWSER_FIRST, "cap": blocks.BROWSER_MAX} if on_browser else {}))
                     # retry mode already moved to another proxy once before this reached here
                     rotated = getattr(fetcher, "proxies", None) and getattr(fetcher, "mode", "") == "retry"
                     text = (f"{name} blocked by the site, backing off until "  # no URL: paths carry ids
                             f"{datetime.fromtimestamp(until).strftime('%H:%M')}")
                     alerts.add(name, "proxy_exhausted" if rotated else "blocked", text)
                     alerts.notify_blocked(name, text)
+                    source_status(name, state="failed", error="blocked by the site")
                     return got
+                except PageLimit as e:  # hourly budget spent: no alert, no backoff; what came back is kept
+                    errors[name] = str(e)
+                    source_status(name, state="skipped", error=errors[name])
+                    break
                 except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
                     errors[name] = str(e)
                     alerts.add(name, "browser_unavailable", str(e))
+                    source_status(name, state="failed", error="no browser on this machine")
                     return got
                 except aiohttp.ClientResponseError as e:
                     if e.status != 404:
                         errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
                         log.exception("flats: %s failed on %s", name, a)
                         alerts.add(name, "fetch_failed", f"{a}: {errors[f'{name}:{a}']}")
+                        failed = True
+                        source_status(name, areas_done=i + 1)
                         continue
                     # The site has no page for this area (small localities from OpenStreetMap often lack one):
                     # that is "nothing there", not a fault. Every area 404ing still ends as empty_result below.
                     log.info("flats: %s has no page for %s", name, a)
                     fetched = True
+                    source_status(name, areas_done=i + 1)
                 except Exception as e:  # one site breaking must not sink the others
                     log.exception("flats: %s failed on %s", name, a)
                     errors[f"{name}:{a}"] = f"{type(e).__name__}: {e}"
                     alerts.add(name, "fetch_failed", f"{a}: {errors[f'{name}:{a}']}")
+                    failed = True
+                    source_status(name, areas_done=i + 1)
+            else:  # every area tried (a PageLimit break has already said skipped)
+                if failed and not fetched:
+                    source_status(name, state="failed", area=None, error="every area failed to load")
+                else:
+                    source_status(name, state="done", area=None)
             if fetched:  # only a page that came back proves the site lets the hub in again
                 blocks.ok(f"source:{name}")
                 alerts.ok(name)

@@ -225,7 +225,14 @@ nobroker, squareyards. **Two fetchers (decision 2026-12-08, replaces the old "ne
 `camoufox` or `nodriver`; both are optional installs, never in `requirements.txt`, and the 2012 Mac Mini may not run one).
 Either way every page goes through `cached_page()` (the `flat_pages` check comes *before* any browser is launched),
 every source is paced with its own jittered delay, and a 403/406/429, a challenge page or an empty/unreadable page raises
-`Blocked`, which `search.run` turns into `blocks.refused("source:<name>")` (30 min doubling to 24 h) and skips that source.
+`Blocked`, which `search.run` turns into `blocks.refused("source:<name>")` (30 min doubling to 24 h; a `BROWSER` source
+6 h doubling to 48 h, `blocks.BROWSER_FIRST`/`BROWSER_MAX`) and skips that source. **Browser pacing (task 122)**: 99acres
+and Housing wait 10-25 s (`DELAY`) before every real page, plus `browser.AREA_GAP` (10-20 s) before the first real load
+of each area after the first (`search.run` calls `BrowserFetcher.new_area`); `flats_browser_pages_per_hour` (default 20,
+0 = those sources off) caps real page loads and area-URL lookups per source over every user and search
+(`browser.take_page`, table `flat_browser_loads`, rolling hour, checked before the wait; cache hits never count). Spent
+raises `PageLimit`: that source stops for the search with `errors[name]` "Hourly page limit for <site> reached; try again
+later (pages already fetched are still used)", no alert, no backoff.
 The hub never solves a captcha. Proxies (`flats_proxies`, a list or one rotating endpoint; `flats_proxy_mode` `sticky` per
 search or `retry` = a new one only after a block; the browser runs en-IN / Asia/Kolkata (camoufox `locale`,
 `new_page(locale, timezone_id)`; nodriver `--lang` and a CDP timezone override), but geoip and the locale never move
@@ -289,7 +296,11 @@ is configured. The owner posts the page to
 untested against a real page); rows go to `flat_imports (username, source, id)` and join that user's searches of that
 mode for 14 days. Searches are
 in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`) in two slots: the admin's and one shared by
-everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_hour`, commute only within the shared
+everyone else (409 while that slot's job runs). The poll answers `progress` (text lines, kept for older pages) and
+`sources` (every role): `{name: {state, area, areas_done, areas_total, listings, error}}`, filled through `search.run`'s
+`source_status(name, **fields)` callback; `state` is `waiting` (at the source's start), `fetching` (with `area`),
+`done`, `failed` (`error` "blocked by the site", "no browser on this machine" or "every area failed to load"; never a
+URL) or `skipped` (cooldown or `PageLimit`, `error` the same message as `errors[name]`). Non-admins: `flats_searches_per_hour`, commute only within the shared
 daily `flats_others_routes_per_day` (0 = refused) and locality lookups within the shared daily
 `flats_others_geocode_per_day` (default 40; 0 = no lookups, typed areas only; no lookups either when no area route is
 left), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`
@@ -333,7 +344,7 @@ keeps the whole cookie jar (`{"cookies": [[name, value, domain, path]], "phone"}
 403/406/429, a challenge page or an unreadable reply; errors carry a status and a path only. Parsers keep reveal ids in
 `Listing.site_ref` (stripped by `household.public` before any page sees a listing; imports never keep one, so only
 the hub's own scrape steers a reveal). `flats/blocks.py`: refusal backoff
-per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h, `ok()` resets,
+per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h (6 h to 48 h for a browser source), `ok()` resets,
 `clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (id AUTOINCREMENT, never reused; `personal=1` = an invisible mem of one made on
 a first mark; it becomes real on create, or merges into a household when the person accepts its invite),
 `flat_mem_members` (username PRIMARY KEY), `flat_mem_invites` (pending; counted against the size limit),

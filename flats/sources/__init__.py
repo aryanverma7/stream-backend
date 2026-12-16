@@ -28,6 +28,11 @@ class Blocked(Exception):
     """The site refused us (rate limit / bot wall). Stop this source for the run, never hammer."""
 
 
+class PageLimit(Exception):
+    """This browser source's hourly page budget is spent (flats_browser_pages_per_hour). Stops it for this search,
+    with no alert and no backoff: the site refused nothing."""
+
+
 class Http:
     """One aiohttp session. Every request waits first: these sites rate-limit hard, and
     MagicBricks answers a burst with "We'll be back soon!" for several minutes."""
@@ -220,7 +225,7 @@ area. Failure only logs (a wrong or missing URL falls back to the hub's guess) a
         url = await http.resolve(source, area, mode, city, names)
         if not area_url_ok(url, source) or link_mode(url) != mode or not any(url_names(url, p) for p in (area, *names)):
             raise LookupError("the site led somewhere that is not this area")
-    except Blocked:
+    except (Blocked, PageLimit):
         raise
     except Exception as e:
         _resolve_failed[key] = now

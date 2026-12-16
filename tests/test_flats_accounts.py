@@ -347,7 +347,7 @@ async def test_commute_for_others_needs_a_daily_allowance_and_spends_it(client, 
     calls, geo = [], []
 
     async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True, geocode_limit=None,
-                       geocode_spent=None):
+                       geocode_spent=None, source_status=None):
         calls.append(route_limit)
         geo.append(geocode_limit)
         if spent is not None:
