@@ -15,7 +15,7 @@ from core.logger import get_logger
 from flats import alerts, blocks, browser, commute, nearby, photos, society, store, usage
 from flats.models import Listing, Query, _is_num, in_india, km
 from flats import sources
-from flats.sources import Blocked, Http, acres99, housing, magicbricks, nobroker, squareyards
+from flats.sources import Blocked, Http, PageLimit,acres99, housing, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
 SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards,
@@ -387,14 +387,18 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 alerts.add(name, "cooldown", errors[name])
                 return got
             fetcher = fetcher_for(SOURCES[name], http, page_browser)
-            for a in areas:
+            on_browser = getattr(SOURCES[name], "BROWSER", False)
+            for i, a in enumerate(areas):
+                if i and hasattr(fetcher, "new_area"):  # a person pauses before the next area (browser.AREA_GAP)
+                    fetcher.new_area(name)
                 try:
                     progress(f"{name}: {a}")
                     got += await SOURCES[name].fetch(q, a, centers[a], fetcher)
                     fetched = True
                 except Blocked as e:
                     errors[name] = f"blocked, stopped for this search: {e}"
-                    until = blocks.refused(f"source:{name}")
+                    until = blocks.refused(f"source:{name}", **(
+                        {"first": blocks.BROWSER_FIRST, "cap": blocks.BROWSER_MAX} if on_browser else {}))
                     # retry mode already moved to another proxy once before this reached here
                     rotated = getattr(fetcher, "proxies", None) and getattr(fetcher, "mode", "") == "retry"
                     text = (f"{name} blocked by the site, backing off until "  # no URL: paths carry ids
@@ -402,6 +406,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     alerts.add(name, "proxy_exhausted" if rotated else "blocked", text)
                     alerts.notify_blocked(name, text)
                     return got
+                except PageLimit as e:  # hourly budget spent: no alert, no backoff; what came back is kept
+                    errors[name] = str(e)
+                    break
                 except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
                     errors[name] = str(e)
                     alerts.add(name, "browser_unavailable", str(e))

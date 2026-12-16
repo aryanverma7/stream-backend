@@ -29,9 +29,12 @@ import re
 import shutil
 from urllib.parse import unquote, urlsplit
 
+import time
+
+from core import db
 from core.config import config
 from core.logger import get_logger
-from flats.sources import Blocked
+from flats.sources import AREA_URL_HOSTS, Blocked, PageLimit
 
 log = get_logger("flats")
 MODES = ("off", "camoufox", "nodriver")
@@ -53,6 +56,39 @@ _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 PAGE_TIMEOUT = 90  # seconds, one page through the browser
 CLOSE_TIMEOUT = 10  # seconds, closing a browser
 RESOLVE_TIMEOUT = 150  # seconds, one area-URL lookup
+
+
+PAGES_PER_HOUR = 20  # flats_browser_pages_per_hour's default, per source
+AREA_GAP = (30.0, 60.0)  # seconds, extra before a source's first real load in each area after the first
+SITE_NAMES = {"acres99": "99acres", "housing": "Housing.com"}
+_SOURCE_OF_HOST = {h: s for s, h in AREA_URL_HOSTS.items()}
+_LOADS_DDL = ("CREATE TABLE IF NOT EXISTS flat_browser_loads (source TEXT NOT NULL, at REAL NOT NULL);"
+              "CREATE INDEX IF NOT EXISTS flat_browser_loads_source ON flat_browser_loads (source, at);")
+
+
+def pages_per_hour() -> int:
+    try:
+        return max(0, int(config.get("flats_browser_pages_per_hour", PAGES_PER_HOUR)))
+    except (TypeError, ValueError):
+        return PAGES_PER_HOUR
+
+
+def take_page(source: str, now: float | None = None) -> None:
+    """Count one real browser page load (or area-URL lookup) for `source`, over every user and search, in a table
+    so a restart does not reset it; raise PageLimit instead when the last hour's are spent."""
+    now = time.time() if now is None else now
+    limit = pages_per_hour()
+    db.ensure(_LOADS_DDL)
+    with db.transaction() as c:
+        c.execute("DELETE FROM flat_browser_loads WHERE at <= ?", (now - 3600,))
+        n = c.execute("SELECT COUNT(*) FROM flat_browser_loads WHERE source=?", (source,)).fetchone()[0]
+        if n < limit:
+            c.execute("INSERT INTO flat_browser_loads VALUES (?, ?)", (source, now))
+    site = SITE_NAMES.get(source, source)
+    if not limit:
+        raise PageLimit(f"{site} is off (flats_browser_pages_per_hour is 0)")
+    if n >= limit:
+        raise PageLimit(f"Hourly page limit for {site} reached; try again later (pages already fetched are still used)")
 
 
 class BrowserUnavailable(Exception):
@@ -320,6 +356,7 @@ class BrowserFetcher:
         self.sleep = sleep
         self.index = random.randrange(len(self.proxies)) if self.proxies else 0
         self.session = None
+        self.next_area: set[str] = set()  # sources whose next real load starts a new area (AREA_GAP first)
         # ponytail: one page, one lock: sources share the fetcher one page at a time. A page per fetch if
         # several browser sources ever need to run side by side.
         self.lock = asyncio.Lock()
@@ -391,8 +428,22 @@ class BrowserFetcher:
             raise RuntimeError(self._clean(e)) from None
         return with_xhr(check(status, body or "", url), xhr[0] if xhr else [])
 
-    async def get(self, url: str, delay: tuple[float, float] = (2.0, 4.0), headers: dict | None = None) -> str:
+    def new_area(self, source: str) -> None:
+        """search.run moves this source on to its next area: the next real load waits AREA_GAP more."""
+        self.next_area.add(source)
+
+    async def _pace(self, source: str | None, delay: tuple[float, float]) -> None:
+        """Before a real load: count it against the hourly budget (first, so a spent one waits for nothing), then
+        wait like a person would. Cache hits never get here."""
+        if source:
+            take_page(source)
         await self.sleep(random.uniform(*delay))
+        if source in self.next_area:
+            self.next_area.discard(source)
+            await self.sleep(random.uniform(*AREA_GAP))
+
+    async def get(self, url: str, delay: tuple[float, float] = (2.0, 4.0), headers: dict | None = None) -> str:
+        await self._pace(_SOURCE_OF_HOST.get(urlsplit(url).netloc), delay)
         async with self.lock:
             try:
                 return await self._once(url, headers)
@@ -409,7 +460,7 @@ class BrowserFetcher:
         """The site's own results URL for the area, found through its home-page search box (nodriver only)."""
         if not self.can_resolve:
             raise BrowserUnavailable("finding an area's URL needs flats_browser nodriver")
-        await self.sleep(random.uniform(*delay))
+        await self._pace(site, delay)
         async with self.lock:
             cm = None
             try:

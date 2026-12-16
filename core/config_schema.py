@@ -200,6 +200,7 @@ _ROWS = {
     "flats_others_routes_per_day": (_FF, "number", "Route requests per day for others", "Route requests everyone but you may spend on commute searches in one day, shared between them. 0 = only you can search by commute.", {"min": 0}),
     "flats_mem_max_members": (_FF, "number", "People per household", "Most people (owner included) in one flat-hunt household. Every member uses the owner's site sign-ins. At most 6.", {"min": 1, "max": 6}),
     "flats_browser": (_FF, "text", "Browser for blocked sites", "off: plain requests only. camoufox or nodriver: sources built for it (99acres and Housing.com) are fetched with that headless browser, which must be installed on this machine separately (it is not part of the normal install; if it is missing, searches run without it). Cached pages never start it.", {"choices": ["off", "camoufox", "nodriver"]}),
+    "flats_browser_pages_per_hour": (_FF, "number", "Browser pages per hour, per site", "Most pages (and area lookups) the browser may load from each of 99acres and Housing.com in an hour, over every search and person, so a search looks like one person browsing and the sites ban less. Pages already in the cache never count. Past it, that site stops for the search and the result says so. The default is 20. 0 turns those two sites off.", {"min": 0}),
     "flats_browser_headless": (_FF, "bool", "Hide the browser window", "Off (default): nodriver opens a visible Chrome window on the Mac Mini, which needs a logged-in desktop; Housing.com (406) and 99acres (403) refuse headless Chrome. On: Chrome runs without a window."),
     "flats_page_ttl_hours": (_FF, "number", "Keep fetched pages", "A search page fetched within this many hours is read from the hub's own copy instead of asking the site again.", {"unit": "hours", "min": 0, "max": 168}),
     "flats_proxies": (_FF, "secret", "Browser proxies", "Proxies for the browser, separated by commas or spaces, like http://user:pass@host:port; or one rotating endpoint. Pick an Indian exit with your proxy provider (most take the country in the user name); the browser speaks en-IN in Asia/Kolkata. Percent-encode the user and password (# as %23, / as %2F, ? as %3F, @ as %40, : as %3A); a proxy that does not read cleanly is skipped. Empty: no proxy. Only host:port is ever logged."),
@@ -310,6 +311,7 @@ _RULES = {
         "roulette_pistol_round_max_creds", "roulette_pistol_reserved_creds", "spotify_request_cost",
         "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds",
         "flats_others_routes_per_day", "flats_others_geocode_per_day", "flats_google_suggest_per_day", "flats_route_per_day",
+        "flats_browser_pages_per_hour",
         "google_free_routes_per_month", "google_free_places_per_month", "flats_area_route_cap",
         "flats_google_geocode_per_day", "google_free_geocode_per_month")},
     **{k: _INT1 for k in (
