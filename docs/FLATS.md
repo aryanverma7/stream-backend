@@ -296,7 +296,11 @@ is configured. The owner posts the page to
 untested against a real page); rows go to `flat_imports (username, source, id)` and join that user's searches of that
 mode for 14 days. Searches are
 in-memory jobs (`POST /api/flats/search` 202, poll `GET .../{id}`) in two slots: the admin's and one shared by
-everyone else (409 while that slot's job runs). Non-admins: `flats_searches_per_hour`, commute only within the shared
+everyone else (409 while that slot's job runs). The poll answers `progress` (text lines, kept for older pages) and
+`sources` (every role): `{name: {state, area, areas_done, areas_total, listings, error}}`, filled through `search.run`'s
+`source_status(name, **fields)` callback; `state` is `waiting` (at the source's start), `fetching` (with `area`),
+`done`, `failed` (`error` "blocked by the site", "no browser on this machine" or "every area failed to load"; never a
+URL) or `skipped` (cooldown or `PageLimit`, `error` the same message as `errors[name]`). Non-admins: `flats_searches_per_hour`, commute only within the shared
 daily `flats_others_routes_per_day` (0 = refused) and locality lookups within the shared daily
 `flats_others_geocode_per_day` (default 40; 0 = no lookups, typed areas only; no lookups either when no area route is
 left), imports `IMPORTS_PER_HOUR` (20) per hour and `store.IMPORTS_PER_USER`

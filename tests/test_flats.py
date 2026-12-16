@@ -348,8 +348,10 @@ def _cookie(user="aryan", role="admin"):
 async def test_search_job_lifecycle(client, monkeypatch):
     gate = asyncio.Event()
 
-    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True, **_):
+    async def fake_run(q, progress, user, route_limit=None, spent=None, shared=True, source_status=None, **_):
         progress("magicbricks: Baner")
+        source_status("magicbricks", state="fetching", area="Baner")
+        source_status("magicbricks", areas_done=1)
         await gate.wait()
         return {"listings": [], "errors": {}}
 
@@ -369,6 +371,7 @@ async def test_search_job_lifecycle(client, monkeypatch):
             break
         await asyncio.sleep(0.01)
     assert body["status"] == "done" and body["progress"] == ["magicbricks: Baner"]
+    assert body["sources"] == {"magicbricks": {"state": "fetching", "area": "Baner", "areas_done": 1}}
     assert body["result"] == {"listings": [], "errors": {}, "hidden_count": 0}
     opts = await (await client.get("/api/flats/options", headers=h)).json()
     assert "squareyards" in opts["scraped"] and "housing" in opts["imported"]
