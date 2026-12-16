@@ -88,6 +88,7 @@
   "gdrive_refresh_token": "",
   "gdrive_public_api_key": "",
   "editor_google_email": "",
+  "editor_google_signin": true,
   "editor_discord_user_id": "",
   "editor_quota_friday_reminder": true,
   "editor_quota_monday_summary": true,

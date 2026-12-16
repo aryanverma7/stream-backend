@@ -301,9 +301,10 @@ async def complete_attachment_upload(aid, author, file_id) -> dict:
 async def _credentials(role) -> dict:
     """
     The backend's drive.file token can read, share and delete every file this app made, backups
-    included, so only the admin's browser gets it. The editor's browser uses its own Google sign-in.
+    included, so only the admin's browser gets it. The editor's browser uses its own Google sign-in,
+    unless the owner turned `editor_google_signin` off (a stopgap: the editor then gets this token too).
     """
-    if role != "admin":
+    if role != "admin" and config.get("editor_google_signin", True) is not False:
         return {"auth": "own_google"}
     return {"auth": "backend", "access_token": await gdrive.access_token(),
             "expires_in": max(0, int(gdrive.token_expires_at() - time.time()))}

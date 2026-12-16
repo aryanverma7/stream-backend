@@ -229,7 +229,8 @@ async def me(request, me):
     view = {"username": me["username"], "role": me["role"],
             "brand_kit_url": f"https://drive.google.com/drive/folders/{kit}" if kit else None}
     if me["role"] == "editor":  # for the browser's own Google sign-in; a client id is public
-        view["google_client_id"] = config.get("gdrive_client_id", "")
+        if config.get("editor_google_signin", True) is not False:  # off: no client id, so no sign-in banner
+            view["google_client_id"] = config.get("gdrive_client_id", "")
         view["editor_google_email"] = config.get("editor_google_email", "")
     return _ok(view)
 
