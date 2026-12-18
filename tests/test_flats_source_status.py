@@ -85,3 +85,12 @@ async def test_page_limit_is_skipped_with_the_message(monkeypatch):
     _, st = await _run(monkeypatch, fetch)
     assert st["state"] == "skipped" and st["areas_done"] == 1 and st["listings"] == 1
     assert st["error"] == "Hourly page limit for Housing.com reached"
+
+
+@pytest.mark.asyncio
+async def test_pages_with_no_listings_are_done_with_a_message(monkeypatch):
+    async def fetch(q, area, center, http):
+        return []
+    _, st = await _run(monkeypatch, fetch)
+    assert st["state"] == "done" and st["error"] == (
+        "0 listings found; the site may have changed or the area name is unknown there")

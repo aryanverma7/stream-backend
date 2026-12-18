@@ -11,12 +11,13 @@ from urllib.parse import urlencode
 
 from flats.browser import BrowserFetcher, BrowserUnavailable
 from flats.models import Listing, Query
-from flats.sources import area_url, cached_page, ensure_area_url, iso_from_ms, slug, to_int
+from flats.sources import _city, area_url, cached_page, ensure_area_url, iso_from_ms, slug, to_int
 from flats.sources.squareyards import _text
 
 NAME = "acres99"
 BROWSER = True
 BASE = "https://www.99acres.com/"
+CITY_IDS = {"bangalore": "22"}  # 99acres' city= id; the real Horamavu URL carries city=22
 DELAY = (10.0, 15.0)  # one person reading a results page (task 122)
 _MARK = "__initialData__="
 _FURNISH = {"1": "furnished", "2": "unfurnished", "4": "semi"}
@@ -195,8 +196,11 @@ def search_url(q: Query, area: str, page: int) -> str:
         params["budget_max"] = q.price_max
     if page > 1:
         params["page"] = page
+    city = _city(q.city)  # 99acres says bangalore, never bengaluru
+    if city in CITY_IDS:
+        params["city"] = CITY_IDS[city]
     return area_url(NAME, q.city, area, params, q.mode) or \
-        f"{BASE}search/property/{kind}/{slug(area)}-{slug(q.city)}?" + urlencode(params)
+        f"{BASE}search/property/{kind}/{slug(area)}-{city}?" + urlencode(params)
 
 
 async def fetch(q: Query, area: str, center, http) -> list[Listing]:

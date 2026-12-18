@@ -584,6 +584,23 @@ async def test_ensure_area_url_refuses_a_wrong_host_area_or_mode_and_does_not_re
     assert area_url("acres99", "Bengaluru", "Horamavu Agara", {}, "rent") is None
 
 
+async def test_ensure_area_url_takes_99acres_real_urls_and_logs_the_failed_check(caplog):
+    from flats import sources
+    from flats.sources import area_url, ensure_area_url
+    for url in ("https://www.99acres.com/search/property/rent/horamavu-bangalore?city=22&locality=11328&preference=R&res_com=R",
+                "https://www.99acres.com/property-for-rent-in-horamavu-bangalore-ffid"):
+        sources._resolve_failed.clear()
+        await ensure_area_url(Resolver(url), "acres99", "Bengaluru", "Horamavu", "rent")
+        assert area_url("acres99", "Bengaluru", "Horamavu", {}, "rent").startswith(url.split("?")[0])
+        db.get().execute("DELETE FROM flat_area_urls")
+    sources._resolve_failed.clear()
+    caplog.set_level("INFO")
+    await ensure_area_url(Resolver("https://www.99acres.com/search/property/rent/whitefield-bangalore?city=22&locality=9"),
+                          "acres99", "Bengaluru", "Horamavu", "rent")
+    assert "url_names failed on /search/property/rent/whitefield-bangalore)" in caplog.text
+    assert "locality=9" not in caplog.text
+
+
 async def test_a_backend_that_cannot_look_up_launches_nothing(monkeypatch):
     fake = Fake()
     monkeypatch.setattr(browser.importlib.util, "find_spec", lambda name: object())  # pretend camoufox is installed

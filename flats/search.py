@@ -443,6 +443,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             else:  # every area tried (a PageLimit break has already said skipped)
                 if failed and not fetched:
                     source_status(name, state="failed", area=None, error="every area failed to load")
+                elif fetched and not got:
+                    errors[name] = "0 listings found; the site may have changed or the area name is unknown there"
+                    source_status(name, state="done", area=None, error=errors[name])
                 else:
                     source_status(name, state="done", area=None)
             if fetched:  # only a page that came back proves the site lets the hub in again

@@ -125,13 +125,17 @@ def check_area_urls(value) -> str | None:
 
 def link_mode(url: str) -> str | None:
     """rent / buy as a site link says it: 99acres preference=R|S first, else a /rent/ or /buy/ path segment
-    (99acres /search/property/rent/..., Housing /rent/... and /in/buy/...). None when the link does not say."""
+    (99acres /search/property/rent/..., Housing /rent/... and /in/buy/...), else -for-rent- / -for-sale- in the
+    path. None when the link does not say."""
     p = urlsplit(url.strip())
     pref = dict(parse_qsl(p.query)).get("preference", "").upper()
     if pref in ("R", "S"):
         return "rent" if pref == "R" else "buy"
     segs = set(p.path.lower().split("/"))
-    return "rent" if "rent" in segs else "buy" if "buy" in segs else None
+    if "rent" in segs or "buy" in segs:
+        return "rent" if "rent" in segs else "buy"
+    path = p.path.lower()  # 99acres' own /property-for-rent-in-horamavu-bangalore-ffid form
+    return "rent" if "-for-rent-" in path else "buy" if "-for-sale-" in path else None
 
 
 def _resolved_key(source: str, city: str, area: str, mode: str) -> str:
@@ -223,8 +227,12 @@ area. Failure only logs (a wrong or missing URL falls back to the hub's guess) a
         # other names only for a fetcher that can look up (a camoufox one cannot: no request for nothing)
         names = await area_names(area, city) if getattr(http, "can_resolve", False) else []
         url = await http.resolve(source, area, mode, city, names)
-        if not area_url_ok(url, source) or link_mode(url) != mode or not any(url_names(url, p) for p in (area, *names)):
-            raise LookupError("the site led somewhere that is not this area")
+        why = ("area_url_ok" if not area_url_ok(url, source) else
+               f"link_mode {link_mode(url)} != {mode}" if link_mode(url) != mode else
+               "url_names" if not any(url_names(url, p) for p in (area, *names)) else None)
+        if why:
+            path = urlsplit(url).path if isinstance(url, str) else repr(url)[:40]
+            raise LookupError(f"the site led somewhere that is not this area ({why} failed on {path})")
     except (Blocked, PageLimit):
         raise
     except Exception as e:

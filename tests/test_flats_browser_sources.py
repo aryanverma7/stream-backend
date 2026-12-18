@@ -39,10 +39,16 @@ def test_urls():
     assert housing.search_url(q, "K R Puram", 2).endswith("k-r-puram-gid/?page=2")
     assert acres99.search_url(q, "KR Puram", 3) == (
         "https://www.99acres.com/search/property/buy/kr-puram-bangalore?preference=S&res_com=R"
-        "&bedroom_num=2%2C3&budget_min=5000000&budget_max=20000000&page=3")
+        "&bedroom_num=2%2C3&budget_min=5000000&budget_max=20000000&page=3&city=22")
     r = Query(mode="rent", city="Pune", areas=["Baner"])
     assert housing.search_url(r, "Baner", 1) == "https://housing.com/in/rent/pune/baner-gid/"
     assert acres99.search_url(r, "Baner", 1).endswith("/rent/baner-pune?preference=R&res_com=R")
+
+
+def test_acres99_guess_says_bangalore_with_its_city_id():
+    q = Query(mode="rent", city="Bengaluru", areas=["Horamavu"], bhk=[2])
+    assert acres99.search_url(q, "Horamavu", 1) == (
+        "https://www.99acres.com/search/property/rent/horamavu-bangalore?preference=R&res_com=R&bedroom_num=2&city=22")
 
 
 ACRES_HA = ("https://www.99acres.com/search/property/rent/horamavu-agara-bangalore"
