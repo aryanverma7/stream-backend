@@ -342,9 +342,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
             key = commute.route_keys().get("google")
             cands, area_spent = [], [0]
             if key:
-                # no per-search cap of its own: the daily cap and spend limit (usage.blocked) bound it, and a
-                # non-admin's shared daily allowance
-                area_cap = math.inf if route_limit is None else route_limit
+                # no per-search cap for the admin: the daily cap and spend limit (usage.blocked) bound it; a
+                # non-admin gets half their allowance here, so at least half is left for routing the flats
+                area_cap = math.inf if route_limit is None else route_limit // 2
                 area_router = commute.Router(http, key, q.commute["travel_mode"], area_cap, day, "google",
                                              area_spent)
                 # no routes to spend: lookups would only cost money for points that are never routed
@@ -362,7 +362,8 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     errors["commute_areas"] = ("Google refused the locality lookup: enable the Geocoding API "
                                                "for the Google key in Settings")
                 elif area_router.stopped:
-                    why = ("daily route allowance used up" if area_router.stopped == "budget"
+                    why = ("half the daily route allowance used on localities (the rest is kept for flats)"
+                           if area_router.stopped == "budget"
                            else commute.why_stopped(area_router))
                     errors["commute_areas"] = f"{why}; fewer localities searched"
                 if route_limit is not None:

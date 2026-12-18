@@ -77,7 +77,7 @@ class Router:
     calls (`spent` is shared between the providers of a search), 4 at a time, paced 10/s;
     a second 429 in a row or a refused key stops it for the rest of the search."""
 
-    def __init__(self, http, key: str, mode: str, budget: int, day: date, provider: str = "google",
+    def __init__(self, http, key: str, mode: str, budget: int | float, day: date, provider: str = "google",
                  spent: list[int] | None = None):
         self.http, self.key, self.mode, self.budget, self.day = http, key, mode, budget, day
         self.provider, self.spent = provider, spent if spent is not None else [0]

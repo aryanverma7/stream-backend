@@ -324,8 +324,8 @@ error, non-200) is dropped, uncached; a 401/403 stops every later lookup and set
 Geocoding API for the key) until 30 are kept; each routed point -> office in the login slot (09:30); score
 `max(t1, t2) + 0.5 * |t1 - t2|`; the best 4 refined with a 1 km grid around them (same rules); the best 12 distinct names returned
 as `[name, lat, lon, t1, t2]`. Its `Router` has no per-search cap (task 132; bounded by `flats_route_per_day` and the monthly spend
-limit via `usage.blocked`, and for a non-admin by their daily allowance, `route_limit`, whose stop reads "daily route
-allowance used up"), separate from `flats_route_budget` for flats; both add their real calls to the caller's `spent` once
+limit via `usage.blocked`; a non-admin gets half their daily allowance, `route_limit // 2`, so the rest is left for
+the flats, and that stop reads "half the daily route allowance used on localities"), separate from `flats_route_budget` for flats; both add their real calls to the caller's `spent` once
 (a non-admin's flat budget is what remains of the allowance). A route stop sets `errors["commute_areas"]` and
 ends the lookups too (no more points are named, no refine pass), since an unrouted point is never used.
 No Google key: no localities ("no Google key in Settings; add areas by hand" when no area was typed). One `Router` (provider

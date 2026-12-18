@@ -663,7 +663,8 @@ async def test_commute_search_with_no_areas_and_no_localities_says_so(monkeypatc
 @pytest.mark.parametrize("what, says", [
     ("denied", "Google refused the locality lookup: enable the Geocoding API for the Google key in Settings"),
     ("daily", "daily route limit reached (Flat finder settings); fewer localities searched"),
-    ("budget", "daily route allowance used up; fewer localities searched")])
+    ("budget", "half the daily route allowance used on localities (the rest is kept for flats); "
+               "fewer localities searched")])
 async def test_area_search_problems_land_in_commute_areas(monkeypatch, what, says):
     from types import SimpleNamespace
 
@@ -703,7 +704,7 @@ async def test_area_search_problems_land_in_commute_areas(monkeypatch, what, say
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("geocode_limit, route_limit, limit, budget", [
-    (None, None, 40, math.inf), (5, None, 5, math.inf), (5, 0, 0, 0), (None, 7, 40, 7)])
+    (None, None, 40, math.inf), (5, None, 5, math.inf), (5, 0, 0, 0), (None, 1, 0, 0), (None, 7, 40, 3)])
 async def test_lookups_follow_the_callers_allowance(monkeypatch, geocode_limit, route_limit, limit, budget):
     from core.config import config
     monkeypatch.setattr(config, "_data", {"google_routes_api_key": "k"})
@@ -720,6 +721,39 @@ async def test_lookups_follow_the_callers_allowance(monkeypatch, geocode_limit, 
     used = [0]
     await search.run(q, route_limit=route_limit, geocode_limit=geocode_limit, geocode_spent=used)
     assert seen == {"limit": limit, "budget": budget} and used == [3]
+
+
+@pytest.mark.asyncio
+async def test_a_non_admins_locality_search_leaves_routes_for_the_flats(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.config import config
+    monkeypatch.setattr(config, "_data", {"google_routes_api_key": "k", "flats_route_budget": 150})
+    seen = {}
+
+    async def cands(o1, o2, max_min, router, namer):
+        seen["area_budget"], router.spent[0], router.stopped = router.budget, router.budget, "budget"
+        return [["Halfway", 12.95, 77.65, 30, 30]]
+
+    async def route_all(routers, kept, offices, c, errors):
+        seen["flat_budget"] = routers[0].budget
+        routers[0].spent[0] += routers[0].budget
+        return []
+
+    async def fetch(q, area, center, http):
+        return [L(source="nobroker", id="a", lat=12.95, lon=77.65, price=20000)]
+    monkeypatch.setattr(commute, "candidate_areas", cands)
+    monkeypatch.setattr(commute, "route_all", route_all)
+    monkeypatch.setattr(search, "SOURCES", {"nobroker": SimpleNamespace(fetch=fetch)})
+    monkeypatch.setattr(search.nearby, "annotate", lambda *a: asyncio.sleep(0))
+    store.geocode_put("embassy, bengaluru", (12.95, 77.60))
+    store.geocode_put("manyata, bengaluru", (12.95, 77.70))
+    q = Query(mode="rent", city="Bengaluru", areas=[], sources=["nobroker"], society="any",
+              commute={"offices": [{"label": "Me", "address": "Embassy"}, {"label": "Her", "address": "Manyata"}]})
+    spent = [0]
+    await search.run(q, route_limit=7, spent=spent)
+    # localities stop at half the allowance (3); the flats still get the other 4
+    assert seen == {"area_budget": 3, "flat_budget": 4} and spent == [7]
 
 
 def test_position_outside_india_is_dropped_and_a_pole_gives_no_cells():
