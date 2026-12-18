@@ -1296,11 +1296,11 @@ class TestHandleChatCommand:
         assert f"{len(roulette.WEAPONS)} weapons available" in announcement
 
     @pytest.mark.asyncio
-    async def test_help_command_replies_with_trigger_command_and_full_weapon_list(self, monkeypatch):
+    async def test_help_roulette_replies_with_trigger_command_and_full_weapon_list(self, monkeypatch):
         mock_send = AsyncMock(return_value=True)
         monkeypatch.setattr(roulette.streamerbot, "send_chat_message", mock_send)
 
-        await roulette.handle_chat_command(self.make_chat_event("someviewer", "!help"))
+        await roulette.handle_chat_command(self.make_chat_event("someviewer", "!help roulette"))
 
         reply = mock_send.await_args[0][0]
         assert "!roulette" in reply
@@ -1354,7 +1354,7 @@ class TestHandleChatCommand:
         monkeypatch.setattr(roulette.streamerbot, "send_chat_message", mock_send)
         monkeypatch.setattr(config, "_data", {"roulette_trigger_cost": 750})
 
-        await roulette.handle_chat_command(self.make_chat_event("someviewer", "!help"))
+        await roulette.handle_chat_command(self.make_chat_event("someviewer", "!help roulette"))
 
         assert "750" in mock_send.await_args[0][0]
 
@@ -2093,7 +2093,10 @@ class TestHelpCommand:
         as a trigger and charged whoever asked for help. The echo guard in
         streamerbot_client is the real fix; this is the second lock.
         """
-        assert not roulette._help_message().startswith("!")
+        from stream import commands
+
+        assert not commands.help_reply("!help").startswith("!")
+        assert not commands.help_reply("!help roulette").startswith("!")
 
 
 class TestCrossPlatformAnnouncements:
