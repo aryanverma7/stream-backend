@@ -290,9 +290,9 @@ async def test_a_404_for_one_area_is_quiet_but_every_area_missing_is_empty_resul
     monkeypatch.setattr(search.nearby, "annotate", nothing)
     q = search.Query(mode="rent", city="Pune", areas=["Baner", "Kothrud"], sources=["squareyards"], society="any")
     r = await search.run(q, user="aryan")
-    # the 404 itself is quiet; only the every-area-empty message is shown
+    # a 404 adds no error row of its own; the one row is the every-area-empty message
     assert {k: v for k, v in r["errors"].items() if k.startswith("squareyards")} == {
-        "squareyards": "0 listings found; the site may have changed or the area name is unknown there"}
+        "squareyards": "0 listings found for these areas and filters"}
     assert {(a["source"], a["kind"]) for a in alerts.recent()} == {("squareyards", "empty_result")}
 
 

@@ -444,7 +444,7 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 if failed and not fetched:
                     source_status(name, state="failed", area=None, error="every area failed to load")
                 elif fetched and not got:
-                    errors[name] = "0 listings found; the site may have changed or the area name is unknown there"
+                    errors[name] = "0 listings found for these areas and filters"
                     source_status(name, state="done", area=None, error=errors[name])
                 else:
                     source_status(name, state="done", area=None)

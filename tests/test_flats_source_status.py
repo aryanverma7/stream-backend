@@ -93,4 +93,4 @@ async def test_pages_with_no_listings_are_done_with_a_message(monkeypatch):
         return []
     _, st = await _run(monkeypatch, fetch)
     assert st["state"] == "done" and st["error"] == (
-        "0 listings found; the site may have changed or the area name is unknown there")
+        "0 listings found for these areas and filters")
