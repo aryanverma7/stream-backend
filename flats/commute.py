@@ -36,7 +36,6 @@ REFINE = 4  # best coarse points refined with the fine grid
 CANDIDATES = 12
 LOCALITY_KM = 1.5  # a grid point needs a known locality this close
 GEOCODE_MAX = 40  # reverse lookups per search
-AREA_ROUTE_CAP = 40  # routes per search for finding localities (config flats_area_route_cap)
 GEOCODE_URL = "https://geocode.googleapis.com/v4/geocode/location/"
 LOCALITY_TYPES = {"sublocality", "sublocality_level_1", "sublocality_level_2", "neighborhood", "locality"}
 
@@ -78,7 +77,7 @@ class Router:
     calls (`spent` is shared between the providers of a search), 4 at a time, paced 10/s;
     a second 429 in a row or a refused key stops it for the rest of the search."""
 
-    def __init__(self, http, key: str, mode: str, budget: int, day: date, provider: str = "google",
+    def __init__(self, http, key: str, mode: str, budget: int | float, day: date, provider: str = "google",
                  spent: list[int] | None = None):
         self.http, self.key, self.mode, self.budget, self.day = http, key, mode, budget, day
         self.provider, self.spent = provider, spent if spent is not None else [0]

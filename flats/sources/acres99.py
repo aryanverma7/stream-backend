@@ -17,7 +17,7 @@ from flats.sources.squareyards import _text
 NAME = "acres99"
 BROWSER = True
 BASE = "https://www.99acres.com/"
-DELAY = (10.0, 25.0)  # one person reading a results page (task 122)
+DELAY = (10.0, 15.0)  # one person reading a results page (task 122)
 _MARK = "__initialData__="
 _FURNISH = {"1": "furnished", "2": "unfurnished", "4": "semi"}
 _TYPE = {"Residential Apartment": "apartment", "Independent/Builder Floor": "builder_floor",
