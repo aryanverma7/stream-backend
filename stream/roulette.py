@@ -27,7 +27,7 @@ buy for the next round, per the actual confirmed mechanic:
 Chat commands, via the existing streamerbot.on_event() listener pattern:
   !roulette          - trigger a new session
   !<weapon>          - vote for a weapon during an active session (e.g. !vandal)
-  !help / !commands  - lists the above, since neither Twitch nor YouTube chat
+  !help / !commands  - (stream/commands.py) lists the above, since neither Twitch nor YouTube chat
                         offers autocomplete for a custom command regardless of
                         what parses it - a viewer has no way to discover
                         !roulette or the weapon names except being told
@@ -1202,7 +1202,9 @@ async def handle_chat_command(event: dict):
         # Answered regardless of whether a session is active - this is
         # the one command a viewer needs to be able to reach at any time,
         # since it's the only way they find out !roulette exists at all.
-        await _reply_in_chat(platform, _help_message())
+        from stream import commands
+
+        await _reply_in_chat(platform, commands.help_reply(text, platform))
     elif no_wallet_reply(platform, command):
         # Nobody here can vote, so an unknown word is not a mistaken vote. Cloudbot answers
         # !points on the other platforms; here nothing would.
@@ -1272,52 +1274,6 @@ def _handle_agent_command(username: str, text: str, platform: str = "twitch") ->
             f"so abilities stay estimated at {ability_reserve_creds()} creds"
         )
     return f"@{username} Agent set to {stored} - reserving {cost} creds for abilities each round"
-
-
-def _help_message() -> str:
-    """
-    Answers !help / !commands. Lists the exact same weapon spelling
-    !<weapon> checks against, since a viewer guessing at a name (!ares vs
-    !aries) is the other half of the discoverability problem - telling
-    them !roulette exists doesn't help if they still can't spell the gun.
-    """
-    cost = config.get("roulette_trigger_cost", DEFAULT_TRIGGER_COST)
-    weapons = ", ".join(WEAPONS)
-    # Song requests are a separate module and this is the only place a
-    # viewer finds out a command exists, so the line is built here rather
-    # than leaving the feature undiscoverable. Imported inside the
-    # function: roulette must not depend on spotify at module level, since
-    # spotify imports points and points has no business pulling in the
-    # roulette's import graph.
-    from stream import spotify
-
-    songs = ""
-    if spotify.is_configured() and spotify.requests_enabled():
-        songs = f" !song <name or link> ({spotify.request_cost()} points) queues a track; !queue shows what's next."
-
-    # Same treatment as songs: only advertised when it can actually
-    # answer, since a listed command that replies "not set up" is worse
-    # than one nobody knew about.
-    from stream import valorant_rank
-
-    rank = " !rank for my current rank." if valorant_rank.is_configured() else ""
-    from stream import bets, dares
-
-    games = ""
-    if bets.enabled():
-        games += " !bet shows the open bet; !bet <option> <amount> joins it; !bet open <preset> <option> <amount> starts one."
-    if dares.enabled():
-        games += f" !dare <what> ({dares.cost()} points) dares me - refunded if I decline."
-    # Deliberately does NOT start with "!". Chat replies come back down
-    # the subscription as ordinary chat events, and this one used to open
-    # with "!roulette", so the bot answered its own !help by parsing it as
-    # a !roulette trigger. streamerbot_client drops echoes of our own
-    # messages now, which is the real fix; this is the second lock on the
-    # same door, and it costs one word.
-    return (
-        f"Commands: !roulette ({cost} points) opens a vote for next round's forced buy - "
-        f"vote with !<weapon> while it's open.{songs}{rank}{games} Weapons: {weapons}."
-    )
 
 
 def _roulette_open_announcement() -> str:

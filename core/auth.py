@@ -320,6 +320,7 @@ OPEN_PATHS = (
     "/privacy", "/terms",  # Google's OAuth consent screen links these; they must open logged out
     "/prep", "/api/prep",  # the prep page is public and read-only for visitors; prep_api.put_state is admin only
     "/s",          # a share link's guest page; its token is in the URL fragment, never sent here
+    "/api/commands",  # the chat command list for the OBS screens: names and descriptions only
     "/api/desk",   # the desk panel's bet/dare buttons: X-Desk-Key checked in minigames_api, same reason as /desk
     "/desk",       # the iPad desk panel: Safari 10 cannot do the GitHub login; it shows public chat and PC temperatures
     "/api/share",  # the guest API: the token in the JSON body is checked in the handlers
