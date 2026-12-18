@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import re
 from datetime import datetime
 from urllib.parse import quote, urlencode
@@ -277,13 +278,6 @@ def route_budget() -> int:
         return 150
 
 
-def area_route_cap() -> int:
-    try:
-        return max(0, int(config.get("flats_area_route_cap", commute.AREA_ROUTE_CAP)))
-    except (TypeError, ValueError):
-        return commute.AREA_ROUTE_CAP
-
-
 def browser_fetcher():
     """One BrowserFetcher per search while flats_browser is on (it launches nothing until a page misses the
     cache), else an empty context. A browser that is not installed means a search without it, not a failed one."""
@@ -343,12 +337,14 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 offices.append({"label": o["label"], "lat": hit[0], "lon": hit[1]})
             o1, o2 = [(o["lat"], o["lon"]) for o in offices]
             progress("localities between the offices")
-            day = commute.next_wednesday(datetime.now(commute.IST))  # areas and flats each have their own route cap
+            day = commute.next_wednesday(datetime.now(commute.IST))
             budget = route_budget() if route_limit is None else min(route_budget(), route_limit)
             key = commute.route_keys().get("google")
             cands, area_spent = [], [0]
             if key:
-                area_cap = area_route_cap() if route_limit is None else min(area_route_cap(), route_limit)
+                # no per-search cap of its own: the daily cap and spend limit (usage.blocked) bound it, and a
+                # non-admin's shared daily allowance
+                area_cap = math.inf if route_limit is None else route_limit
                 area_router = commute.Router(http, key, q.commute["travel_mode"], area_cap, day, "google",
                                              area_spent)
                 # no routes to spend: lookups would only cost money for points that are never routed
@@ -366,7 +362,9 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     errors["commute_areas"] = ("Google refused the locality lookup: enable the Geocoding API "
                                                "for the Google key in Settings")
                 elif area_router.stopped:
-                    errors["commute_areas"] = f"{commute.why_stopped(area_router)}; fewer localities searched"
+                    why = ("daily route allowance used up" if area_router.stopped == "budget"
+                           else commute.why_stopped(area_router))
+                    errors["commute_areas"] = f"{why}; fewer localities searched"
                 if route_limit is not None:
                     budget = max(0, min(budget, route_limit - area_spent[0]))
             mine = {a.casefold() for a in centers}

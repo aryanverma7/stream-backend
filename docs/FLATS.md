@@ -106,8 +106,8 @@ an API key restricted to the Routes API and the Geocoding API, and paste it into
 Settings > Flat finder > Google Routes API key.
 
 One flat costs 8 requests; flats in one society share them, and every answer is
-remembered for 7 days (traffic changes). Finding the localities costs at most 40 more route
-requests (Settings > Flat finder > Route requests per search for localities) and at most 40
+remembered for 7 days (traffic changes). Finding the localities costs more route requests
+(no per-search limit: the daily route limit and the monthly spend limit apply) and at most 40
 locality lookups (their own daily limit, Locality lookups per day, default 150). One search makes at most 1,200 (Settings >
 Flat finder > Route requests per search); past that, or if Google says the day's limit is
 used up, the remaining flats are left out and the result says how many.
@@ -323,8 +323,9 @@ requests per search, name cached 30 days in `flat_places` as `rev|<point>`, "" =
 error, non-200) is dropped, uncached; a 401/403 stops every later lookup and sets `errors["commute_areas"]` = enable the
 Geocoding API for the key) until 30 are kept; each routed point -> office in the login slot (09:30); score
 `max(t1, t2) + 0.5 * |t1 - t2|`; the best 4 refined with a 1 km grid around them (same rules); the best 12 distinct names returned
-as `[name, lat, lon, t1, t2]`. Its `Router` has its own cap `flats_area_route_cap` (default 40, lowered to a non-admin's
-daily allowance), separate from `flats_route_budget` for flats; both add their real calls to the caller's `spent` once
+as `[name, lat, lon, t1, t2]`. Its `Router` has no per-search cap (task 132; bounded by `flats_route_per_day` and the monthly spend
+limit via `usage.blocked`, and for a non-admin by their daily allowance, `route_limit`, whose stop reads "daily route
+allowance used up"), separate from `flats_route_budget` for flats; both add their real calls to the caller's `spent` once
 (a non-admin's flat budget is what remains of the allowance). A route stop sets `errors["commute_areas"]` and
 ends the lookups too (no more points are named, no refine pass), since an unrouted point is never used.
 No Google key: no localities ("no Google key in Settings; add areas by hand" when no area was typed). One `Router` (provider

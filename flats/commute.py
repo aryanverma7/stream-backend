@@ -36,7 +36,6 @@ REFINE = 4  # best coarse points refined with the fine grid
 CANDIDATES = 12
 LOCALITY_KM = 1.5  # a grid point needs a known locality this close
 GEOCODE_MAX = 40  # reverse lookups per search
-AREA_ROUTE_CAP = 40  # routes per search for finding localities (config flats_area_route_cap)
 GEOCODE_URL = "https://geocode.googleapis.com/v4/geocode/location/"
 LOCALITY_TYPES = {"sublocality", "sublocality_level_1", "sublocality_level_2", "neighborhood", "locality"}
 

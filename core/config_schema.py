@@ -192,7 +192,6 @@ _ROWS = {
     "google_price_places_per_1000_inr": (_FF, "number", "Type-ahead price per 1000 (Rs)", "Rupees per 1000 Places Autocomplete requests past the free allowance, for the spend estimate; check Google's pricing page.", {"min": 0}),
     "google_free_routes_per_month": (_FF, "number", "Free route requests per month", "Route requests per month Google does not charge for, for the spend estimate; check Google's pricing page.", {"min": 0}),
     "google_free_places_per_month": (_FF, "number", "Free type-ahead requests per month", "Places Autocomplete requests per month Google does not charge for, for the spend estimate; check Google's pricing page.", {"min": 0}),
-    "flats_area_route_cap": (_FF, "number", "Route requests per search for localities", "Most route requests one commute search may make while finding the localities between the two offices, separate from the per-search route requests for flats. The default is 40. 0 = no locality is timed.", {"min": 0}),
     "flats_google_geocode_per_day": (_FF, "number", "Locality lookups per day", "Most Google reverse-geocode requests (naming the places between the two offices) all commute searches together may make in one day (local time); each one is billed, and one search makes at most 40. Needs the Geocoding API enabled on the Google key. The default is 150. 0 turns them off.", {"min": 0}),
     "google_price_geocode_per_1000_inr": (_FF, "number", "Locality lookup price per 1000 (Rs)", "Rupees per 1000 Geocoding requests past the free allowance, for the spend estimate; check Google's pricing page.", {"min": 0}),
     "google_free_geocode_per_month": (_FF, "number", "Free locality lookups per month", "Geocoding requests per month Google does not charge for, for the spend estimate; check Google's pricing page.", {"min": 0}),
@@ -313,7 +312,7 @@ _RULES = {
         "follower_goal_target", "bet_viewer_open_cooldown_seconds", "dare_cooldown_seconds",
         "flats_others_routes_per_day", "flats_others_geocode_per_day", "flats_google_suggest_per_day", "flats_route_per_day",
         "flats_browser_pages_per_hour",
-        "google_free_routes_per_month", "google_free_places_per_month", "flats_area_route_cap",
+        "google_free_routes_per_month", "google_free_places_per_month",
         "flats_google_geocode_per_day", "google_free_geocode_per_month")},
     **{k: _INT1 for k in (
         "roulette_trigger_cost", "ocr_workers", "spotify_max_track_seconds", "spotify_queue_preview_count",
