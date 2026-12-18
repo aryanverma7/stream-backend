@@ -78,4 +78,5 @@ async def list_commands(request: web.Request) -> web.Response:
     if _cache[0] is None or now >= _cache[1]:
         game = current_game()
         _cache[:] = [{"game": game, "commands": available(game)}, now + CACHE_SECONDS]
-    return web.json_response(_cache[0])
+    # OBS loads the screens as local files (origin "null"); the list is public, so any origin may read it.
+    return web.json_response(_cache[0], headers={"Access-Control-Allow-Origin": "*"})

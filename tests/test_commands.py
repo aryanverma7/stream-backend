@@ -78,6 +78,7 @@ async def test_api_commands_is_public_and_cached(monkeypatch):
     try:
         resp = await client.get("/api/commands")  # no session
         assert resp.status == 200
+        assert resp.headers["Access-Control-Allow-Origin"] == "*"  # OBS screens load as local files
         body = await resp.json()
         assert body["game"] == "valorant"
         assert [c["cmd"] for c in body["commands"]][-2:] == ["roulette", "points"]
