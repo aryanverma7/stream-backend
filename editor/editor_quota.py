@@ -319,10 +319,11 @@ def _week(w: str, edits: list, formats: list, defaults: list, leave_days=frozens
     segs: dict = {}
     by_day: dict = {}
     minutes = 0.0
-    leave = 0
+    leave_dates = []
     for i in range(7):
         day = (monday + timedelta(days=i)).isoformat()
-        leave += day in leave_days
+        if day in leave_days:
+            leave_dates.append(day)
         key, f = _applies(day, formats, defaults)
         seg = segs.setdefault(key, {**f, "days": 0, "items": [dict(it, done=0) for it in f["items"]]})
         seg["days"] += 1
@@ -338,12 +339,13 @@ def _week(w: str, edits: list, formats: list, defaults: list, leave_days=frozens
             seg["items"][i]["done"] += 1
             done_minutes += seg["items"][i]["minutes"]
     segments = list(segs.values())
+    leave = len(leave_dates)
     scale = (7 - leave) / 7
     for seg in segments:
         for it in seg["items"]:
             it["target"] = round(it["count"] * seg["days"] / 7 * scale)
     out = {"segments": segments, "target_minutes": round(minutes / 7 * scale, 1),
-           "done_minutes": round(done_minutes, 1), "leave_days": leave}
+           "done_minutes": round(done_minutes, 1), "leave_days": leave, "leave_dates": leave_dates}
     if len(segments) == 1 and not leave:
         out["met"] = all(it["done"] >= it["target"] for it in segments[0]["items"])
     else:
