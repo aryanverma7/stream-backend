@@ -673,7 +673,8 @@ async def test_a_housing_guess_with_no_listings_says_so_and_an_owner_link_does_n
     monkeypatch.setattr(housing, "ensure_area_url", nothing)
     q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
     f = fetcher(Fake())
-    with pytest.raises(NoAreaPage, match="Housing has no page for Ramamurthy Nagar; add its link in Settings"):
+    with pytest.raises(NoAreaPage, match=r"Housing found nothing for Ramamurthy Nagar \(no page there, or no listings\); "
+                       r"if Housing has this area, add its link in Settings > Flat finder area links"):
         await housing.fetch(q, "Ramamurthy Nagar", None, f)
     monkeypatch.setattr(config, "_data", {"flats_area_urls": {"bangalore|ramamurthy-nagar": {
         "housing": "https://housing.com/rent/flats-for-rent-in-ramamurthy-nagar-bengaluru-P1"}}})

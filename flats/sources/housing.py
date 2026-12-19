@@ -217,7 +217,8 @@ async def fetch(q: Query, area: str, center, http) -> list[Listing]:
         got = await cached_page(http, url, _parse_page(url, q.mode), DELAY)
         if not got:  # no wall and no listings: the area is done
             if page == 1 and area_url(NAME, q.city, area, {}, q.mode) is None:  # the guess: Housing has no such page
-                raise NoAreaPage(f"Housing has no page for {area}; add its link in Settings > Flat finder area links")
+                raise NoAreaPage(f"Housing found nothing for {area} (no page there, or no listings); "
+                                 "if Housing has this area, add its link in Settings > Flat finder area links")
             break
         out += got
     return out

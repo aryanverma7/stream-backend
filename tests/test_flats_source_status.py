@@ -111,3 +111,18 @@ async def test_no_area_page_is_named_per_area_not_a_silent_zero(monkeypatch):
         raise NoAreaPage(f"no page for {area}")
     _, st = await _run(monkeypatch, none)
     assert st["state"] == "done" and st["error"] == "no page for Baner; no page for Aundh"
+
+
+@pytest.mark.asyncio
+async def test_every_area_without_a_page_is_done_and_clears_the_backoff(monkeypatch):
+    from flats.sources import NoAreaPage
+    oks = []
+    real_ok = blocks.ok
+    monkeypatch.setattr(blocks, "ok", lambda key: (oks.append(key), real_ok(key)))
+
+    async def none(q, area, center, http):
+        raise NoAreaPage(f"Housing found nothing for {area}")
+    _, st = await _run(monkeypatch, none)
+    assert st["state"] == "done" and st["areas_done"] == 2
+    assert st["error"] == "Housing found nothing for Baner; Housing found nothing for Aundh"
+    assert oks == ["source:nobroker"]  # the pages did load
