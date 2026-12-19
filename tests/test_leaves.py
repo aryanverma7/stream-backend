@@ -86,6 +86,15 @@ def test_a_week_with_leave_is_judged_by_scaled_minutes():
     assert "about 1.4 minutes to go" in eq.friday_text({**wk, "done_minutes": 20}, 2)
 
 
+def test_week_lists_its_live_leave_dates():
+    eq.start_week(MON)
+    leaves.take("sick", "2026-11-19", None, "", "cutguy", MON)
+    gone, = leaves.take("exam", "2026-11-20", None, "", "cutguy", MON)
+    leaves.cancel(gone["id"], "cutguy", MON)
+    wk = eq.summary(MON + 7 * D)["weeks"][1]
+    assert wk["leave_dates"] == ["2026-11-19"] and wk["leave_days"] == 1
+
+
 @pytest.mark.asyncio
 async def test_routes(monkeypatch):
     monkeypatch.setattr(leaves.time, "time", lambda: MON)
