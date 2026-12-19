@@ -667,6 +667,9 @@ def test_the_city_and_area_are_whole_words():
     # a text starting with the area beats one naming it later, even one with the city as well
     assert match_suggestion(["Dr Ambedkar Nagar, Ramamurthy Nagar, Bengaluru", "Ramamurthy Nagar Main Road"],
                             "Ramamurthy Nagar", "Bengaluru") == 1
+    # but not one in another city
+    assert match_suggestion(["Ramamurthy Nagar, Chennai", "Dr Ambedkar Nagar, Ramamurthy Nagar, Bengaluru"],
+                            "Ramamurthy Nagar", "Bengaluru") == 1
 
 
 def test_housing_rent_url_is_the_buy_gid_page_moved_to_rent():

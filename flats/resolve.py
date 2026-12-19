@@ -147,14 +147,16 @@ def match_suggestion(texts: list[str], area: str, city: str = "") -> int | None:
     it loosely (loose_same, the whole text or one comma part; with a city given, only where the city shows, so a
     same-sounding place elsewhere is passed over and the next query still runs). Best first: the area is the whole
     first part of the text and the city shows, then the city shows, then the area is the whole first part, then the
-    first that names it; a text that starts with the area beats all of those."""
+    first that names it; a text that starts with the area beats all of those when it shows the city or names
+    nothing after a comma (so "Ramamurthy Nagar, Chennai" never wins a Bengaluru search on that alone)."""
     want = _norm(area)
     for same in (lambda t: has_words(t, want),
                  lambda t: (not city or has_city(t, city)) and any(loose_same(p, area) for p in (t, *t.split(",")))):
         hits = [i for i, t in enumerate(texts) if same(t)]
         if hits:
-            return max(hits, key=lambda i: (f"{_norm(texts[i])} ".startswith(want + " "),
-                                            2 * (_norm(texts[i].split(",")[0]) == want) + has_city(texts[i], city), -i))
+            return max(hits, key=lambda i: (f"{_norm(texts[i])} ".startswith(want + " ")
+                                            and (not city or "," not in texts[i] or has_city(texts[i], city)),
+                                            2 * has_city(texts[i], city) + (_norm(texts[i].split(",")[0]) == want), -i))
     return None
 
 

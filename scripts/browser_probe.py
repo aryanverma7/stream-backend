@@ -85,7 +85,7 @@ async def run(url: str, out: Path, headless: bool) -> dict:
                    blocked=browser._wall(html), xhr=len(nets), wanted=sum(r["wanted"] for r in nets),
                    responses=list(responses.values()))
         (d / "page.html").write_text(html, encoding="utf-8")
-        for n, (rid, r) in enumerate((k, v) for k, v in responses.items() if v["wanted"]):
+        for n, (rid, r) in enumerate((k, v) for k, v in list(responses.items()) if v["wanted"]):
             try:
                 r["body_file"] = save_body(d, n, await tab.send(cdp.network.get_response_body(rid)))
             except Exception as e:  # an evicted or failed body: say so and carry on
