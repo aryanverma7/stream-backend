@@ -340,7 +340,7 @@ def _pct(r) -> float:
     d = r["duration_s"]
     if not d:
         return 0.0
-    if r["kind"] == "instagram":
+    if r["kind"] == "instagram" and not r["drive_file_id"]:  # an uploaded file counts what was played
         return min(1.0, (r["visible_s"] or 0) / d) if r["play_pressed"] else 0.0
     covered = sum(max(0.0, min(b, d) - a) for a, b in json.loads(r["played"]) if a < d)
     return min(1.0, covered / d)
@@ -371,7 +371,7 @@ def record_progress(rid, role, played, duration_s=None, now=None) -> dict:
         r = get_row(rid)
         if r is None or r["status"] not in ("live", "archived"):
             raise ValueError(GONE)
-        if r["kind"] == "instagram":
+        if r["kind"] == "instagram" and not r["drive_file_id"]:
             raise ValueError("Instagram reels report views, not played intervals")
         dur = max(r["duration_s"] or 0, duration_s or 0) or None
         if role == "editor" and intervals:
@@ -402,7 +402,7 @@ def record_view(rid, role, play_pressed, visible_s, now=None) -> dict:
         r = get_row(rid)
         if r is None or r["status"] not in ("live", "archived"):
             raise ValueError(GONE)
-        if r["kind"] != "instagram":
+        if r["kind"] != "instagram" or r["drive_file_id"]:
             raise ValueError("Only Instagram reels report views; others report what was played")
         if role == "editor":
             cap = VIEW_CAP_S if r["last_view_at"] is None else min(VIEW_CAP_S, max(0.0, now - r["last_view_at"]) + 5)
