@@ -233,3 +233,14 @@ async def test_instagram_seen_needs_play_pressed_and_ninety_percent_on_screen(dr
 async def test_reel_length_is_none_without_a_browser(drive):
     config._data["flats_browser"] = "off"
     assert await refs.reel_length("https://www.instagram.com/reel/C1a2B3c4D5e/") is None
+
+
+def test_an_instagram_row_with_an_uploaded_file_counts_what_was_played(drive):
+    """Rows from before link-only Instagram (kind instagram, file uploaded) keep the played-interval rule."""
+    r = refs.create_link("aryan", IG, "Old", None, [], 20.0, now=1.0)
+    with db.transaction() as conn:
+        conn.execute("UPDATE editor_refs SET drive_file_id='F' WHERE id=?", (r["id"],))
+    got = refs.record_progress(r["id"], "editor", [[0, 19]], now=5)
+    assert got["watched_pct"] == pytest.approx(0.95) and got["watched_at"] == 5
+    with pytest.raises(ValueError):
+        refs.record_view(r["id"], "editor", True, 10)
