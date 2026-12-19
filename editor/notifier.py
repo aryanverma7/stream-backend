@@ -24,6 +24,7 @@ _DIGEST_KINDS = ("comment_added", "reply_added", "comment_resolved", "start_over
 _COUNTED = (*_DIGEST_KINDS, "guest_notes_added")  # guest notes: always the streamer's, never the editor's
 _READY = "ready"  # digest_pending pseudo-recipient for finished uploads; DMed to the editor
 _READY_NAMES = 5
+_REFS = "refs"  # digest_pending pseudo-recipient for new reference reels; DMed to the editor
 _boot_last_seen: "float | None" = None
 _back_online_done = False
 _DDL = """
@@ -48,6 +49,9 @@ def _handle(ev: dict, now: float) -> None:
             return
         db.get().execute("INSERT OR IGNORE INTO digest_pending(recipient_role, event_id, actor, at)"
                          " VALUES(?,?,?,?)", (_READY, ev["id"], actor, ev["at"]))
+    elif kind == "ref_added":
+        db.get().execute("INSERT OR IGNORE INTO digest_pending(recipient_role, event_id, actor, at)"
+                         " VALUES(?,?,?,?)", (_REFS, ev["id"], actor, ev["at"]))
     elif kind == "iteration_ready":
         if actor == "system" or role_for_username(actor) == "editor":
             it = es.get_iteration(ev["iteration_id"])
@@ -123,6 +127,17 @@ def _ready(project_ids) -> "str | None":
     return f"{' and '.join(counts)} are ready: {names}. Open the editor page to download them."
 
 
+def _refs(summaries) -> str:
+    """references.py writes "<actor> added a reference reel: <title>"; logins never hold ': '."""
+    titles = [s.split(": ", 1)[-1] for s in summaries]
+    if len(titles) == 1:
+        return f"New reference reel: {titles[0]}. Open the editor page to watch it."
+    names = ", ".join(titles[:_READY_NAMES])
+    if len(titles) > _READY_NAMES:
+        names += f" and {len(titles) - _READY_NAMES} more"
+    return f"{len(titles)} new reference reels: {names}. Open the editor page to watch them."
+
+
 def _flush(now: float) -> None:
     conn = db.get()
     due = conn.execute("SELECT recipient_role, MAX(event_id) FROM digest_pending GROUP BY recipient_role"
@@ -131,7 +146,7 @@ def _flush(now: float) -> None:
         try:
             with db.transaction():
                 rows = conn.execute(
-                    "SELECT d.actor, e.kind, e.project_id, e.edit_id, e.iteration_id FROM digest_pending d"
+                    "SELECT d.actor, e.kind, e.project_id, e.edit_id, e.iteration_id, e.summary FROM digest_pending d"
                     " JOIN events e ON e.id=d.event_id WHERE d.recipient_role=? AND d.event_id<=?"
                     " ORDER BY d.event_id", (recipient, max_id)).fetchall()
                 conn.execute("DELETE FROM digest_pending WHERE recipient_role=? AND event_id<=?",
@@ -140,6 +155,9 @@ def _flush(now: float) -> None:
                     text = _ready([r["project_id"] for r in rows])
                     if text:
                         notify_outbox.enqueue("editor", text, f"ready:{max_id}", now)
+                elif recipient == _REFS:
+                    if rows:
+                        notify_outbox.enqueue("editor", _refs([r["summary"] for r in rows]), f"refs:{max_id}", now)
                 elif rows:
                     notify_outbox.enqueue(recipient, _digest(rows), f"digest:{recipient}:{max_id}", now,
                                           channel="editor")  # used only for streamer rows

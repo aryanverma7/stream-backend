@@ -1,0 +1,428 @@
+"""Recommended reels: reference videos the streamer adds for the editor, with real playback tracking.
+
+Kinds: 'youtube' (a link, played through the YouTube IFrame API), 'file' (a video uploaded browser to Drive)
+and 'instagram' (the reel's link kept as its source, plus the video the streamer downloaded with Instagram's
+own Download button; playback is the file). The hub never downloads from Instagram.
+
+Proof of watching: the site reports the intervals its player actually played while the page was visible;
+the union of the editor's intervals over the duration is `watched_pct`, and 90% makes the reel watched
+(seeking to the end adds nothing). The streamer's plays are ignored. The editor may archive or delete a
+reel only once watched. A file's delete is a Drive DELETE (404 = done) retried with backoff by run_due.
+"""
+import json
+import math
+import re
+import time
+from urllib.parse import parse_qs, urlsplit
+
+from core import db
+from core import scheduler
+from core.config import config
+from core.logger import get_logger
+from editor import editor_service as svc
+from editor import editor_store as es
+from editor import gdrive
+from editor import gdrive_oauth
+
+log = get_logger("References")
+
+KINDS = ("file", "youtube", "instagram")
+STATUSES = ("live", "archived")
+WATCHED_PCT = 0.9
+MAX_BYTES = 500 * 1024 * 1024
+MAX_TAGS = 10
+TAG_MAX = 30
+TITLE_MAX = 120
+MAX_INTERVALS = 500
+WATCH_FIRST = "Watch the whole reel first"
+GONE = "No such reference reel"
+FOLDER_KEY = "gdrive_recommended"  # "Recommended" under "DualBladeX Editor"
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS editor_refs(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('file','youtube','instagram')),
+  title TEXT NOT NULL, source_url TEXT, game TEXT, tags TEXT NOT NULL DEFAULT '[]',
+  url TEXT, drive_file_id TEXT, size INTEGER, mime TEXT, duration_s REAL,
+  added_by TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('uploading','live','archived','deleting','deleted')),
+  watched_at REAL, watched_s REAL, played TEXT NOT NULL DEFAULT '[]', last_played_at REAL,
+  attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL, last_error TEXT);
+"""
+
+_YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+_IG_ID = re.compile(r"[A-Za-z0-9_-]{5,64}")
+
+
+def _c():
+    es._c()  # record_event writes events inside our transactions
+    db.ensure(_DDL)
+    return db.get()
+
+
+def normalise_link(url) -> "tuple[str, str]":
+    """(kind, canonical url) for a YouTube or Instagram reel link; ValueError for anything else."""
+    bad = ValueError("Only a YouTube link (youtube.com/shorts/, youtu.be/, youtube.com/watch?v=)"
+                     " or an Instagram reel link (instagram.com/reel/)")
+    if not isinstance(url, str) or len(url) > 500:
+        raise bad
+    try:
+        u = urlsplit(url.strip())
+        host = (u.hostname or "").lower()
+        port = u.port
+    except ValueError:
+        raise bad
+    if u.scheme != "https" or u.username or u.password or port is not None:
+        raise bad
+    parts = [p for p in u.path.split("/") if p]
+    if host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+        if len(parts) == 2 and parts[0] == "shorts":
+            vid = parts[1]
+        elif parts == ["watch"]:
+            vid = (parse_qs(u.query).get("v") or [""])[0]
+        else:
+            raise bad
+    elif host == "youtu.be" and len(parts) == 1:
+        vid = parts[0]
+    elif host in ("instagram.com", "www.instagram.com") and len(parts) == 2 and parts[0] in ("reel", "reels"):
+        if not _IG_ID.fullmatch(parts[1]):
+            raise bad
+        return "instagram", f"https://www.instagram.com/reel/{parts[1]}/"
+    else:
+        raise bad
+    if not _YT_ID.fullmatch(vid):
+        raise bad
+    return "youtube", f"https://www.youtube.com/watch?v={vid}"
+
+
+def _title(v) -> str:
+    if not isinstance(v, str) or not v.strip() or len(v.strip()) > TITLE_MAX:
+        raise ValueError(f"title must be 1-{TITLE_MAX} characters")
+    return v.strip()
+
+
+def _game(v) -> "str | None":
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if not isinstance(v, str) or len(v.strip()) > es.GAME_MAX:
+        raise ValueError(f"game must be at most {es.GAME_MAX} characters")
+    return v.strip()
+
+
+def _tags(v) -> list:
+    if v is None:
+        return []
+    if not isinstance(v, list) or not all(isinstance(t, str) for t in v):
+        raise ValueError("tags must be a list of words")
+    out = list(dict.fromkeys(t.strip().lower() for t in v if t.strip()))
+    if len(out) > MAX_TAGS or any(len(t) > TAG_MAX for t in out):
+        raise ValueError(f"At most {MAX_TAGS} tags of up to {TAG_MAX} characters")
+    return out
+
+
+def _duration(v) -> "float | None":
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 < v <= 86400:
+        raise ValueError("duration_s must be a number of seconds")
+    return float(v)
+
+
+def _view(r: dict) -> dict:
+    r = dict(r)
+    r["watched_pct"] = _pct(r)
+    for k in ("played", "attempts", "next_attempt_at", "last_error", "size", "mime"):
+        r.pop(k, None)
+    r["tags"] = json.loads(r["tags"])
+    r["first_seen_at"] = r["watched_at"]  # when it first reached WATCHED_PCT
+    return r
+
+
+def get_row(rid) -> "dict | None":
+    _c()
+    return es._one("SELECT * FROM editor_refs WHERE id=?", (rid,))
+
+
+def get(rid) -> "dict | None":
+    """The ref as the site sees it; None when missing, still uploading, or deleted."""
+    r = get_row(rid)
+    return _view(r) if r and r["status"] in ("live", "archived", "deleting") else None
+
+
+def _added(actor, title, now) -> None:
+    es.record_event(actor, "ref_added", f"{actor} added a reference reel: {title}", now=now)
+
+
+def create_link(actor, url, title, game=None, tags=None, duration_s=None, now=None) -> dict:
+    now = time.time() if now is None else now
+    kind, url = normalise_link(url)
+    if kind != "youtube":
+        raise ValueError("An Instagram reel needs its video: upload the file downloaded from Instagram with the link")
+    title, game, tags, duration_s = _title(title), _game(game), _tags(tags), _duration(duration_s)
+    conn = _c()
+    with db.transaction():
+        rid = conn.execute(
+            "INSERT INTO editor_refs(kind, title, game, tags, url, duration_s, added_by, created_at, updated_at,"
+            " status) VALUES('youtube',?,?,?,?,?,?,?,?,'live')",
+            (title, game, json.dumps(tags), url, duration_s, actor, now, now)).lastrowid
+        _added(actor, title, now)
+    return get(rid)
+
+
+def create_upload(actor, title, size, mime, source_url=None, game=None, tags=None, duration_s=None,
+                  now=None) -> dict:
+    """The row for a file upload (status 'uploading'); live once complete() checks Drive's file."""
+    now = time.time() if now is None else now
+    kind = "file"
+    if source_url is not None:
+        kind, source_url = normalise_link(source_url)
+        if kind != "instagram":
+            raise ValueError("source_url must be the Instagram reel's link")
+    if (not isinstance(mime, str) or not mime.startswith("video/") or isinstance(size, bool)
+            or not isinstance(size, int) or not 0 < size <= MAX_BYTES):
+        raise ValueError("A video file up to 500 MB")
+    title, game, tags, duration_s = _title(title), _game(game), _tags(tags), _duration(duration_s)
+    conn = _c()
+    with db.transaction():
+        rid = conn.execute(
+            "INSERT INTO editor_refs(kind, title, source_url, game, tags, size, mime, duration_s, added_by,"
+            " created_at, updated_at, status) VALUES(?,?,?,?,?,?,?,?,?,?,?,'uploading')",
+            (kind, title, source_url, game, json.dumps(tags), size, mime, duration_s, actor, now, now)).lastrowid
+    return get_row(rid)
+
+
+def forget(rid) -> None:
+    """The Drive session could not be made. Kept as 'deleted', not removed, so its id is never reused."""
+    with db.transaction() as conn:
+        conn.execute("UPDATE editor_refs SET status='deleted' WHERE id=? AND status='uploading'", (rid,))
+
+
+async def _folder() -> str:
+    async with gdrive_oauth._folder_lock:
+        fid = db.meta_get(FOLDER_KEY)
+        if not fid:
+            root = db.meta_get("gdrive_root") or (await gdrive_oauth.ensure_layout_locked())["gdrive_root"]
+            fid = await gdrive.create_folder("Recommended", root)
+            db.meta_set(FOLDER_KEY, fid)
+        return fid
+
+
+async def start_upload(actor, title, size, mime, source_url=None, game=None, tags=None, duration_s=None) -> dict:
+    """{id, upload_url}: a resumable Drive session in the Recommended folder; bytes go browser to Google."""
+    r = create_upload(actor, title, size, mime, source_url, game, tags, duration_s)  # invisible until complete
+    try:
+        url = await gdrive.start_resumable_upload(r["title"], await _folder(), size, mime, {"ref_id": str(r["id"])},
+                                                  config.get("public_base_url") or None)
+    except BaseException:
+        forget(r["id"])
+        raise
+    return {"id": r["id"], "upload_url": url}
+
+
+async def complete(rid, file_id, actor) -> dict:
+    """Checks Drive's file is this upload (folder, appProperties, size, type), then shares it with the editor."""
+    r = get_row(rid)
+    if r is None or r["status"] == "deleted":
+        raise ValueError(GONE)
+    if r["status"] != "uploading":
+        return get(rid)
+    f = await gdrive.get_file(file_id)
+    own = f.get("appProperties", {}).get("ref_id") == str(rid)
+    if (db.meta_get(FOLDER_KEY) not in f.get("parents", []) or not own
+            or f.get("size") != r["size"] or f.get("mimeType") != r["mime"]):
+        if own:  # only this upload's own file: any other id is refused untouched
+            await gdrive.delete_file(file_id)
+        with db.transaction() as conn:
+            conn.execute("UPDATE editor_refs SET status='deleted' WHERE id=? AND status='uploading'", (rid,))
+        raise ValueError("That file is not this reel's upload")
+    email = config.get("editor_google_email", "")
+    if email:
+        try:
+            await gdrive.share_with(file_id, email, "reader")
+        except Exception as e:
+            log.warning(f"could not share reference reel {rid} with the editor: {e}")
+    return mark_uploaded(rid, file_id, actor)
+
+
+async def media_link(rid, role) -> dict:
+    r = get(rid)
+    if r is None or r["status"] == "deleting" or not r["drive_file_id"]:
+        raise svc.Unavailable(404, "This reel has no file to play")
+    await svc._share_with_editor(role, r["drive_file_id"])
+    return {"url": f"{gdrive.API}/files/{r['drive_file_id']}?alt=media", **await svc._credentials(role)}
+
+
+def mark_uploaded(rid, file_id, actor, now=None) -> dict:
+    now = time.time() if now is None else now
+    conn = _c()
+    with db.transaction():
+        if conn.execute("UPDATE editor_refs SET status='live', drive_file_id=?, updated_at=? WHERE id=?"
+                        " AND status='uploading'", (file_id, now, rid)).rowcount:
+            _added(actor, get_row(rid)["title"], now)
+    return get(rid)
+
+
+def update(rid, *, title=None, game=..., tags=None, now=None) -> dict:
+    now = time.time() if now is None else now
+    if get(rid) is None:
+        raise ValueError(GONE)
+    cols = {}
+    if title is not None:
+        cols["title"] = _title(title)
+    if game is not ...:
+        cols["game"] = _game(game)
+    if tags is not None:
+        cols["tags"] = json.dumps(_tags(tags))
+    if cols:
+        with db.transaction() as conn:
+            conn.execute(f"UPDATE editor_refs SET {', '.join(f'{k}=?' for k in cols)}, updated_at=? WHERE id=?",
+                         (*cols.values(), now, rid))
+    return get(rid)
+
+
+def _merge(intervals) -> list:
+    out: list = []
+    for a, b in sorted(intervals):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def _pct(r) -> float:
+    d = r["duration_s"]
+    if not d:
+        return 0.0
+    covered = sum(max(0.0, min(b, d) - a) for a, b in json.loads(r["played"]) if a < d)
+    return min(1.0, covered / d)
+
+
+def _intervals(played) -> list:
+    if not isinstance(played, list) or len(played) > MAX_INTERVALS:
+        raise ValueError(f"played must be a list of at most {MAX_INTERVALS} [start_s, end_s] pairs")
+    out = []
+    for p in played:
+        if (not isinstance(p, list) or len(p) != 2
+                or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) for x in p)
+                or not 0 <= p[0] <= p[1] <= 86400):
+            raise ValueError("Each played entry must be [start_s, end_s] with 0 <= start_s <= end_s")
+        if p[1] > p[0]:
+            out.append([float(p[0]), float(p[1])])
+    return out
+
+
+def record_progress(rid, role, played, duration_s=None, now=None) -> dict:
+    """Only the editor's plays count. A reported duration can only raise the stored one, so a short
+    report cannot shrink the bar to cross 90%."""
+    now = time.time() if now is None else now
+    intervals = _intervals(played)
+    duration_s = _duration(duration_s)
+    _c()
+    with db.transaction() as conn:
+        r = get_row(rid)
+        if r is None or r["status"] not in ("live", "archived"):
+            raise ValueError(GONE)
+        dur = max(r["duration_s"] or 0, duration_s or 0) or None
+        if role == "editor" and intervals:
+            merged = _merge(json.loads(r["played"]) + intervals)
+            watched_s = max(r["watched_s"] or 0, max(b for _, b in intervals))
+            conn.execute("UPDATE editor_refs SET played=?, watched_s=?, last_played_at=?, duration_s=? WHERE id=?",
+                         (json.dumps(merged), watched_s, now, dur, rid))
+        elif dur != r["duration_s"]:
+            conn.execute("UPDATE editor_refs SET duration_s=? WHERE id=?", (dur, rid))
+        r = get_row(rid)
+        if r["watched_at"] is None and _pct(r) >= WATCHED_PCT:
+            conn.execute("UPDATE editor_refs SET watched_at=? WHERE id=?", (now, rid))
+    return get(rid)
+
+
+def _may_change(r, role) -> None:
+    if role != "admin" and r["watched_at"] is None:
+        raise PermissionError(WATCH_FIRST)
+
+
+def set_archived(rid, role, archived: bool, now=None) -> dict:
+    now = time.time() if now is None else now
+    r = get(rid)
+    if r is None or r["status"] == "deleting":
+        raise ValueError(GONE)
+    _may_change(r, role)
+    with db.transaction() as conn:
+        conn.execute("UPDATE editor_refs SET status=?, updated_at=? WHERE id=? AND status IN ('live','archived')",
+                     ("archived" if archived else "live", now, rid))
+    return get(rid)
+
+
+async def delete(rid, role, now=None) -> None:
+    """Permanent. A link is gone at once; a file waits for Drive (retried by run_due until Drive agrees)."""
+    now = time.time() if now is None else now
+    r = get(rid)
+    if r is None or r["status"] == "deleting":
+        raise ValueError(GONE)
+    _may_change(r, role)
+    with db.transaction() as conn:
+        conn.execute("UPDATE editor_refs SET status=?, updated_at=?, next_attempt_at=? WHERE id=?",
+                     ("deleting" if r["drive_file_id"] else "deleted", now, now, rid))
+    if r["drive_file_id"]:
+        await _delete_file(get_row(rid), now)
+
+
+async def _delete_file(r, now) -> None:
+    try:
+        await gdrive.delete_file(r["drive_file_id"])  # outside any transaction; a 404 counts as done
+    except Exception as e:
+        if not isinstance(e, (gdrive.DriveNotConnected, gdrive.DriveError)):
+            log.exception("Unexpected error deleting reference reel %s", r["id"])
+        with db.transaction() as conn:
+            conn.execute("UPDATE editor_refs SET attempts=attempts+1, next_attempt_at=?, last_error=? WHERE id=?",
+                         (now + scheduler.backoff_seconds(r["attempts"]), type(e).__name__, r["id"]))
+        return
+    with db.transaction() as conn:
+        conn.execute("UPDATE editor_refs SET status='deleted', last_error=NULL WHERE id=? AND status='deleting'",
+                     (r["id"],))
+
+
+async def run_due(now: float) -> None:
+    """Scheduler job: retries file deletes Drive has not confirmed. Never raises."""
+    try:
+        rows = _c().execute("SELECT * FROM editor_refs WHERE status='deleting' AND next_attempt_at<=?",
+                            (now,)).fetchall()
+    except Exception:
+        log.exception("Could not read due reference deletes")
+        return
+    for r in rows:
+        try:
+            await _delete_file(dict(r), now)
+        except Exception:
+            log.exception("Reference delete %s failed", r["id"])
+
+
+def _rows(statuses) -> list:
+    _c()
+    return [_view(r) for r in es._all(
+        f"SELECT * FROM editor_refs WHERE status IN ({','.join('?' * len(statuses))}) ORDER BY created_at DESC, id DESC",
+        tuple(statuses))]
+
+
+def _matches(r, q) -> bool:
+    return q in r["title"].lower() or q in (r["game"] or "").lower() or any(q in t for t in r["tags"])
+
+
+def list_refs(q="", game="", tag="", status="live") -> list:
+    """q matches title, game or a tag (case-insensitive substring); game and tag are exact (case-insensitive)."""
+    if status not in STATUSES:
+        raise ValueError("status must be live or archived")
+    q, game, tag = (q or "").strip().lower(), (game or "").strip().lower(), (tag or "").strip().lower()
+    # ponytail: filtered in Python; a few hundred refs at most. Move to SQL if that ever stops being true.
+    return [r for r in _rows((status,))
+            if (not q or _matches(r, q)) and (not game or (r["game"] or "").lower() == game)
+            and (not tag or tag in r["tags"])]
+
+
+def search(query, limit=50) -> list:
+    """Site search hits (kind 'reference') over live and archived refs."""
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    return [{"kind": "reference", "ref_id": r["id"], "comment_id": None, "snippet": r["title"],
+             "status": r["status"]} for r in _rows(STATUSES) if _matches(r, q)][:limit]
