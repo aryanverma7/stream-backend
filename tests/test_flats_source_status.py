@@ -94,3 +94,20 @@ async def test_pages_with_no_listings_are_done_with_a_message(monkeypatch):
     _, st = await _run(monkeypatch, fetch)
     assert st["state"] == "done" and st["error"] == (
         "0 listings found for these areas and filters")
+
+
+@pytest.mark.asyncio
+async def test_no_area_page_is_named_per_area_not_a_silent_zero(monkeypatch):
+    from flats.sources import NoAreaPage
+
+    async def fetch(q, area, center, http):
+        if area == "Baner":
+            raise NoAreaPage(f"Housing has no page for {area}; add its link")
+        return [_flat(area)]
+    _, st = await _run(monkeypatch, fetch)
+    assert st["state"] == "done" and st["listings"] == 1 and st["error"] == "Housing has no page for Baner; add its link"
+
+    async def none(q, area, center, http):
+        raise NoAreaPage(f"no page for {area}")
+    _, st = await _run(monkeypatch, none)
+    assert st["state"] == "done" and st["error"] == "no page for Baner; no page for Aundh"

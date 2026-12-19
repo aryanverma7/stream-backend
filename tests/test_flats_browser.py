@@ -649,6 +649,54 @@ def test_the_city_and_area_are_whole_words():
     assert match_suggestion(["Sector 1 Extension, Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1
 
 
+async def test_two_failed_lookups_stop_lookups_for_that_source_this_search():
+    from flats import sources
+    from flats.sources import ensure_area_url
+    sources._resolve_failed.clear()
+    r = Resolver(LookupError("no suggestion names the area"))
+    r.lookup_failures = {}
+    for a in ("Aaa Nagar", "Bbb Nagar", "Ccc Nagar", "Ddd Nagar"):
+        await ensure_area_url(r, "housing", "Bengaluru", a, "rent")
+    assert len(r.calls) == 2 and r.lookup_failures == {"housing": 2}
+    r.answer = "https://www.99acres.com/search/property/rent/eee-nagar-bangalore?preference=R"
+    await ensure_area_url(r, "acres99", "Bengaluru", "Eee Nagar", "rent")  # another source still looks up
+    assert len(r.calls) == 3
+
+
+async def test_a_housing_guess_with_no_listings_says_so_and_an_owner_link_does_not(monkeypatch):
+    from flats.models import Query
+    from flats.sources import NoAreaPage, housing
+
+    async def nothing(*a, **k):
+        return []
+    monkeypatch.setattr(housing, "cached_page", nothing)
+    monkeypatch.setattr(housing, "ensure_area_url", nothing)
+    q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
+    f = fetcher(Fake())
+    with pytest.raises(NoAreaPage, match="Housing has no page for Ramamurthy Nagar; add its link in Settings"):
+        await housing.fetch(q, "Ramamurthy Nagar", None, f)
+    monkeypatch.setattr(config, "_data", {"flats_area_urls": {"bangalore|ramamurthy-nagar": {
+        "housing": "https://housing.com/rent/flats-for-rent-in-ramamurthy-nagar-bengaluru-P1"}}})
+    assert await housing.fetch(q, "Ramamurthy Nagar", None, f) == []
+
+
+async def test_a_dead_devtools_socket_closes_the_browser():
+    class Dead(Fake):
+        async def fetch(self, url, headers):
+            self.urls.append(url)
+            if len(self.urls) == 1:
+                raise TimeoutError("timed out during opening handshake")
+            return 200, PAGE
+
+    fake = Dead()
+    f = fetcher(fake)
+    with pytest.raises(RuntimeError, match="handshake"):
+        await f.get("https://www.99acres.com/search?x=1")
+    assert fake.closed == 1
+    await f.get("https://www.99acres.com/search?x=2")
+    assert len(fake.launched) == 2
+
+
 async def test_a_url_for_sector_10_is_not_sector_1():
     from flats import sources
     from flats.sources import ensure_area_url

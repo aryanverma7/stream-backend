@@ -12,7 +12,7 @@ import re
 
 from flats.browser import BrowserFetcher, BrowserUnavailable
 from flats.models import Listing, Query
-from flats.sources import area_url, cached_page, ensure_area_url, log, slug, to_int
+from flats.sources import NoAreaPage, area_url, cached_page, ensure_area_url, log, slug, to_int
 
 NAME = "housing"
 BROWSER = True
@@ -215,7 +215,9 @@ async def fetch(q: Query, area: str, center, http) -> list[Listing]:
     for page in range(1, q.max_pages + 1):
         url = search_url(q, area, page)
         got = await cached_page(http, url, _parse_page(url, q.mode), DELAY)
-        if not got:  # no wall and no listings: the area is done, not an error
+        if not got:  # no wall and no listings: the area is done
+            if page == 1 and area_url(NAME, q.city, area, {}, q.mode) is None:  # the guess: Housing has no such page
+                raise NoAreaPage(f"Housing has no page for {area}; add its link in Settings > Flat finder area links")
             break
         out += got
     return out
