@@ -223,7 +223,7 @@ async def fetch(q: Query, area: str, center, http) -> list[Listing]:
         seen = {}
         got = await cached_page(http, url, _parse_page(url, q.mode, seen), DELAY)
         if not got:  # no wall and no listings: the area is done
-            if seen.get("xhr"):
+            if seen.get("xhr") and page == 1 and not out:
                 # ponytail: SEARCH_RESULTS has no parser yet (no real body seen); parse it once the probe saves one
                 raise UnreadableListings("Housing listings arrive in a format the hub cannot read yet")
             if page == 1 and area_url(NAME, q.city, area, {}, q.mode) is None:  # the guess: Housing has no such page

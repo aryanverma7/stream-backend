@@ -728,6 +728,28 @@ async def test_a_housing_page_with_its_listings_xhr_but_no_parser_says_the_forma
         await housing.fetch(q, "Ramamurthy Nagar", None, fetcher(Fake()))
 
 
+async def test_an_empty_housing_page_2_with_an_xhr_keeps_page_1(monkeypatch):
+    from flats import browser
+    from flats.models import Query
+    from flats.sources import housing
+
+    async def nothing(*a, **k):
+        return []
+
+    urls = []
+
+    async def page(http, url, parse, delay):  # page 1 has a listing, page 2 only an unread XHR
+        urls.append(url)
+        if len(urls) == 1:
+            return ["listing"]
+        return parse(browser.with_xhr("<html></html>", ['{"data": {"searchResults": {"unknown": 1}}}']))
+    monkeypatch.setattr(housing, "ensure_area_url", nothing)
+    monkeypatch.setattr(housing, "cached_page", page)
+    q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"], max_pages=3)
+    assert await housing.fetch(q, "Ramamurthy Nagar", None, fetcher(Fake())) == ["listing"]
+    assert len(urls) == 2
+
+
 async def test_a_dead_devtools_socket_closes_the_browser():
     class Dead(Fake):
         async def fetch(self, url, headers):
