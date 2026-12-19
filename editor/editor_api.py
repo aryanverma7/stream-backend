@@ -733,8 +733,8 @@ async def list_refs(request, me):
 async def create_ref(request, me):
     _admin(me)
     b = await _body(request)
-    return _ok(refs.create_link(me["username"], b.get("url"), b.get("title"), b.get("game"), b.get("tags"),
-                                b.get("duration_s")), 201)
+    return _ok(await refs.create_link_reading_length(me["username"], b.get("url"), b.get("title"), b.get("game"),
+                                                     b.get("tags"), b.get("duration_s")), 201)
 
 
 @_route
@@ -769,6 +769,13 @@ async def ref_progress(request, me):
     rid = _ref(request)
     b = await _body(request)
     return _ok(refs.record_progress(rid, me["role"], b.get("played"), b.get("duration_s")))
+
+
+@_route
+async def ref_view(request, me):
+    rid = _ref(request)
+    b = await _body(request)
+    return _ok(refs.record_view(rid, me["role"], b.get("play_pressed"), b.get("visible_s")))
 
 
 @_route
@@ -1075,6 +1082,7 @@ def register_routes(app: web.Application) -> None:
     r.add_patch(f"{p}/refs/{{id:{_ID}}}", update_ref)
     r.add_delete(f"{p}/refs/{{id:{_ID}}}", delete_ref)
     r.add_post(f"{p}/refs/{{id:{_ID}}}/progress", ref_progress)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/view", ref_view)
     r.add_post(f"{p}/refs/{{id:{_ID}}}/archive", archive_ref)
     r.add_post(f"{p}/refs/{{id:{_ID}}}/unarchive", unarchive_ref)
     r.add_get(f"{p}/refs/{{id:{_ID}}}/media-link", ref_media_link)

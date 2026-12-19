@@ -32,9 +32,9 @@ async def test_only_the_streamer_adds_and_a_bad_link_is_400(drive):
     async with api() as a:
         assert (await a.editor("POST", "/api/editor/refs", {"url": YT, "title": "x"}))[0] == 403
         assert (await a.admin("POST", "/api/editor/refs", {"url": "https://vimeo.com/1", "title": "x"}))[0] == 400
-        status, got = await a.admin("POST", "/api/editor/refs",
+        status, got = await a.admin("POST", "/api/editor/refs",  # no browser in tests: the length must be typed
                                     {"url": "https://www.instagram.com/reel/C1a2B3c4D5e/", "title": "x"})
-        assert status == 400 and "upload" in got["error"]
+        assert status == 400 and got["error"] == refs.TYPE_LENGTH
         status, r = await a.admin("POST", "/api/editor/refs",
                                   {"url": YT, "title": "Ace clutch", "game": "Valorant", "tags": ["Pacing", "pacing"]})
         assert status == 201 and r["kind"] == "youtube" and r["tags"] == ["pacing"] and r["status"] == "live"
@@ -52,12 +52,12 @@ async def test_file_upload_checks_drive_and_shares_with_the_editor(drive, monkey
     monkeypatch.setattr(gdrive, "share_with", share)
     config._data["editor_google_email"] = "ed@x.com"
     db.meta_set("gdrive_root", "ROOT")
-    body = {"title": "IG reel", "size": 100, "mime": "video/mp4",
-            "source_url": "https://www.instagram.com/reel/C1a2B3c4D5e/"}
+    body = {"title": "Reel file", "size": 100, "mime": "video/mp4"}
     async with api() as a:
         assert (await a.admin("POST", "/api/editor/refs/uploads", {**body, "mime": "image/png"}))[0] == 400
         assert (await a.admin("POST", "/api/editor/refs/uploads", {**body, "size": refs.MAX_BYTES + 1}))[0] == 400
-        assert (await a.admin("POST", "/api/editor/refs/uploads", {**body, "source_url": YT}))[0] == 400
+        assert (await a.admin("POST", "/api/editor/refs/uploads",  # Instagram is link only now
+                              {**body, "source_url": "https://www.instagram.com/reel/C1a2B3c4D5e/"}))[0] == 400
         assert (await a.editor("POST", "/api/editor/refs/uploads", body))[0] == 403
         status, up = await a.admin("POST", "/api/editor/refs/uploads", body)
         assert status == 201 and up["upload_url"]
@@ -68,11 +68,10 @@ async def test_file_upload_checks_drive_and_shares_with_the_editor(drive, monkey
         drive["files"]["GOOD"] = {"parents": pending["parents"], "appProperties": pending["appProperties"],
                                   "size": 100, "mimeType": "video/mp4"}
         status, r = await a.admin("POST", f"/api/editor/refs/{up['id']}/complete", {"file_id": "GOOD"})
-        assert status == 200 and r["kind"] == "instagram" and r["drive_file_id"] == "GOOD"
-        assert r["source_url"] == "https://www.instagram.com/reel/C1a2B3c4D5e/"
+        assert status == 200 and r["kind"] == "file" and r["drive_file_id"] == "GOOD"
         assert shared == [("GOOD", "ed@x.com", "reader")]
         # a second upload whose Drive file has the wrong type is refused and its own file deleted
-        status, up2 = await a.admin("POST", "/api/editor/refs/uploads", {**body, "source_url": None})
+        status, up2 = await a.admin("POST", "/api/editor/refs/uploads", body)
         drive["files"]["BAD"] = {**drive["files"]["pending"], "size": 100, "mimeType": "video/webm"}
         assert (await a.admin("POST", f"/api/editor/refs/{up2['id']}/complete", {"file_id": "BAD"}))[0] == 400
         assert drive["deleted"] == ["BAD"]
@@ -186,3 +185,51 @@ async def test_new_refs_reach_the_editors_bell_and_one_grouped_dm(drive):
     rows = [dict(r) for r in db.get().execute("SELECT recipient_role, content FROM dm_outbox")]
     assert rows == [{"recipient_role": "editor",
                      "content": "2 new reference reels: Ace clutch, Heist: part 2. Open the editor page to watch them."}]
+
+
+IG = "https://www.instagram.com/reel/C1a2B3c4D5e/?igsh=x"
+
+
+@pytest.mark.asyncio
+async def test_instagram_is_a_link_with_its_length_read_or_typed(drive, monkeypatch):
+    async def length(url):
+        assert url == "https://www.instagram.com/reel/C1a2B3c4D5e/"
+        return 42.5
+    async with api() as a:
+        status, r = await a.admin("POST", "/api/editor/refs", {"url": IG, "title": "Hook", "duration_s": 30})
+        assert status == 201 and r["kind"] == "instagram" and r["duration_s"] == 30 and r["play_pressed"] is False
+        monkeypatch.setattr(refs, "reel_length", length)
+        status, r = await a.admin("POST", "/api/editor/refs", {"url": IG, "title": "Read"})
+        assert status == 201 and r["duration_s"] == 42.5
+
+
+@pytest.mark.asyncio
+async def test_instagram_seen_needs_play_pressed_and_ninety_percent_on_screen(drive):
+    r = refs.create_link("aryan", IG, "Hook", None, [], 40.0, now=1.0)
+    url = f"/api/editor/refs/{r['id']}/view"
+    # the streamer's views never count, and played intervals are refused for Instagram
+    refs.record_view(r["id"], "admin", True, 30, now=10)
+    assert refs.get(r["id"])["visible_s"] == 0
+    with pytest.raises(ValueError):
+        refs.record_progress(r["id"], "editor", [[0, 40]])
+    # time on screen without pressing play is not watching
+    got = refs.record_view(r["id"], "editor", False, 20, now=100)
+    assert got["visible_s"] == 20 and got["watched_pct"] == 0 and got["watched_at"] is None
+    # one call adds at most the time that passed since the last call + 5 s
+    got = refs.record_view(r["id"], "editor", True, 30, now=101)
+    assert got["visible_s"] == 26 and got["play_pressed"] is True and got["watched_at"] is None
+    got = refs.record_view(r["id"], "editor", False, 30, now=120)  # capped at 24 (19 s passed + 5): 50 s >= 90% of 40
+    assert got["visible_s"] == 50 and got["watched_at"] == 120 and got["watched_pct"] == 1.0
+    async with api() as a:
+        assert (await a.editor("POST", url, {"play_pressed": "yes", "visible_s": 1}))[0] == 400
+        assert (await a.editor("POST", url, {"play_pressed": True, "visible_s": -1}))[0] == 400
+        assert (await a.editor("POST", url, {"play_pressed": True, "visible_s": 3}))[0] == 200
+        yt = _yt()
+        assert (await a.editor("POST", f"/api/editor/refs/{yt['id']}/view",
+                               {"play_pressed": True, "visible_s": 3}))[0] == 400
+
+
+@pytest.mark.asyncio
+async def test_reel_length_is_none_without_a_browser(drive):
+    config._data["flats_browser"] = "off"
+    assert await refs.reel_length("https://www.instagram.com/reel/C1a2B3c4D5e/") is None

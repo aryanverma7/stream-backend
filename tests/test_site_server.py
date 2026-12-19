@@ -7,7 +7,7 @@ from core import db
 from core import server
 from core.config import config
 
-EDITOR_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; "
+PAGE_CSP_EXPECTED = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; "
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
               "img-src 'self' data: blob:; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.com https://*.googleusercontent.com; "
               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -37,9 +37,9 @@ def _cookie(user, role):
 
 @pytest.mark.asyncio
 async def test_editor_and_admin_pages_carry_the_full_csp(client):
-    for path, who, csp in (("/editor", ("cutguy", "editor"), YOUTUBE_CSP), ("/admin", ("aryan", "admin"), EDITOR_CSP),
+    for path, who, csp in (("/editor", ("cutguy", "editor"), YOUTUBE_CSP), ("/admin", ("aryan", "admin"), PAGE_CSP_EXPECTED),
                            ("/editor.html", ("aryan", "admin"), YOUTUBE_CSP),
-                           ("/admin.html", ("aryan", "admin"), EDITOR_CSP)):
+                           ("/admin.html", ("aryan", "admin"), PAGE_CSP_EXPECTED)):
         resp = await client.get(path, headers=_cookie(*who), allow_redirects=False)
         assert resp.status == 200 and resp.content_type == "text/html", path
         assert resp.headers["Content-Security-Policy"] == csp, path
@@ -52,7 +52,7 @@ YOUTUBE_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://ac
                "https://www.youtube.com/iframe_api https://www.youtube.com/s/player/; "
                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
                "img-src 'self' data: blob: https://i.ytimg.com; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.com https://*.googleusercontent.com; "
-               "frame-src 'self' https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+               "frame-src 'self' https://www.youtube-nocookie.com https://www.instagram.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
 @pytest.mark.asyncio

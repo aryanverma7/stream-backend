@@ -73,7 +73,7 @@ EDITOR_CSP = (PAGE_CSP
               .replace("https://accounts.google.com/gsi/client;", "https://accounts.google.com/gsi/client"
                        " https://www.youtube.com/iframe_api https://www.youtube.com/s/player/;", 1)
               .replace("img-src 'self' data: blob:;", "img-src 'self' data: blob: https://i.ytimg.com;", 1)
-              .replace("frame-ancestors", "frame-src 'self' https://www.youtube-nocookie.com; frame-ancestors", 1))
+              .replace("frame-ancestors", "frame-src 'self' https://www.youtube-nocookie.com https://www.instagram.com; frame-ancestors", 1))
 
 # The flat finder shows listing photos straight from the property sites' CDNs.
 FLATS_CSP = PAGE_CSP.replace("img-src 'self' data: blob:;", "img-src 'self' data: blob: https:;")

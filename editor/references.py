@@ -1,14 +1,18 @@
 """Recommended reels: reference videos the streamer adds for the editor, with real playback tracking.
 
 Kinds: 'youtube' (a link, played through the YouTube IFrame API), 'file' (a video uploaded browser to Drive)
-and 'instagram' (the reel's link kept as its source, plus the video the streamer downloaded with Instagram's
-own Download button; playback is the file). The hub never downloads from Instagram.
+and 'instagram' (a link only, played in Instagram's own embed). The hub never downloads from Instagram.
 
-Proof of watching: the site reports the intervals its player actually played while the page was visible;
-the union of the editor's intervals over the duration is `watched_pct`, and 90% makes the reel watched
-(seeking to the end adds nothing). The streamer's plays are ignored. The editor may archive or delete a
+Proof of watching, youtube and file: the site reports the intervals its player actually played while the page
+was visible; the union of the editor's intervals over the duration is `watched_pct`, and 90% makes the reel
+watched (seeking to the end adds nothing). Instagram's embed reports nothing, so for it the site reports
+whether the editor clicked into the player (`play_pressed`) and the seconds the reel was open and visible
+(`visible_s`); watched = play pressed and visible_s >= 90% of the length, which the hub reads once on create
+by opening the reel's embed page in its browser (`reel_length`), else the streamer types it. That is time on
+screen, not proof of attention. The streamer's plays are ignored. The editor may archive or delete a
 reel only once watched. A file's delete is a Drive DELETE (404 = done) retried with backoff by run_due.
 """
+import asyncio
 import json
 import math
 import re
@@ -36,6 +40,12 @@ TITLE_MAX = 120
 MAX_INTERVALS = 500
 WATCH_FIRST = "Watch the whole reel first"
 GONE = "No such reference reel"
+TYPE_LENGTH = "Could not read this reel's length: type it in seconds"
+VIEW_CAP_S = 30  # most visible seconds one /view call may add
+LENGTH_TIMEOUT = 60
+_LENGTH_JS = """(() => { const v = document.querySelector('video');
+  if (!v) return 0; if (!(v.duration > 0)) { v.preload = 'metadata'; v.muted = true; v.load(); }
+  return isFinite(v.duration) && v.duration > 0 ? v.duration : 0; })()"""
 FOLDER_KEY = "gdrive_recommended"  # "Recommended" under "DualBladeX Editor"
 
 _DDL = """
@@ -46,6 +56,7 @@ CREATE TABLE IF NOT EXISTS editor_refs(
   added_by TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('uploading','live','archived','deleting','deleted')),
   watched_at REAL, watched_s REAL, played TEXT NOT NULL DEFAULT '[]', last_played_at REAL,
+  play_pressed INTEGER NOT NULL DEFAULT 0, visible_s REAL NOT NULL DEFAULT 0, last_view_at REAL,
   attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at REAL, last_error TEXT);
 """
 
@@ -130,7 +141,8 @@ def _duration(v) -> "float | None":
 def _view(r: dict) -> dict:
     r = dict(r)
     r["watched_pct"] = _pct(r)
-    for k in ("played", "attempts", "next_attempt_at", "last_error", "size", "mime"):
+    r["play_pressed"] = bool(r["play_pressed"])
+    for k in ("played", "attempts", "next_attempt_at", "last_error", "size", "mime", "last_view_at"):
         r.pop(k, None)
     r["tags"] = json.loads(r["tags"])
     r["first_seen_at"] = r["watched_at"]  # when it first reached WATCHED_PCT
@@ -155,17 +167,54 @@ def _added(actor, title, now) -> None:
 def create_link(actor, url, title, game=None, tags=None, duration_s=None, now=None) -> dict:
     now = time.time() if now is None else now
     kind, url = normalise_link(url)
-    if kind != "youtube":
-        raise ValueError("An Instagram reel needs its video: upload the file downloaded from Instagram with the link")
     title, game, tags, duration_s = _title(title), _game(game), _tags(tags), _duration(duration_s)
+    if kind == "instagram" and duration_s is None:
+        raise ValueError(TYPE_LENGTH)
     conn = _c()
     with db.transaction():
         rid = conn.execute(
             "INSERT INTO editor_refs(kind, title, game, tags, url, duration_s, added_by, created_at, updated_at,"
-            " status) VALUES('youtube',?,?,?,?,?,?,?,?,'live')",
-            (title, game, json.dumps(tags), url, duration_s, actor, now, now)).lastrowid
+            " status) VALUES(?,?,?,?,?,?,?,?,?,'live')",
+            (kind, title, game, json.dumps(tags), url, duration_s, actor, now, now)).lastrowid
         _added(actor, title, now)
     return get(rid)
+
+
+async def reel_length(url) -> "float | None":
+    """An Instagram reel's length in seconds, read by opening its public embed page in the hub's browser (headless
+    nodriver, no login, cookies never read) and asking the <video>. None when there is no browser, Instagram shows
+    no video (a login wall) or it takes over LENGTH_TIMEOUT."""
+    from flats import browser
+    if config.get("flats_browser", "off") != "nodriver" or not browser.usable():
+        return None
+    session = None
+    try:
+        async with asyncio.timeout(LENGTH_TIMEOUT):
+            session = await browser._Nodriver.launch(None, headless=True)
+            tab = await session.browser.get(url.rstrip("/") + "/embed/")
+            for _ in range(30):
+                await tab.sleep(1)
+                d = await tab.evaluate(_LENGTH_JS)
+                if isinstance(d, (int, float)) and 0 < d <= 86400:
+                    return float(d)
+    except Exception as e:
+        log.info("reel length not read: %s", type(e).__name__)
+    finally:
+        if session is not None:
+            try:
+                await session.close()
+            except Exception:
+                pass
+    return None
+
+
+async def create_link_reading_length(actor, url, title, game=None, tags=None, duration_s=None) -> dict:
+    """create_link, first reading an Instagram reel's length when none was typed."""
+    kind, canon = normalise_link(url)
+    if kind == "instagram" and duration_s is None:
+        _title(title)  # a bad title is refused before the browser starts
+        duration_s = await reel_length(canon)
+    return create_link(actor, url, title, game, tags, duration_s)
 
 
 def create_upload(actor, title, size, mime, source_url=None, game=None, tags=None, duration_s=None,
@@ -174,9 +223,7 @@ def create_upload(actor, title, size, mime, source_url=None, game=None, tags=Non
     now = time.time() if now is None else now
     kind = "file"
     if source_url is not None:
-        kind, source_url = normalise_link(source_url)
-        if kind != "instagram":
-            raise ValueError("source_url must be the Instagram reel's link")
+        raise ValueError("An Instagram reel is added by its link alone")
     if (not isinstance(mime, str) or not mime.startswith("video/") or isinstance(size, bool)
             or not isinstance(size, int) or not 0 < size <= MAX_BYTES):
         raise ValueError("A video file up to 500 MB")
@@ -293,6 +340,8 @@ def _pct(r) -> float:
     d = r["duration_s"]
     if not d:
         return 0.0
+    if r["kind"] == "instagram":
+        return min(1.0, (r["visible_s"] or 0) / d) if r["play_pressed"] else 0.0
     covered = sum(max(0.0, min(b, d) - a) for a, b in json.loads(r["played"]) if a < d)
     return min(1.0, covered / d)
 
@@ -322,6 +371,8 @@ def record_progress(rid, role, played, duration_s=None, now=None) -> dict:
         r = get_row(rid)
         if r is None or r["status"] not in ("live", "archived"):
             raise ValueError(GONE)
+        if r["kind"] == "instagram":
+            raise ValueError("Instagram reels report views, not played intervals")
         dur = max(r["duration_s"] or 0, duration_s or 0) or None
         if role == "editor" and intervals:
             merged = _merge(json.loads(r["played"]) + intervals)
@@ -333,6 +384,34 @@ def record_progress(rid, role, played, duration_s=None, now=None) -> dict:
         r = get_row(rid)
         if r["watched_at"] is None and _pct(r) >= WATCHED_PCT:
             conn.execute("UPDATE editor_refs SET watched_at=? WHERE id=?", (now, rid))
+    return get(rid)
+
+
+def record_view(rid, role, play_pressed, visible_s, now=None) -> dict:
+    """Instagram reels: the editor clicked into the embed (play_pressed) and the seconds it was open and visible.
+    One call adds at most VIEW_CAP_S and no more than the time since the previous call plus 5 s, so a burst of
+    calls cannot add up time that did not pass."""
+    now = time.time() if now is None else now
+    if not isinstance(play_pressed, bool):
+        raise ValueError("play_pressed must be true or false")
+    if isinstance(visible_s, bool) or not isinstance(visible_s, (int, float)) or not math.isfinite(visible_s) \
+            or visible_s < 0:
+        raise ValueError("visible_s must be a number of seconds")
+    _c()
+    with db.transaction() as conn:
+        r = get_row(rid)
+        if r is None or r["status"] not in ("live", "archived"):
+            raise ValueError(GONE)
+        if r["kind"] != "instagram":
+            raise ValueError("Only Instagram reels report views; others report what was played")
+        if role == "editor":
+            cap = VIEW_CAP_S if r["last_view_at"] is None else min(VIEW_CAP_S, max(0.0, now - r["last_view_at"]) + 5)
+            conn.execute("UPDATE editor_refs SET play_pressed=MAX(play_pressed, ?), visible_s=visible_s+?,"
+                         " last_view_at=?, last_played_at=? WHERE id=?",
+                         (int(play_pressed), min(float(visible_s), cap), now, now, rid))
+            r = get_row(rid)
+            if r["watched_at"] is None and _pct(r) >= WATCHED_PCT:
+                conn.execute("UPDATE editor_refs SET watched_at=? WHERE id=?", (now, rid))
     return get(rid)
 
 
