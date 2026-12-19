@@ -435,6 +435,23 @@ def test_browser_probe_helpers():
     assert "Access Denied" in t and "403" in t and len(t.splitlines()) == 3
 
 
+def test_browser_probe_saves_wanted_xhr_bodies(tmp_path):
+    import base64
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("browser_probe", Path(__file__).parent.parent / "scripts" / "browser_probe.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    assert probe.save_body(tmp_path, 0, ('{"a": 1}', False)) == "xhr-0.json"
+    assert probe.save_body(tmp_path, 1, (base64.b64encode(b'{"b": 2}').decode(), True)) == "xhr-1.json"
+    assert (tmp_path / "xhr-0.json").read_text() == '{"a": 1}' and (tmp_path / "xhr-1.json").read_text() == '{"b": 2}'
+
+
+def test_housing_search_results_xhr_is_captured():
+    from flats import browser
+    assert browser.wanted_xhr("https://mightyzeus-mum.housing.com/api/gql/stale?apiName=SEARCH_RESULTS&emittedFrom=x")
+    assert not browser.wanted_xhr("https://mightyzeus-mum.housing.com/api/gql?apiName=GET_CITY_CLUSTER")
+
+
 def test_resolve_probe_helpers():
     import importlib.util
     spec = importlib.util.spec_from_file_location("resolve_probe", Path(__file__).parent.parent / "scripts" / "resolve_probe.py")
@@ -647,6 +664,19 @@ def test_the_city_and_area_are_whole_words():
     # whole words: Sector 10 is not Sector 1; the plain "Sector 1" beats "Sector 1 Extension"
     assert match_suggestion(["Sector 10, Noida"], "Sector 1", "Noida") is None
     assert match_suggestion(["Sector 1 Extension, Noida", "Sector 1, Noida"], "Sector 1", "Noida") == 1
+    # a text starting with the area beats one naming it later, even one with the city as well
+    assert match_suggestion(["Dr Ambedkar Nagar, Ramamurthy Nagar, Bengaluru", "Ramamurthy Nagar Main Road"],
+                            "Ramamurthy Nagar", "Bengaluru") == 1
+
+
+def test_housing_rent_url_is_the_buy_gid_page_moved_to_rent():
+    from flats.resolve import rent_url
+    from flats.sources import link_mode
+    u = rent_url("https://housing.com/in/buy/bengaluru/dr-ambedkar-nagar-ramamurthy-nagar-gid/")
+    assert u == "https://housing.com/in/rent/bengaluru/dr-ambedkar-nagar-ramamurthy-nagar-gid/" and link_mode(u) == "rent"
+    assert rent_url("https://housing.com/in/buy/bengaluru/x-gid/?page=2") == "https://housing.com/in/rent/bengaluru/x-gid/?page=2"
+    other = "https://housing.com/rent/flats-for-rent-in-ramamurthy-nagar-bengaluru-P1"
+    assert rent_url(other) == other
 
 
 async def test_two_failed_lookups_stop_lookups_for_that_source_this_search():
@@ -679,6 +709,23 @@ async def test_a_housing_guess_with_no_listings_says_so_and_an_owner_link_does_n
     monkeypatch.setattr(config, "_data", {"flats_area_urls": {"bangalore|ramamurthy-nagar": {
         "housing": "https://housing.com/rent/flats-for-rent-in-ramamurthy-nagar-bengaluru-P1"}}})
     assert await housing.fetch(q, "Ramamurthy Nagar", None, f) == []
+
+
+async def test_a_housing_page_with_its_listings_xhr_but_no_parser_says_the_format_is_unknown(monkeypatch):
+    from flats import browser
+    from flats.models import Query
+    from flats.sources import NoAreaPage, housing
+
+    async def nothing(*a, **k):
+        return []
+
+    async def page(http, url, parse, delay):  # a page whose only capture is a SEARCH_RESULTS body nobody reads
+        return parse(browser.with_xhr("<html></html>", ['{"data": {"searchResults": {"unknown": 1}}}']))
+    monkeypatch.setattr(housing, "ensure_area_url", nothing)
+    monkeypatch.setattr(housing, "cached_page", page)
+    q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
+    with pytest.raises(NoAreaPage, match="^Housing listings arrive in a format the hub cannot read yet$"):
+        await housing.fetch(q, "Ramamurthy Nagar", None, fetcher(Fake()))
 
 
 async def test_a_dead_devtools_socket_closes_the_browser():

@@ -48,7 +48,7 @@ _MARKER = re.compile(r"cf-challenge|cf_chl_opt|id=.?px-captcha|_Incapsula_Resour
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.I)
 SHORT_PAGE = 3000
 LOCALE, TIMEZONE = "en-IN", "Asia/Kolkata"
-XHR_KEYS = ("bulkPropertyDetails",)
+XHR_KEYS = ("bulkPropertyDetails", "apiName=SEARCH_RESULTS")
 XHR_MAX = 20  # captured answers per page
 _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 

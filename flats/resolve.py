@@ -147,13 +147,14 @@ def match_suggestion(texts: list[str], area: str, city: str = "") -> int | None:
     it loosely (loose_same, the whole text or one comma part; with a city given, only where the city shows, so a
     same-sounding place elsewhere is passed over and the next query still runs). Best first: the area is the whole
     first part of the text and the city shows, then the city shows, then the area is the whole first part, then the
-    first that names it."""
+    first that names it; a text that starts with the area beats all of those."""
     want = _norm(area)
     for same in (lambda t: has_words(t, want),
                  lambda t: (not city or has_city(t, city)) and any(loose_same(p, area) for p in (t, *t.split(",")))):
         hits = [i for i, t in enumerate(texts) if same(t)]
         if hits:
-            return max(hits, key=lambda i: (2 * (_norm(texts[i].split(",")[0]) == want) + has_city(texts[i], city), -i))
+            return max(hits, key=lambda i: (f"{_norm(texts[i])} ".startswith(want + " "),
+                                            2 * (_norm(texts[i].split(",")[0]) == want) + has_city(texts[i], city), -i))
     return None
 
 
@@ -166,6 +167,11 @@ def url_names(url: str, place: str) -> bool:
         return True
     w = re.findall(r"[a-z0-9]+", path)
     return any(loose_same("".join(w[i:j]), place) for i in range(len(w)) for j in range(i + 1, min(i + 5, len(w) + 1)))
+
+
+def rent_url(url: str) -> str:
+    """Housing's search lands on /in/buy/<city>/<slug>-gid/ whatever tab is on; the rent page has the same gid slug."""
+    return re.sub(r"^(https://housing\.com/in/)buy(/[^/?#]+/[^/?#]+-gid/)", r"\1rent\2", url)
 
 
 def queries(area: str, names=()) -> list[tuple[str, str]]:
@@ -355,9 +361,12 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "", name
             pass
         await tab.sleep(4)
         check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
-        if await tab.evaluate(TAB_JS % json.dumps(mode)):
-            await (await tab.select("[data-hub-probe-tab]")).click()
-            await tab.sleep(1)
+        try:  # the tab is a nicety: Housing's fails ("Could not find node") and rent_url covers it
+            if await tab.evaluate(TAB_JS % json.dumps(mode)):
+                await (await tab.select("[data-hub-probe-tab]")).click()
+                await tab.sleep(1)
+        except Exception:
+            pass
         el, _, _ = await _wait_input(tab)
         i, texts = await _suggest(tab, el, area, city, names)
         start = await tab.evaluate("location.href")
@@ -374,7 +383,7 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "", name
             raise LookupError("the site did not leave the home page")
         if city and not (has_city(texts[i], city) or has_city(url, city)):  # same-named locality in another city
             raise LookupError("the suggestion and the URL do not name the city")
-        return url
+        return rent_url(url) if site == "housing" and mode == "rent" else url
     finally:
         try:
             await tab.close()

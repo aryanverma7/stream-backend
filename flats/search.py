@@ -417,7 +417,8 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     source_status(name, state="skipped", error=errors[name])
                     break
                 except NoAreaPage as e:  # the page came back (not blocked) but the guessed URL is no area page
-                    errors[name] = "; ".join(filter(None, (errors.get(name), str(e))))
+                    if str(e) not in (errors.get(name) or ""):  # one line per message, not one per area
+                        errors[name] = "; ".join(filter(None, (errors.get(name), str(e))))
                     fetched = True
                     source_status(name, areas_done=i + 1, error=errors[name])
                 except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
