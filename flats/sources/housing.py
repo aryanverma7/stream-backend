@@ -35,6 +35,20 @@ def _items(page: str) -> list[dict]:
     return out
 
 
+def _json(text: str):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _has_items(data) -> bool:
+    # ponytail: "any non-empty list" guesses that SEARCH_RESULTS holds results; the parser task replaces this
+    if isinstance(data, list):
+        return bool(data)
+    return isinstance(data, dict) and any(_has_items(v) for v in data.values())
+
+
 def _feature(x: dict, label: str) -> str:
     return next((str(f.get("description") or "") for f in x.get("features") or []
                  if isinstance(f, dict) and f.get("label") == label), "")
@@ -198,8 +212,8 @@ def search_url(q: Query, area: str, page: int) -> str:
 def _parse_page(url: str, mode: str, seen: dict | None = None):
     def read(body: str) -> list[Listing]:
         from flats.imports import read_ld_json  # imports.py imports the sources: read lazily
-        if seen is not None:  # a captured XHR (SEARCH_RESULTS) came back: the page is there, its format is the gap
-            seen["xhr"] = bool(_XHR.search(body))
+        if seen is not None:  # a captured XHR holding some list items: the page has results, its format is the gap
+            seen["xhr"] = any(_has_items(_json(m.group(1))) for m in _XHR.finditer(body))
         # a shape this cannot read is an empty page (cached_page logs it, never caches it), never an error
         try:
             return parse(body, mode) or read_ld_json(body, url, mode)
@@ -223,7 +237,7 @@ async def fetch(q: Query, area: str, center, http) -> list[Listing]:
         seen = {}
         got = await cached_page(http, url, _parse_page(url, q.mode, seen), DELAY)
         if not got:  # no wall and no listings: the area is done
-            if seen.get("xhr") and page == 1 and not out:
+            if seen.get("xhr") and page == 1:
                 # ponytail: SEARCH_RESULTS has no parser yet (no real body seen); parse it once the probe saves one
                 raise UnreadableListings("Housing listings arrive in a format the hub cannot read yet")
             if page == 1 and area_url(NAME, q.city, area, {}, q.mode) is None:  # the guess: Housing has no such page

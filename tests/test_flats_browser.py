@@ -714,18 +714,35 @@ async def test_a_housing_guess_with_no_listings_says_so_and_an_owner_link_does_n
 async def test_a_housing_page_with_its_listings_xhr_but_no_parser_says_the_format_is_unknown(monkeypatch):
     from flats import browser
     from flats.models import Query
-    from flats.sources import NoAreaPage, housing
+    from flats.sources import housing
 
     async def nothing(*a, **k):
         return []
 
     async def page(http, url, parse, delay):  # a page whose only capture is a SEARCH_RESULTS body nobody reads
-        return parse(browser.with_xhr("<html></html>", ['{"data": {"searchResults": {"unknown": 1}}}']))
+        return parse(browser.with_xhr("<html></html>", ['{"data": {"searchResults": {"items": [{"x": 1}]}}}']))
     monkeypatch.setattr(housing, "ensure_area_url", nothing)
     monkeypatch.setattr(housing, "cached_page", page)
     q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
-    with pytest.raises(NoAreaPage, match="^Housing listings arrive in a format the hub cannot read yet$"):
+    with pytest.raises(housing.UnreadableListings, match="^Housing listings arrive in a format the hub cannot read yet$"):
         await housing.fetch(q, "Ramamurthy Nagar", None, fetcher(Fake()))
+
+
+async def test_a_housing_xhr_with_only_empty_lists_is_an_empty_page(monkeypatch):
+    from flats import browser
+    from flats.models import Query
+    from flats.sources import housing
+
+    async def nothing(*a, **k):
+        return []
+
+    async def page(http, url, parse, delay):  # a real zero-result answer: every list in it is empty
+        return parse(browser.with_xhr("<html></html>", ['{"data": {"searchResults": {"items": [], "n": 0}}}']))
+    monkeypatch.setattr(housing, "ensure_area_url", nothing)
+    monkeypatch.setattr(housing, "cached_page", page)
+    monkeypatch.setattr(housing, "area_url", lambda *a: "https://housing.com/in/rent/bengaluru/x-gid/")  # not a guess
+    q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
+    assert await housing.fetch(q, "Ramamurthy Nagar", None, fetcher(Fake())) == []
 
 
 async def test_an_empty_housing_page_2_with_an_xhr_keeps_page_1(monkeypatch):
