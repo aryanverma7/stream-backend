@@ -94,3 +94,35 @@ async def test_pages_with_no_listings_are_done_with_a_message(monkeypatch):
     _, st = await _run(monkeypatch, fetch)
     assert st["state"] == "done" and st["error"] == (
         "0 listings found for these areas and filters")
+
+
+@pytest.mark.asyncio
+async def test_no_area_page_is_named_per_area_not_a_silent_zero(monkeypatch):
+    from flats.sources import NoAreaPage
+
+    async def fetch(q, area, center, http):
+        if area == "Baner":
+            raise NoAreaPage(f"Housing has no page for {area}; add its link")
+        return [_flat(area)]
+    _, st = await _run(monkeypatch, fetch)
+    assert st["state"] == "done" and st["listings"] == 1 and st["error"] == "Housing has no page for Baner; add its link"
+
+    async def none(q, area, center, http):
+        raise NoAreaPage(f"no page for {area}")
+    _, st = await _run(monkeypatch, none)
+    assert st["state"] == "done" and st["error"] == "no page for Baner; no page for Aundh"
+
+
+@pytest.mark.asyncio
+async def test_every_area_without_a_page_is_done_and_clears_the_backoff(monkeypatch):
+    from flats.sources import NoAreaPage
+    oks = []
+    real_ok = blocks.ok
+    monkeypatch.setattr(blocks, "ok", lambda key: (oks.append(key), real_ok(key)))
+
+    async def none(q, area, center, http):
+        raise NoAreaPage(f"Housing found nothing for {area}")
+    _, st = await _run(monkeypatch, none)
+    assert st["state"] == "done" and st["areas_done"] == 2
+    assert st["error"] == "Housing found nothing for Baner; Housing found nothing for Aundh"
+    assert oks == ["source:nobroker"]  # the pages did load

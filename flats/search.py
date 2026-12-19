@@ -16,7 +16,7 @@ from core.logger import get_logger
 from flats import alerts, blocks, browser, commute, nearby, photos, society, store, usage
 from flats.models import Listing, Query, _is_num, in_india, km
 from flats import sources
-from flats.sources import Blocked, Http, PageLimit, acres99, housing, magicbricks, nobroker, squareyards
+from flats.sources import Blocked, Http, NoAreaPage, PageLimit, acres99, housing, magicbricks, nobroker, squareyards
 
 log = get_logger("flats")
 SOURCES = {"magicbricks": magicbricks, "nobroker": nobroker, "squareyards": squareyards,
@@ -416,6 +416,11 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                     errors[name] = str(e)
                     source_status(name, state="skipped", error=errors[name])
                     break
+                except NoAreaPage as e:  # the page came back (not blocked) but the guessed URL is no area page
+                    if str(e) not in (errors.get(name) or ""):  # one line per message, not one per area
+                        errors[name] = "; ".join(filter(None, (errors.get(name), str(e))))
+                    fetched = True
+                    source_status(name, areas_done=i + 1, error=errors[name])
                 except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
                     errors[name] = str(e)
                     alerts.add(name, "browser_unavailable", str(e))
@@ -444,10 +449,10 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 if failed and not fetched:
                     source_status(name, state="failed", area=None, error="every area failed to load")
                 elif fetched and not got:
-                    errors[name] = "0 listings found for these areas and filters"
+                    errors.setdefault(name, "0 listings found for these areas and filters")
                     source_status(name, state="done", area=None, error=errors[name])
                 else:
-                    source_status(name, state="done", area=None)
+                    source_status(name, state="done", area=None, error=errors.get(name))
             if fetched:  # only a page that came back proves the site lets the hub in again
                 blocks.ok(f"source:{name}")
                 alerts.ok(name)

@@ -48,7 +48,7 @@ _MARKER = re.compile(r"cf-challenge|cf_chl_opt|id=.?px-captcha|_Incapsula_Resour
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.I)
 SHORT_PAGE = 3000
 LOCALE, TIMEZONE = "en-IN", "Asia/Kolkata"
-XHR_KEYS = ("bulkPropertyDetails",)
+XHR_KEYS = ("bulkPropertyDetails", "apiName=SEARCH_RESULTS")
 XHR_MAX = 20  # captured answers per page
 _USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
 
@@ -340,6 +340,12 @@ def usable() -> bool:
     return enabled() and status()["installed"] is True
 
 
+def _dead_socket(e: BaseException) -> bool:
+    """websockets' "timed out during opening handshake": Chrome's DevTools socket is gone, so this browser is
+    useless and must be closed like a page timeout (the next page relaunches)."""
+    return "handshake" in str(e).lower()
+
+
 class BrowserFetcher:
 
     def __init__(self, backend: str | None = None, proxies=None, proxy_mode: str | None = None,
@@ -357,6 +363,7 @@ class BrowserFetcher:
         self.index = random.randrange(len(self.proxies)) if self.proxies else 0
         self.session = None
         self.next_area: set[str] = set()  # sources whose next real load starts a new area (AREA_GAP first)
+        self.lookup_failures: dict[str, int] = {}  # failed area lookups per source this search (sources.ensure_area_url)
         # ponytail: one page, one lock: sources share the fetcher one page at a time. A page per fetch if
         # several browser sources ever need to run side by side.
         self.lock = asyncio.Lock()
@@ -418,10 +425,11 @@ class BrowserFetcher:
         except asyncio.CancelledError:
             raise
         except TimeoutError as e:
-            if cm is None or not cm.expired():  # the page's own timeout (a missing element): a plain failure
+            if (cm is None or not cm.expired()) and not _dead_socket(e):  # the page's own timeout (a missing element)
                 raise RuntimeError(self._clean(e)) from None
             await self._close()  # a page that never finishes must not hold the lock for the whole search
-            raise RuntimeError(f"page took over {PAGE_TIMEOUT} s") from None
+            raise RuntimeError(f"page took over {PAGE_TIMEOUT} s" if cm is not None and cm.expired()
+                               else self._clean(e)) from None
         except (Blocked, BrowserUnavailable) as e:  # same kind, text cleaned: errors[] and events quote it
             raise type(e)(redact(str(e), self.proxies)) from None
         except Exception as e:  # backend errors can quote the proxy URL with its password
@@ -473,10 +481,11 @@ class BrowserFetcher:
             except asyncio.CancelledError:
                 raise
             except TimeoutError as e:
-                if cm is None or not cm.expired():
+                if (cm is None or not cm.expired()) and not _dead_socket(e):
                     raise RuntimeError(self._clean(e)) from None
                 await self._close()
-                raise RuntimeError(f"area lookup took over {RESOLVE_TIMEOUT} s") from None
+                raise RuntimeError(f"area lookup took over {RESOLVE_TIMEOUT} s" if cm is not None and cm.expired()
+                                   else self._clean(e)) from None
             except (Blocked, BrowserUnavailable, LookupError) as e:
                 raise type(e)(redact(str(e), self.proxies)) from None
             except Exception as e:

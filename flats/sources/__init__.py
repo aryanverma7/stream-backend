@@ -33,6 +33,11 @@ class PageLimit(Exception):
     with no alert and no backoff: the site refused nothing."""
 
 
+class NoAreaPage(Exception):
+    """The hub's guessed area URL came back as a readable page with no listings (no wall): the site has no page
+    there, so the owner must add its link. search.run records it under errors[source], never as a silent 0."""
+
+
 class Http:
     """One aiohttp session. Every request waits first: these sites rate-limit hard, and
     MagicBricks answers a burst with "We'll be back soon!" for several minutes."""
@@ -171,6 +176,7 @@ def area_url(source: str, city: str, area: str, params: dict, mode: str | None =
 
 _resolve_failed: dict[str, float] = {}
 RESOLVE_RETRY_SECONDS = 3600
+LOOKUP_FAILS_MAX = 2  # per search and source (the fetcher's lookup_failures): then guess or owner URL only
 NAME_PARTS = ("suburb", "neighbourhood", "quarter", "residential")  # Nominatim address parts, then layouts (never the road: a road runs through other localities)
 _last_nominatim = 0.0
 
@@ -222,6 +228,9 @@ area. Failure only logs (a wrong or missing URL falls back to the hub's guess) a
     now = time.monotonic()
     if now - _resolve_failed.get(key, -RESOLVE_RETRY_SECONDS) < RESOLVE_RETRY_SECONDS:
         return
+    fails = getattr(http, "lookup_failures", None)  # one per search: a lookup can take RESOLVE_TIMEOUT per area
+    if fails is not None and fails.get(source, 0) >= LOOKUP_FAILS_MAX:
+        return
     try:
         from flats.resolve import url_names
         # other names only for a fetcher that can look up (a camoufox one cannot: no request for nothing)
@@ -237,6 +246,8 @@ area. Failure only logs (a wrong or missing URL falls back to the hub's guess) a
         raise
     except Exception as e:
         _resolve_failed[key] = now
+        if fails is not None:
+            fails[source] = fails.get(source, 0) + 1
         log.info("flats: %s area URL for %r not found (%s: %s)", source, area, type(e).__name__, str(e)[:120])
         return
     store.cache_put("flat_area_urls", {key: url})

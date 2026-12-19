@@ -5,11 +5,12 @@
 Same launch as the hub (flats/browser.py _Nodriver: en-IN, Asia/Kolkata, no proxy). For each run, DIR/<mode>/
 gets summary.json (final URL, title, status of the first document, HTML length, first 300 characters of visible
 text, whether it looks like a challenge page, every XHR/fetch/document response with status and size),
-page.html and screenshot.png. Cookies are never read, printed or saved. Exits 0 even when the site blocks.
+page.html, screenshot.png and xhr-<n>.json (the body of each response matching XHR_KEYS). Cookies are never read, printed or saved. Exits 0 even when the site blocks.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import asyncio
 import json
 import sys
@@ -36,6 +37,14 @@ def table(rows: list[dict]) -> str:
     for r in rows:
         lines.append("  ".join(str(r.get(c, "")).ljust(8) for c in cols[:-1]) + "  " + str(r.get("title", ""))[:60])
     return "\n".join(lines)
+
+
+def save_body(d: Path, n: int, got) -> str:
+    """Write one getResponseBody answer (body, base64_encoded) to d/xhr-<n>.json; returns the file name."""
+    body, b64 = got
+    name = f"xhr-{n}.json"
+    (d / name).write_bytes(base64.b64decode(body) if b64 else body.encode("utf-8"))
+    return name
 
 
 async def run(url: str, out: Path, headless: bool) -> dict:
@@ -76,6 +85,11 @@ async def run(url: str, out: Path, headless: bool) -> dict:
                    blocked=browser._wall(html), xhr=len(nets), wanted=sum(r["wanted"] for r in nets),
                    responses=list(responses.values()))
         (d / "page.html").write_text(html, encoding="utf-8")
+        for n, (rid, r) in enumerate((k, v) for k, v in list(responses.items()) if v["wanted"]):
+            try:
+                r["body_file"] = save_body(d, n, await tab.send(cdp.network.get_response_body(rid)))
+            except Exception as e:  # an evicted or failed body: say so and carry on
+                r["body_file"] = f"{type(e).__name__}: {e}"
         await tab.save_screenshot(str(d / "screenshot.png"))
     except Exception as e:  # report and carry on: a failed run is evidence too
         row["error"] = f"{type(e).__name__}: {e}"
