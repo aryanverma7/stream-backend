@@ -226,25 +226,32 @@ def test_housing_real_rent_page_reads_every_card():
     # the owner's page (2026-12-19, window mode, no listings XHR): 30 cards in ld+json, seller names scrubbed
     ls = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(json.loads((FX / "housing_rent_page.json").read_text())))
     # every card has price, coords and a photo; only the 1 RK has no BHK
-    assert ls[0].locality == "Jyotipuram"  # containedInPlace.name wins over the address
     assert len(ls) == 30 and [l.id for l in ls if not (l.price and l.bhk and l.lat and l.images)] == ["21675518"]
     by_id = {l.id: l for l in ls}
     assert by_id["21690466"].bhk == 3 and by_id["21690466"].builtup_sqft == 2400  # an independent floor
     assert by_id["20721133"].bhk == 3  # a villa (SingleFamilyResidence)
-    assert all(l.locality is None or len(l.locality) <= 40 for l in ls)
-    # without containedInPlace the address is cut: the text before "48k Include ..."
+    # every card's locality is the title's place, even where containedInPlace is a project or block
     blocks = json.loads((FX / "housing_rent_page.json").read_text())
-    for b in blocks:
-        b.pop("containedInPlace", None)
-    ls = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(blocks))
-    assert all(l.locality is None or len(l.locality) <= 40 for l in ls)
-    assert "Mahindra Eden Kanakpura Road" in {l.locality for l in ls}
-    # the cut is at a price or size, not any number
-    card = next(b for b in blocks if "/rent/" in str(b.get("url", "")))
-    got = []
-    for address in ("12th Main Road, HSR Layout", "Sector 5", "Mahindra Eden Kanakpura Road 48k Include maintenance"):
-        got += [l.locality for l in housing._parse_page(HOUSING_HA, "rent")(housing_ld_page([{**card, "address": address}]))]
-    assert got == ["12th Main Road", "Sector 5", "Mahindra Eden Kanakpura Road"]
+    cards = [b for b in blocks if "/rent/" in str(b.get("url", ""))]
+    assert [l.locality for l in ls] == [b["name"].split(" for rent in ")[1] for b in cards]
+    assert ls[0].locality == "Jyotipuram"
+    project = next(b for b in cards if (b.get("containedInPlace") or {}).get("name") == "Nitesh Forest Hills")
+    assert by_id[housing._RENT_URL.match(project["url"]).group(1)].locality == "K R Puram"
+    parse = lambda **kw: housing._parse_page(HOUSING_HA, "rent")(housing_ld_page([{**cards[0], **kw}]))[0].locality
+    # no title: the url slug after -on-rent-in- minus the city
+    assert parse(name="") == "Jyotipuram"
+    assert parse(name="", url="https://housing.com/rent/9-500-sqft-1-bhk-apartment-on-rent-in-hsr-layout-bengaluru") \
+        == "Hsr Layout"
+    # no title nor slug: the address, cut at a price or size (any case), not any number
+    bare = "https://housing.com/rent/9-500-sqft-1-bhk-x"
+    got = [parse(name="", url=bare, address=a) for a in (
+        "12th Main Road, HSR Layout", "Sector 5", "Mahindra Eden Kanakpura Road 48k Include maintenance",
+        "Sunny Homes 2 Bhk near park", "Green Acres 1203 Sqft corner")]
+    assert got == ["12th Main Road", "Sector 5", "Mahindra Eden Kanakpura Road", "Sunny Homes", "Green Acres"]
+    # the 40-character cap cuts at the last space, never mid-word
+    long = "Whitefield Hoskote Road Kannamangala Village Extension"
+    assert parse(name=f"2 BHK Flat for rent in {long}") == "Whitefield Hoskote Road Kannamangala"
+    assert housing._cap("x" * 50) == "x" * 40
 
 
 def test_housing_rent_page_is_one_listing_per_card():

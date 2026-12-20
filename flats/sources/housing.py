@@ -89,7 +89,27 @@ def _https(v) -> str | None:
     return v if isinstance(v, str) and v.startswith("https://") else None
 
 
-_PRICE_TOKEN = re.compile(r"\b\d+(?:\.\d+)?\s*(?:k|K|lakh|L|bhk|BHK|sqft)\b")
+_PRICE_TOKEN = re.compile(r"\b\d+(?:\.\d+)?\s*(?:k|lakh|l|bhk|sqft)\b", re.I)
+_TITLE_PLACE = re.compile(r"\bfor rent in\s+(.+)", re.I)
+
+
+def _cap(s: str, n: int = 40) -> str:
+    """At most n characters, cut at the last space (a single longer word is cut at n)."""
+    s = s.strip()
+    return s if len(s) <= n else (s[:n + 1].rsplit(" ", 1)[0] if " " in s[:n + 1] else s[:n]).strip()
+
+
+def _rent_locality(x: dict, url: str) -> str | None:
+    # the title's place ("2 BHK Flat for rent in Jyotipuram"); else the url slug after -on-rent-in- minus the city;
+    # else the address, which may be a whole description ("Mahindra Eden Kanakpura Road 48k Include ..."): its first
+    # part up to a price/size token. containedInPlace is not used: it is often a project or block ("Block 2").
+    m = _TITLE_PLACE.search(str(x.get("name") or ""))
+    if not m and "-on-rent-in-" in url:
+        slug = url.split("-on-rent-in-", 1)[1].split("?")[0].strip("/").rsplit("-", 1)[0]
+        place = slug.replace("-", " ").title()
+    else:
+        place = m.group(1) if m else _PRICE_TOKEN.split(str(x.get("address") or "").split(",")[0])[0]
+    return _cap(place) or None
 
 
 def _rent_card(x: dict, mode: str, types) -> Listing | None:
@@ -111,15 +131,10 @@ def _rent_card(x: dict, mode: str, types) -> Listing | None:
     name = str(seller.get("name") or "").strip()
     seller_url = str(seller.get("url") or "")
     seller_url = BASE + seller_url if seller_url.startswith("/") and not seller_url.startswith("//") else seller_url
-    # the card's own place (containedInPlace.name) when given; else the address, which may be a whole description
-    # ("Mahindra Eden Kanakpura Road 48k Include ..."): its first part up to a price/size token, at most 40 characters
-    # ("12th Main Road" and "Sector 5" stay whole)
-    place = x["containedInPlace"].get("name") if isinstance(x.get("containedInPlace"), dict) else None
     return Listing(
         source=NAME, id=lid, mode=mode, url=url, title=str(x.get("name") or ""),
         price=to_int(offer.get("price")), bhk=to_int(m.group(3)), builtup_sqft=to_int(m.group(2)),
-        locality=place.strip() if isinstance(place, str) and place.strip() else
-        _PRICE_TOKEN.split(str(x.get("address") or "").split(",")[0])[0].strip()[:40].strip() or None,
+        locality=_rent_locality(x, url),
         lat=lat, lon=lon,
         images=list(dict.fromkeys(u for u in (_https(x.get("photo")), _https(x.get("image"))) if u)),
         # never guess owner: only a RealEstateAgent seller is known to be an agent
