@@ -155,7 +155,16 @@ def _stored_area_url(source: str, city: str, area: str, mode: str | None) -> str
             c, _, a = str(key).partition("|")
             if _city(c) == _city(city) and slug(a) == slug(area) and isinstance(urls, dict) and urls.get(source):
                 return urls[source]  # the owner's word, even a bad one: area_url refuses it, no auto lookup then
-    return store.cache_get("flat_area_urls", _resolved_key(source, city, area, mode or "")) if mode else None
+    hit = store.cache_get("flat_area_urls", _resolved_key(source, city, area, mode)) if mode else None
+    return hit if mode_url_ok(hit, source, mode) else None  # an older build's bad find is looked up again
+
+
+def mode_url_ok(url, source: str, mode: str | None) -> bool:
+    """Housing's rent search pages are /rent/flats-for-rent-in-<area>-<place>-<city>-<id>; its /in/rent/...-gid/
+    form is a 404 (seen 2026-12-19) and /in/buy/ is a buy page, so a Housing rent link must be the first form."""
+    if source != "housing" or mode != "rent":
+        return True
+    return isinstance(url, str) and urlsplit(url.strip()).path.startswith("/rent/flats-for-rent-in-")
 
 
 def area_url(source: str, city: str, area: str, params: dict, mode: str | None = None) -> str | None:
@@ -164,7 +173,7 @@ def area_url(source: str, city: str, area: str, params: dict, mode: str | None =
     None when there is none, it fails area_url_ok, or it is a rent link for a buy search (or the reverse):
     the hub's guess is used then, so a page is never labelled with the wrong mode."""
     url = _stored_area_url(source, city, area, mode)
-    if not area_url_ok(url, source) or (mode and link_mode(url) not in (None, mode)):
+    if not area_url_ok(url, source) or (mode and link_mode(url) not in (None, mode)) or not mode_url_ok(url, source, mode):
         return None
     p = urlsplit(url.strip())
     # the link's own page= is dropped: the hub pages it (page 1 passes no page, as its own URLs do)
@@ -238,6 +247,7 @@ area. Failure only logs (a wrong or missing URL falls back to the hub's guess) a
         url = await http.resolve(source, area, mode, city, names)
         why = ("area_url_ok" if not area_url_ok(url, source) else
                f"link_mode {link_mode(url)} != {mode}" if link_mode(url) != mode else
+               "mode_url_ok" if not mode_url_ok(url, source, mode) else
                "url_names" if not any(url_names(url, p) for p in (area, *names)) else None)
         if why:
             path = urlsplit(url).path if isinstance(url, str) else repr(url)[:40]

@@ -171,11 +171,6 @@ def url_names(url: str, place: str) -> bool:
     return any(loose_same("".join(w[i:j]), place) for i in range(len(w)) for j in range(i + 1, min(i + 5, len(w) + 1)))
 
 
-def rent_url(url: str) -> str:
-    """Housing's search lands on /in/buy/<city>/<slug>-gid/ whatever tab is on; the rent page has the same gid slug."""
-    return re.sub(r"^(https://housing\.com/in/)buy(/[^/?#]+/[^/?#]+-gid/)", r"\1rent\2", url)
-
-
 def queries(area: str, names=()) -> list[tuple[str, str]]:
     """(text to type, what the suggestion must name), at most QUERIES_MAX: the area, a prefix of it (a site may
     spell it apart, "Jayan" finds "Jayanti Nagar"), then the place's other names (its suburb, road, layout)."""
@@ -229,6 +224,11 @@ TAB_JS = """(() => {
   e.setAttribute('data-hub-probe-tab', '1'); return e.tagName.toLowerCase() + ' ' + (e.className || '');
 })()"""
 
+CLICK_TAB_JS = """(() => {
+  const e = document.querySelector('[data-hub-probe-tab]');
+  if (!e) return false; e.click(); return true;
+})()"""
+
 BUTTON_JS = """(() => {
   const e = Array.from(document.querySelectorAll('button,[role=button],input[type=submit],a')).find(e => {
     const r = e.getBoundingClientRect();
@@ -238,6 +238,23 @@ BUTTON_JS = """(() => {
   if (!e) return '';
   e.setAttribute('data-hub-probe-go', '1'); return e.tagName.toLowerCase() + ' ' + (e.innerText || '').trim().slice(0, 40);
 })()"""
+
+
+async def _choose_tab(tab, mode: str) -> bool:
+    """Click the tab whose text is exactly the mode ("rent"/"buy"); when nodriver's click fails (Housing's:
+    "Could not find node") the element is clicked from the page's own JS. False when neither worked."""
+    try:
+        if not await tab.evaluate(TAB_JS % json.dumps(mode)):
+            return False
+        try:
+            await (await tab.select("[data-hub-probe-tab]")).click()
+        except Exception:
+            if not await tab.evaluate(CLICK_TAB_JS):
+                return False
+        await tab.sleep(1)
+        return True
+    except Exception:
+        return False
 
 
 async def _type(el, text: str, tab) -> None:
@@ -363,12 +380,9 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "", name
             pass
         await tab.sleep(4)
         check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
-        try:  # the tab is a nicety: Housing's fails ("Could not find node") and rent_url covers it
-            if await tab.evaluate(TAB_JS % json.dumps(mode)):
-                await (await tab.select("[data-hub-probe-tab]")).click()
-                await tab.sleep(1)
-        except Exception:
-            pass
+        # a site lands on its buy pages unless Rent is chosen (Housing: /in/buy/...), so rent needs the tab
+        if not await _choose_tab(tab, mode) and mode == "rent":
+            raise LookupError("the Rent tab could not be clicked")
         el, _, _ = await _wait_input(tab)
         i, texts = await _suggest(tab, el, area, city, names)
         start = await tab.evaluate("location.href")
@@ -385,7 +399,7 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "", name
             raise LookupError("the site did not leave the home page")
         if city and not (has_city(texts[i], city) or has_city(url, city)):  # same-named locality in another city
             raise LookupError("the suggestion and the URL do not name the city")
-        return rent_url(url) if site == "housing" and mode == "rent" else url
+        return url
     finally:
         try:
             await tab.close()

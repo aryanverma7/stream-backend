@@ -111,7 +111,10 @@ def _rent_card(x: dict, mode: str, types) -> Listing | None:
     return Listing(
         source=NAME, id=lid, mode=mode, url=url, title=str(x.get("name") or ""),
         price=to_int(offer.get("price")), bhk=to_int(m.group(3)), builtup_sqft=to_int(m.group(2)),
-        locality=str(x.get("address") or "").split(",")[0].strip() or None, lat=lat, lon=lon,
+        # a card's address may be a whole description ("Mahindra Eden Kanakpura Road 48k Include ..."): its first
+        # part up to the first number, at most 40 characters
+        locality=re.split(r"\d", str(x.get("address") or "").split(",")[0])[0].strip()[:40].strip() or None,
+        lat=lat, lon=lon,
         images=list(dict.fromkeys(u for u in (_https(x.get("photo")), _https(x.get("image"))) if u)),
         # never guess owner: only a RealEstateAgent seller is known to be an agent
         posted_by="agent" if "RealEstateAgent" in types(seller) else None,
@@ -202,11 +205,12 @@ def parse(page: str, mode: str) -> list[Listing]:
     return out
 
 
-def search_url(q: Query, area: str, page: int) -> str:
-    kind = "rent" if q.mode == "rent" else "buy"
+def search_url(q: Query, area: str, page: int) -> str | None:
+    """The stored link, else the guess for buy. None for rent: its pages carry an id only Housing's own search box
+    gives (/rent/flats-for-rent-in-...-<id>; /in/rent/...-gid/ is a 404, seen 2026-12-19)."""
     city = _CITY.get(q.city.strip().lower(), slug(q.city))
-    return area_url(NAME, q.city, area, {"page": page} if page > 1 else {}, q.mode) or \
-        f"{BASE}/in/{kind}/{city}/{slug(area)}-gid/" + (f"?page={page}" if page > 1 else "")
+    return area_url(NAME, q.city, area, {"page": page} if page > 1 else {}, q.mode) or (
+        f"{BASE}/in/buy/{city}/{slug(area)}-gid/" + (f"?page={page}" if page > 1 else "") if q.mode != "rent" else None)
 
 
 def _parse_page(url: str, mode: str, seen: dict | None = None):
@@ -231,6 +235,9 @@ async def fetch(q: Query, area: str, center, http) -> list[Listing]:
     if not isinstance(http, BrowserFetcher):
         raise BrowserUnavailable("Housing.com needs flats_browser (camoufox or nodriver); send its pages by import")
     await ensure_area_url(http, NAME, q.city, area, q.mode)
+    if search_url(q, area, 1) is None:
+        raise NoAreaPage(f"Housing found no rent page for {area}; "
+                         "if Housing has this area, add its link in Settings > Flat finder area links")
     out = []
     for page in range(1, q.max_pages + 1):
         url = search_url(q, area, page)
