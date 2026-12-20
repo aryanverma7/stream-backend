@@ -108,12 +108,14 @@ def _rent_card(x: dict, mode: str, types) -> Listing | None:
     name = str(seller.get("name") or "").strip()
     seller_url = str(seller.get("url") or "")
     seller_url = BASE + seller_url if seller_url.startswith("/") and not seller_url.startswith("//") else seller_url
+    # the card's own place (containedInPlace.name) when given; else the address, which may be a whole description
+    # ("Mahindra Eden Kanakpura Road 48k Include ..."): its first part up to the first number, at most 40 characters
+    place = x["containedInPlace"].get("name") if isinstance(x.get("containedInPlace"), dict) else None
     return Listing(
         source=NAME, id=lid, mode=mode, url=url, title=str(x.get("name") or ""),
         price=to_int(offer.get("price")), bhk=to_int(m.group(3)), builtup_sqft=to_int(m.group(2)),
-        # a card's address may be a whole description ("Mahindra Eden Kanakpura Road 48k Include ..."): its first
-        # part up to the first number, at most 40 characters
-        locality=re.split(r"\d", str(x.get("address") or "").split(",")[0])[0].strip()[:40].strip() or None,
+        locality=place.strip() if isinstance(place, str) and place.strip() else
+        re.split(r"\d", str(x.get("address") or "").split(",")[0])[0].strip()[:40].strip() or None,
         lat=lat, lon=lon,
         images=list(dict.fromkeys(u for u in (_https(x.get("photo")), _https(x.get("image"))) if u)),
         # never guess owner: only a RealEstateAgent seller is known to be an agent

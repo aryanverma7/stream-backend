@@ -226,19 +226,26 @@ def test_housing_real_rent_page_reads_every_card():
     # the owner's page (2026-12-19, window mode, no listings XHR): 30 cards in ld+json, seller names scrubbed
     ls = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(json.loads((FX / "housing_rent_page.json").read_text())))
     # every card has price, coords and a photo; only the 1 RK has no BHK
+    assert ls[0].locality == "Jyotipuram"  # containedInPlace.name wins over the address
     assert len(ls) == 30 and [l.id for l in ls if not (l.price and l.bhk and l.lat and l.images)] == ["21675518"]
     by_id = {l.id: l for l in ls}
     assert by_id["21690466"].bhk == 3 and by_id["21690466"].builtup_sqft == 2400  # an independent floor
     assert by_id["20721133"].bhk == 3  # a villa (SingleFamilyResidence)
     assert all(l.locality is None or len(l.locality) <= 40 for l in ls)
-    assert "Mahindra Eden Kanakpura Road" in {l.locality for l in ls}  # the text before "48k Include ..."
+    # without containedInPlace the address is cut: the text before "48k Include ..."
+    blocks = json.loads((FX / "housing_rent_page.json").read_text())
+    for b in blocks:
+        b.pop("containedInPlace", None)
+    ls = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(blocks))
+    assert all(l.locality is None or len(l.locality) <= 40 for l in ls)
+    assert "Mahindra Eden Kanakpura Road" in {l.locality for l in ls}
 
 
 def test_housing_rent_page_is_one_listing_per_card():
     blocks = json.loads((FX / "housing_rent_ld.json").read_text())
     a, b = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(blocks))
     assert (a.id, a.mode, a.price, a.bhk, a.builtup_sqft, a.locality, a.lat, a.lon, a.posted_by) == (
-        "21635204", "rent", 27000, 2, 1180, "Horamavu Agara", 13.040811, 77.654256, "agent")
+        "21635204", "rent", 27000, 2, 1180, "Horamavu", 13.040811, 77.654256, "agent")
     assert a.title == "2 BHK Flat for rent in Horamavu" and a.description == "Posted by Ali."
     assert a.images == ["https://is1-2.housingcdn.com/01c16c28/a1b2/v0/medium/2_bhk_apartment-for-rent-hennur.jpg"]
     assert a.site_ref == {"listing_id": "21635204", "url": blocks[1]["url"],
