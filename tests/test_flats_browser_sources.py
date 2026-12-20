@@ -239,6 +239,12 @@ def test_housing_real_rent_page_reads_every_card():
     ls = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(blocks))
     assert all(l.locality is None or len(l.locality) <= 40 for l in ls)
     assert "Mahindra Eden Kanakpura Road" in {l.locality for l in ls}
+    # the cut is at a price or size, not any number
+    card = next(b for b in blocks if "/rent/" in str(b.get("url", "")))
+    got = []
+    for address in ("12th Main Road, HSR Layout", "Sector 5", "Mahindra Eden Kanakpura Road 48k Include maintenance"):
+        got += [l.locality for l in housing._parse_page(HOUSING_HA, "rent")(housing_ld_page([{**card, "address": address}]))]
+    assert got == ["12th Main Road", "Sector 5", "Mahindra Eden Kanakpura Road"]
 
 
 def test_housing_rent_page_is_one_listing_per_card():

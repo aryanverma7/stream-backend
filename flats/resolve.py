@@ -380,8 +380,8 @@ async def resolve(browser, site: str, area: str, mode: str, city: str = "", name
             pass
         await tab.sleep(4)
         check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
-        # a site lands on its buy pages unless Rent is chosen (Housing: /in/buy/...), so rent needs the tab
-        if not await _choose_tab(tab, mode) and mode == "rent":
+        # Housing lands on its buy pages (/in/buy/...) unless Rent is chosen, so its rent lookup needs the tab
+        if not await _choose_tab(tab, mode) and mode == "rent" and site == "housing":
             raise LookupError("the Rent tab could not be clicked")
         el, _, _ = await _wait_input(tab)
         i, texts = await _suggest(tab, el, area, city, names)

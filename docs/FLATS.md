@@ -287,7 +287,7 @@ string), `url` `/rent/<id>-<sqft>-sqft-<n>-bhk-apartment-on-rent-in-<locality>-b
 `photo`/`image`, `geo.latitude`/`longitude` as strings, `offers` `{price, seller[{@type, name, url}]}`. One Listing per
 block whose url matches: id/sqft/BHK from the url, rent `offers.price`, coords (bad values dropped), https images,
 `posted_by` agent only for a `RealEstateAgent` seller (never guessed owner), seller name in the description, locality
-`containedInPlace.name`, else the address's first part up to its first number (at most 40 characters), `site_ref {listing_id, url, seller_url}` for a later contact reveal (not built).
+`containedInPlace.name`, else the address's first part up to a price or size such as `48k`, `2 BHK` or `1200 sqft` (at most 40 characters), `site_ref {listing_id, url, seller_url}` for a later contact reveal (not built).
 ItemList/Breadcrumb/FAQ blocks are skipped; a page with no card is empty, never cached, and ends paging. 99acres (`flats/sources/acres99.py`,
 `search/property/{buy|rent}/{area}-{city}?preference=S|R&res_com=R&bedroom_num&budget_min&budget_max&page`) reads
 `__initialData__` when present, else the cards (`id="tuple_srp_`, id from `data-custominfo` JSON, one Listing per

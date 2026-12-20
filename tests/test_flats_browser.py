@@ -1001,6 +1001,10 @@ async def test_resolve_rent_needs_the_rent_tab_clicked_by_nodriver_or_js(nodrive
         with pytest.raises(LookupError, match="Rent tab"):
             await p.R.resolve(p, "housing", "Cox Town", "rent", "Bengaluru")
         assert p.queries == []  # nothing typed
+    # only Housing needs it: 99acres goes on without the tab
+    url = "https://www.99acres.com/search/property/rent/cox-town-bangalore?city=22&locality=9&preference=R"
+    p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, url, tab=False)
+    assert await p.R.resolve(p, "acres99", "Cox Town", "rent", "Bengaluru") == url and p.queries
     # buy needs no tab: a site lands on its buy pages anyway
     p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, "https://housing.com/in/buy/bengaluru/cox-town-gid/", tab=False)
     assert await p.R.resolve(p, "housing", "Cox Town", "buy", "Bengaluru") == p.moves_to
