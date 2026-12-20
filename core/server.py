@@ -68,6 +68,13 @@ PAGE_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accou
             "img-src 'self' data: blob:; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.com https://*.googleusercontent.com; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
+# Editor pages also play recommended YouTube reels through the IFrame API (references.py).
+EDITOR_CSP = (PAGE_CSP
+              .replace("https://accounts.google.com/gsi/client;", "https://accounts.google.com/gsi/client"
+                       " https://www.youtube.com/iframe_api https://www.youtube.com/s/player/;", 1)
+              .replace("img-src 'self' data: blob:;", "img-src 'self' data: blob: https://i.ytimg.com;", 1)
+              .replace("frame-ancestors", "frame-src 'self' https://www.youtube-nocookie.com https://www.instagram.com; frame-ancestors", 1))
+
 # The flat finder shows listing photos straight from the property sites' CDNs.
 FLATS_CSP = PAGE_CSP.replace("img-src 'self' data: blob:;", "img-src 'self' data: blob: https:;")
 
@@ -83,7 +90,9 @@ async def _security_headers(request: web.Request, response: web.StreamResponse) 
     path = request.path
     # Every page but the homepage, so /admin.html or any other spelling cannot dodge it.
     if response.content_type == "text/html" and path not in ("/", "/index.html"):
-        h.setdefault("Content-Security-Policy", FLATS_CSP if auth.path_matches(path, "/flats") else PAGE_CSP)
+        csp = (FLATS_CSP if auth.path_matches(path, "/flats")
+               else EDITOR_CSP if auth.path_matches(path, "/editor") or path == "/editor.html" else PAGE_CSP)
+        h.setdefault("Content-Security-Policy", csp)
     h.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     h.setdefault("X-Content-Type-Options", "nosniff")
     # The browser default, stated: the share page's API key is restricted to this site by its Referer.

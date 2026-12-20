@@ -26,6 +26,7 @@ from stream import discord_live
 from core import config_schema
 from core import health_checks
 from editor import notifier
+from editor import references
 from editor import notify_outbox
 from stream import points_cloudbot
 from stream import greeter
@@ -102,6 +103,7 @@ async def main():
     # the clamp has to follow it exactly as it follows the reset-clock route.
     scheduler.on_auto_reset(deletions.clamp_after_clock_reset)
     scheduler.register("deletions", deletions.run_due)
+    scheduler.register("refs", references.run_due)
     scheduler.register("backup", backup.run_if_due)
     scheduler.register("reconcile", reconcile.run_if_due)
     # Share links expire on the scheduler's clock; while that clock cannot be trusted no expiry can be,

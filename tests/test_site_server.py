@@ -7,7 +7,7 @@ from core import db
 from core import server
 from core.config import config
 
-EDITOR_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; "
+PAGE_CSP_EXPECTED = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; "
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
               "img-src 'self' data: blob:; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.com https://*.googleusercontent.com; "
               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -37,12 +37,22 @@ def _cookie(user, role):
 
 @pytest.mark.asyncio
 async def test_editor_and_admin_pages_carry_the_full_csp(client):
-    for path, who in (("/editor", ("cutguy", "editor")), ("/admin", ("aryan", "admin")),
-                      ("/editor.html", ("aryan", "admin")), ("/admin.html", ("aryan", "admin"))):
+    for path, who, csp in (("/editor", ("cutguy", "editor"), YOUTUBE_CSP), ("/admin", ("aryan", "admin"), PAGE_CSP_EXPECTED),
+                           ("/editor.html", ("aryan", "admin"), YOUTUBE_CSP),
+                           ("/admin.html", ("aryan", "admin"), PAGE_CSP_EXPECTED)):
         resp = await client.get(path, headers=_cookie(*who), allow_redirects=False)
         assert resp.status == 200 and resp.content_type == "text/html", path
-        assert resp.headers["Content-Security-Policy"] == EDITOR_CSP, path
+        assert resp.headers["Content-Security-Policy"] == csp, path
         assert resp.headers["X-Content-Type-Options"] == "nosniff", path
+
+
+# Recommended reels (references.py): YouTube's IFrame API, its player scripts, thumbnails and the
+# no-cookie embed, on editor pages only.
+YOUTUBE_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client "
+               "https://www.youtube.com/iframe_api https://www.youtube.com/s/player/; "
+               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+               "img-src 'self' data: blob: https://i.ytimg.com; media-src 'self' blob: https://www.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com/gsi/ https://oauth2.googleapis.com https://www.googleapis.com https://*.googleusercontent.com; "
+               "frame-src 'self' https://www.youtube-nocookie.com https://www.instagram.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
 @pytest.mark.asyncio

@@ -84,7 +84,7 @@ async def _note_account() -> None:
     if previous and previous != email:
         log.warning("Drive reconnected to a different Google account - creating the folder layout there")
         with db.transaction():
-            for key in (*_LAYOUT, "gdrive_brand_kit_shared_with"):
+            for key in (*_LAYOUT, "gdrive_brand_kit_shared_with", "gdrive_recommended"):
                 db.meta_delete(key)
     db.meta_set("gdrive_account", email)
 

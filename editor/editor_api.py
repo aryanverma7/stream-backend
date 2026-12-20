@@ -29,6 +29,7 @@ from editor import gdrive_oauth
 from editor import leaves
 from editor import notices
 from editor import notify_outbox
+from editor import references as refs
 from editor import share_links as sl
 from editor import transcripts as tr
 from editor import twitch_clips
@@ -709,7 +710,108 @@ async def search(request, me):
     hits = ec.search(q)
     for h in tr.search(q):  # after the comment hits; snippet/start_s keep the comment hit's keys
         hits.append({"kind": "transcript", "comment_id": None, **h, "snippet": h["text"], "start_s": h["start"]})
+    hits += refs.search(q)
     return _ok({"hits": hits})
+
+
+# -- recommended reels (references.py) --
+
+def _ref(request):
+    rid = _id(request)
+    _found(refs.get(rid))
+    return rid
+
+
+@_route
+async def list_refs(request, me):
+    qs = request.query
+    return _ok({"refs": refs.list_refs(qs.get("q", ""), qs.get("game", ""), qs.get("tag", ""),
+                                       qs.get("status", "live"), qs.get("folder", ""))})
+
+
+@_route
+async def ref_folders(request, me):
+    return _ok({"folders": refs.folders()})
+
+
+@_route
+async def set_ref_folder(request, me):
+    rid = _ref(request)
+    b = await _body(request)
+    if "folder" not in b:
+        raise _Fail(400, "folder is required (a name, or null for none)")
+    return _ok(refs.set_folder(rid, me["role"], b["folder"]))
+
+
+@_route
+async def create_ref(request, me):
+    _admin(me)
+    b = await _body(request)
+    return _ok(await refs.create_link_reading_length(me["username"], b.get("url"), b.get("title"), b.get("game"),
+                                                     b.get("tags"), b.get("duration_s")), 201)
+
+
+@_route
+async def start_ref_upload(request, me):
+    _admin(me)
+    b = await _body(request)
+    return _no_store(_ok(await refs.start_upload(me["username"], b.get("title"), b.get("size"), b.get("mime"),
+                                                 b.get("source_url"), b.get("game"), b.get("tags"),
+                                                 b.get("duration_s")), 201))
+
+
+@_route
+async def complete_ref_upload(request, me):
+    _admin(me)
+    file_id = _text(await _body(request), "file_id")
+    if not _FILE_ID.fullmatch(file_id):
+        raise _Fail(400, "file_id is not a Drive file id")
+    return _ok(await refs.complete(_id(request), file_id, me["username"]))
+
+
+@_route
+async def update_ref(request, me):
+    _admin(me)
+    rid = _ref(request)
+    b = await _body(request)
+    game = b["game"] if "game" in b else ...
+    return _ok(refs.update(rid, title=b.get("title"), game=game, tags=b.get("tags")))
+
+
+@_route
+async def ref_progress(request, me):
+    rid = _ref(request)
+    b = await _body(request)
+    return _ok(refs.record_progress(rid, me["role"], b.get("played"), b.get("duration_s")))
+
+
+@_route
+async def ref_view(request, me):
+    rid = _ref(request)
+    b = await _body(request)
+    return _ok(refs.record_view(rid, me["role"], b.get("play_pressed"), b.get("visible_s")))
+
+
+@_route
+async def archive_ref(request, me):
+    return _ok(refs.set_archived(_ref(request), me["role"], True))
+
+
+@_route
+async def unarchive_ref(request, me):
+    return _ok(refs.set_archived(_ref(request), me["role"], False))
+
+
+@_route
+async def delete_ref(request, me):
+    _admin(me)
+    await refs.delete(_ref(request), me["role"])
+    return _ok({"ok": True})
+
+
+@_route
+async def ref_media_link(request, me):
+    return _no_store(_ok(await refs.media_link(_id(request), me["role"])))
 
 
 # -- transcripts (both roles) --
@@ -988,6 +1090,19 @@ def register_routes(app: web.Application) -> None:
     r.add_post(f"{p}/attachments/{{id:{_ID}}}/complete", complete_attachment)
     r.add_get(f"{p}/attachments/{{id:{_ID}}}/link", attachment_link)
     r.add_get(f"{p}/search", search)
+    r.add_get(f"{p}/refs", list_refs)
+    r.add_get(f"{p}/refs/folders", ref_folders)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/folder", set_ref_folder)
+    r.add_post(f"{p}/refs", create_ref)
+    r.add_post(f"{p}/refs/uploads", start_ref_upload)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/complete", complete_ref_upload)
+    r.add_patch(f"{p}/refs/{{id:{_ID}}}", update_ref)
+    r.add_delete(f"{p}/refs/{{id:{_ID}}}", delete_ref)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/progress", ref_progress)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/view", ref_view)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/archive", archive_ref)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/unarchive", unarchive_ref)
+    r.add_get(f"{p}/refs/{{id:{_ID}}}/media-link", ref_media_link)
     r.add_get(f"{p}/transcriber", get_transcriber)
     r.add_put(f"{p}/transcriber", put_transcriber)
     r.add_post(f"{p}/iterations/{{id:{_ID}}}/transcript", request_transcript)
