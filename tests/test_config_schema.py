@@ -78,9 +78,24 @@ def test_secret_looking_name_stays_masked_whatever_its_custom_type():
     assert masked(data)["foo_api_key"] == SECRET_MASK
 
 
-def test_break_default_minutes_is_in_break_screen_before_login_and_site():
+def test_sections_are_in_reading_order():
+    assert schema_for({})["sections"] == [
+        "Login & site", "Twitch, YouTube & Kick", "Streamer.bot", "Points (Cloudbot)", "Roulette", "Credit OCR",
+        "Rank (!rank)", "Spotify", "Greeter", "Follower goal", "Break screen", "Bets & dares", "Desk panel",
+        "Discord go-live", "Discord notifications", "Editor app", "Flat finder", "Other"]
     assert FIELDS["break_default_minutes"]["section"] == "Break screen"
-    assert SECTIONS.index("Break screen") + 1 == SECTIONS.index("Login & site")
+    assert FIELDS["desk_control_key"]["section"] == "Desk panel"
+    assert [k for k, f in FIELDS.items() if f["section"] == "Discord notifications"] == [
+        "discord_notifications_enabled", "discord_bot_token", "streamer_discord_user_id", "editor_discord_user_id",
+        "discord_channel_editor", "discord_channel_flats", "discord_channel_google"]
+
+
+def test_each_sections_fields_come_in_fields_order_whatever_the_saved_order():
+    data = {k: "" for k in reversed(FIELDS)}
+    sent = schema_for(data)["fields"]
+    for section in SECTIONS:
+        assert [k for k, f in sent.items() if f["section"] == section] == \
+            [k for k, f in FIELDS.items() if f["section"] == section]
 
 
 def test_nan_and_infinity_are_refused():
