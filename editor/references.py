@@ -9,8 +9,8 @@ watched (seeking to the end adds nothing). Instagram's embed reports nothing, so
 whether the editor clicked into the player (`play_pressed`) and the seconds the reel was open and visible
 (`visible_s`); watched = play pressed and visible_s >= 90% of the length, which the hub reads once on create
 by opening the reel's embed page in its browser (`reel_length`), else the streamer types it. That is time on
-screen, not proof of attention. The streamer's plays are ignored. The editor may archive or delete a
-reel only once watched. A file's delete is a Drive DELETE (404 = done) retried with backoff by run_due.
+screen, not proof of attention. The streamer's plays are ignored. The editor may archive a reel or put it in
+a folder (one free-typed name per reel, matched case-insensitively) only once watched; only the streamer deletes. A file's delete is a Drive DELETE (404 = done) retried with backoff by run_due.
 """
 import asyncio
 import json
@@ -39,6 +39,8 @@ TAG_MAX = 30
 TITLE_MAX = 120
 MAX_INTERVALS = 500
 WATCH_FIRST = "Watch the whole reel first"
+ONLY_STREAMER = "Only the streamer can do this."
+FOLDER_MAX = 40
 GONE = "No such reference reel"
 TYPE_LENGTH = "Could not read this reel's length: type it in seconds"
 VIEW_CAP_S = 30  # most visible seconds one /view call may add
@@ -67,7 +69,10 @@ _IG_ID = re.compile(r"[A-Za-z0-9_-]{5,64}")
 def _c():
     es._c()  # record_event writes events inside our transactions
     db.ensure(_DDL)
-    return db.get()
+    conn = db.get()
+    if "folder" not in {r["name"] for r in conn.execute("PRAGMA table_info(editor_refs)")}:
+        db.ensure("ALTER TABLE editor_refs ADD COLUMN folder TEXT;")
+    return conn
 
 
 def normalise_link(url) -> "tuple[str, str]":
@@ -420,6 +425,38 @@ def _may_change(r, role) -> None:
         raise PermissionError(WATCH_FIRST)
 
 
+def _folder_name(v) -> "str | None":
+    if v is None:
+        return None
+    if not isinstance(v, str) or not 1 <= len(v.strip()) <= FOLDER_MAX:
+        raise ValueError(f"folder must be 1-{FOLDER_MAX} characters, or null")
+    v = v.strip()
+    seen = es._one("SELECT folder FROM editor_refs WHERE lower(folder)=lower(?) AND status IN ('live','archived')"
+                   " ORDER BY updated_at, id LIMIT 1", (v,))
+    return seen["folder"] if seen else v  # the first spelling seen wins
+
+
+def set_folder(rid, role, folder, now=None) -> dict:
+    now = time.time() if now is None else now
+    r = get(rid)
+    if r is None or r["status"] == "deleting":
+        raise ValueError(GONE)
+    _may_change(r, role)
+    folder = _folder_name(folder)
+    with db.transaction() as conn:
+        conn.execute("UPDATE editor_refs SET folder=?, updated_at=? WHERE id=? AND status IN ('live','archived')",
+                     (folder, now, rid))
+    return get(rid)
+
+
+def folders() -> list:
+    """[{name, count}] over live refs, by name."""
+    _c()
+    return [{"name": r["folder"], "count": r["n"]} for r in es._all(
+        "SELECT folder, COUNT(*) AS n FROM editor_refs WHERE status='live' AND folder IS NOT NULL"
+        " GROUP BY lower(folder) ORDER BY lower(folder)", ())]
+
+
 def set_archived(rid, role, archived: bool, now=None) -> dict:
     now = time.time() if now is None else now
     r = get(rid)
@@ -438,7 +475,8 @@ async def delete(rid, role, now=None) -> None:
     r = get(rid)
     if r is None or r["status"] == "deleting":
         raise ValueError(GONE)
-    _may_change(r, role)
+    if role != "admin":
+        raise PermissionError(ONLY_STREAMER)
     with db.transaction() as conn:
         conn.execute("UPDATE editor_refs SET status=?, updated_at=?, next_attempt_at=? WHERE id=?",
                      ("deleting" if r["drive_file_id"] else "deleted", now, now, rid))
@@ -484,18 +522,20 @@ def _rows(statuses) -> list:
 
 
 def _matches(r, q) -> bool:
-    return q in r["title"].lower() or q in (r["game"] or "").lower() or any(q in t for t in r["tags"])
+    return (q in r["title"].lower() or q in (r["game"] or "").lower() or q in (r["folder"] or "").lower()
+            or any(q in t for t in r["tags"]))
 
 
-def list_refs(q="", game="", tag="", status="live") -> list:
-    """q matches title, game or a tag (case-insensitive substring); game and tag are exact (case-insensitive)."""
+def list_refs(q="", game="", tag="", status="live", folder="") -> list:
+    """q matches title, game, folder or a tag (case-insensitive substring); game, tag and folder are exact
+    (case-insensitive)."""
     if status not in STATUSES:
         raise ValueError("status must be live or archived")
-    q, game, tag = (q or "").strip().lower(), (game or "").strip().lower(), (tag or "").strip().lower()
+    q, game, tag, folder = ((x or "").strip().lower() for x in (q, game, tag, folder))
     # ponytail: filtered in Python; a few hundred refs at most. Move to SQL if that ever stops being true.
     return [r for r in _rows((status,))
             if (not q or _matches(r, q)) and (not game or (r["game"] or "").lower() == game)
-            and (not tag or tag in r["tags"])]
+            and (not tag or tag in r["tags"]) and (not folder or (r["folder"] or "").lower() == folder)]
 
 
 def search(query, limit=50) -> list:

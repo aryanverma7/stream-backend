@@ -113,17 +113,18 @@ async def test_youtube_duration_comes_from_the_player(drive):
 
 
 @pytest.mark.asyncio
-async def test_editor_archives_or_deletes_only_after_watching(drive):
+async def test_editor_archives_only_after_watching_and_never_deletes(drive):
     r = _yt()
     async with api() as a:
         base = f"/api/editor/refs/{r['id']}"
         assert await a.editor("POST", f"{base}/archive") == (403, {"error": refs.WATCH_FIRST})
-        assert await a.editor("DELETE", base) == (403, {"error": refs.WATCH_FIRST})
+        assert await a.editor("DELETE", base) == (403, {"error": refs.ONLY_STREAMER})
         refs.record_progress(r["id"], "editor", [[0, 100]])
         assert (await a.editor("POST", f"{base}/archive"))[1]["status"] == "archived"
         assert [x["id"] for x in (await a.editor("GET", "/api/editor/refs?status=archived"))[1]["refs"]] == [r["id"]]
         assert (await a.editor("POST", f"{base}/unarchive"))[1]["status"] == "live"
-        assert (await a.editor("DELETE", base))[0] == 200
+        assert await a.editor("DELETE", base) == (403, {"error": refs.ONLY_STREAMER})
+        assert (await a.admin("DELETE", base))[0] == 200
         assert (await a.editor("GET", base + "/media-link"))[0] == 404
         assert (await a.admin("GET", "/api/editor/refs"))[1]["refs"] == []
     # the streamer may archive and delete an unwatched one
@@ -244,3 +245,27 @@ def test_an_instagram_row_with_an_uploaded_file_counts_what_was_played(drive):
     assert got["watched_pct"] == pytest.approx(0.95) and got["watched_at"] == 5
     with pytest.raises(ValueError):
         refs.record_view(r["id"], "editor", True, 10)
+
+
+@pytest.mark.asyncio
+async def test_folders_sort_watched_reels(drive):
+    r1, r2 = _yt(), refs.create_link("aryan", "https://youtu.be/aaaaaaaaaaa", "Heist", "GTA", [], 10, now=2.0)
+    async with api() as a:
+        f1 = f"/api/editor/refs/{r1['id']}/folder"
+        assert await a.editor("POST", f1, {"folder": "Hooks"}) == (403, {"error": refs.WATCH_FIRST})
+        refs.record_progress(r1["id"], "editor", [[0, 100]])
+        for bad in ({}, {"folder": "  "}, {"folder": "x" * 41}, {"folder": 3}):
+            assert (await a.editor("POST", f1, bad))[0] == 400
+        assert (await a.editor("POST", f1, {"folder": " Hooks "}))[1]["folder"] == "Hooks"
+        # the streamer may file an unwatched one; another spelling joins the first one's folder
+        r2f = f"/api/editor/refs/{r2['id']}/folder"
+        assert (await a.admin("POST", r2f, {"folder": "HOOKS"}))[1]["folder"] == "Hooks"
+        assert (await a.editor("GET", "/api/editor/refs/folders"))[1] == {"folders": [{"name": "Hooks", "count": 2}]}
+        got = (await a.editor("GET", "/api/editor/refs?folder=hooks"))[1]["refs"]
+        assert sorted(x["id"] for x in got) == sorted([r1["id"], r2["id"]])
+        hits = (await a.editor("GET", "/api/editor/search?q=hook"))[1]["hits"]
+        assert sorted(h["ref_id"] for h in hits) == sorted([r1["id"], r2["id"]])
+        await a.editor("POST", f"{f1[:-7]}/archive")  # archived refs leave the counts
+        assert (await a.editor("GET", "/api/editor/refs/folders"))[1] == {"folders": [{"name": "Hooks", "count": 1}]}
+        assert (await a.editor("POST", f1, {"folder": None}))[1]["folder"] is None
+        assert (await a.editor("POST", "/api/editor/refs/999/folder", {"folder": "x"}))[0] == 404

@@ -726,7 +726,21 @@ def _ref(request):
 async def list_refs(request, me):
     qs = request.query
     return _ok({"refs": refs.list_refs(qs.get("q", ""), qs.get("game", ""), qs.get("tag", ""),
-                                       qs.get("status", "live"))})
+                                       qs.get("status", "live"), qs.get("folder", ""))})
+
+
+@_route
+async def ref_folders(request, me):
+    return _ok({"folders": refs.folders()})
+
+
+@_route
+async def set_ref_folder(request, me):
+    rid = _ref(request)
+    b = await _body(request)
+    if "folder" not in b:
+        raise _Fail(400, "folder is required (a name, or null for none)")
+    return _ok(refs.set_folder(rid, me["role"], b["folder"]))
 
 
 @_route
@@ -790,6 +804,7 @@ async def unarchive_ref(request, me):
 
 @_route
 async def delete_ref(request, me):
+    _admin(me)
     await refs.delete(_ref(request), me["role"])
     return _ok({"ok": True})
 
@@ -1076,6 +1091,8 @@ def register_routes(app: web.Application) -> None:
     r.add_get(f"{p}/attachments/{{id:{_ID}}}/link", attachment_link)
     r.add_get(f"{p}/search", search)
     r.add_get(f"{p}/refs", list_refs)
+    r.add_get(f"{p}/refs/folders", ref_folders)
+    r.add_post(f"{p}/refs/{{id:{_ID}}}/folder", set_ref_folder)
     r.add_post(f"{p}/refs", create_ref)
     r.add_post(f"{p}/refs/uploads", start_ref_upload)
     r.add_post(f"{p}/refs/{{id:{_ID}}}/complete", complete_ref_upload)
