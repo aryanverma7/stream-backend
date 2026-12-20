@@ -35,8 +35,9 @@ async def test_only_the_streamer_adds_and_a_bad_link_is_400(drive):
         status, got = await a.admin("POST", "/api/editor/refs",  # no browser in tests: the length must be typed
                                     {"url": "https://www.instagram.com/reel/C1a2B3c4D5e/", "title": "x"})
         assert status == 400 and got["error"] == refs.TYPE_LENGTH
-        status, r = await a.admin("POST", "/api/editor/refs",
-                                  {"url": YT, "title": "Ace clutch", "game": "Valorant", "tags": ["Pacing", "pacing"]})
+        assert await a.admin("POST", "/api/editor/refs", {"url": YT, "title": "x"}) == (400, {"error": refs.TYPE_LENGTH})
+        status, r = await a.admin("POST", "/api/editor/refs", {"url": YT, "title": "Ace clutch", "game": "Valorant",
+                                                               "tags": ["Pacing", "pacing"], "duration_s": 60})
         assert status == 201 and r["kind"] == "youtube" and r["tags"] == ["pacing"] and r["status"] == "live"
         assert (await a.admin("PATCH", f"/api/editor/refs/{r['id']}", {"title": "New"}))[1]["title"] == "New"
         assert (await a.editor("PATCH", f"/api/editor/refs/{r['id']}", {"title": "No"}))[0] == 403
@@ -67,8 +68,9 @@ async def test_file_upload_checks_drive_and_shares_with_the_editor(drive, monkey
         assert (await a.admin("GET", "/api/editor/refs"))[1]["refs"] == []  # invisible until complete
         drive["files"]["GOOD"] = {"parents": pending["parents"], "appProperties": pending["appProperties"],
                                   "size": 100, "mimeType": "video/mp4"}
+        drive["files"]["GOOD"]["videoMediaMetadata"] = {"durationMillis": "12500"}
         status, r = await a.admin("POST", f"/api/editor/refs/{up['id']}/complete", {"file_id": "GOOD"})
-        assert status == 200 and r["kind"] == "file" and r["drive_file_id"] == "GOOD"
+        assert status == 200 and r["kind"] == "file" and r["drive_file_id"] == "GOOD" and r["duration_s"] == 12.5
         assert shared == [("GOOD", "ed@x.com", "reader")]
         # a second upload whose Drive file has the wrong type is refused and its own file deleted
         status, up2 = await a.admin("POST", "/api/editor/refs/uploads", body)
@@ -104,12 +106,29 @@ async def test_watched_needs_ninety_percent_of_the_editors_own_plays(drive):
 
 
 @pytest.mark.asyncio
-async def test_youtube_duration_comes_from_the_player(drive):
-    r = _yt(duration=None)
-    refs.record_progress(r["id"], "editor", [[0, 30]], 40)
-    assert refs.get(r["id"])["watched_at"] is None and refs.get(r["id"])["duration_s"] == 40
-    refs.record_progress(r["id"], "editor", [[30, 36]], 40)
-    assert refs.get(r["id"])["watched_at"] is not None
+async def test_the_editor_never_sets_a_reels_length(drive):
+    r = refs.create_upload("aryan", "F", 10, "video/mp4", now=1.0)  # no length typed, none from Drive
+    refs.mark_uploaded(r["id"], "FILE", "aryan", now=1.0)
+    got = refs.record_progress(r["id"], "editor", [[0, 1]], 1)
+    assert got["duration_s"] is None and got["watched_pct"] == 0 and got["watched_at"] is None
+    assert refs.record_progress(r["id"], "admin", [], 40)["duration_s"] == 40  # the streamer may
+    refs.record_progress(r["id"], "editor", [[0, 36]], 1)
+    assert refs.get(r["id"])["duration_s"] == 40 and refs.get(r["id"])["watched_at"] is not None
+    with pytest.raises(ValueError):
+        refs.create_link("aryan", YT, "No length", None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_huge_numbers_are_400_not_a_crash(drive):
+    r, ig = _yt(), refs.create_link("aryan", IG, "Hook", None, [], 40.0, now=1.0)
+    with pytest.raises(ValueError):
+        refs.create_link("aryan", YT, "x", None, None, 10**400)
+    with pytest.raises(ValueError):
+        refs.record_progress(r["id"], "editor", [[0, 10**400]])
+    with pytest.raises(ValueError):
+        refs.record_progress(r["id"], "admin", [], 10**400)
+    with pytest.raises(ValueError):
+        refs.record_view(ig["id"], "editor", True, 10**400)
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,11 @@ whether the editor clicked into the player (`play_pressed`) and the seconds the 
 by opening the reel's embed page in its browser (`reel_length`), else the streamer types it. That is time on
 screen, not proof of attention. The streamer's plays are ignored. The editor may archive a reel or put it in
 a folder (one free-typed name per reel, matched case-insensitively) only once watched; only the streamer deletes. A file's delete is a Drive DELETE (404 = done) retried with backoff by run_due.
+A reel's length never comes from the editor: a link needs it on create (Instagram read by the hub or typed, YouTube
+typed), a file takes Drive's videoMediaMetadata at complete (else the length the streamer's upload form sent), and
+only the streamer's progress reports may raise it. With no stored length nothing counts as watched.
+The UI is stream-site components/editor/RecommendedView.tsx (branch editor-refs), which calls /view and /folder and
+renders the Instagram embed.
 """
 import asyncio
 import json
@@ -138,9 +143,23 @@ def _tags(v) -> list:
 def _duration(v) -> "float | None":
     if v is None:
         return None
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 < v <= 86400:
+    v = _num(v, "duration_s must be a number of seconds")
+    if not 0 < v <= 86400:
         raise ValueError("duration_s must be a number of seconds")
-    return float(v)
+    return v
+
+
+def _num(v, msg) -> float:
+    """A finite float from an int or float; ValueError otherwise (10**400 overflows float() and isfinite())."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(msg)
+    try:
+        v = float(v)
+    except (OverflowError, ValueError):
+        raise ValueError(msg)
+    if not math.isfinite(v):
+        raise ValueError(msg)
+    return v
 
 
 def _view(r: dict) -> dict:
@@ -173,7 +192,7 @@ def create_link(actor, url, title, game=None, tags=None, duration_s=None, now=No
     now = time.time() if now is None else now
     kind, url = normalise_link(url)
     title, game, tags, duration_s = _title(title), _game(game), _tags(tags), _duration(duration_s)
-    if kind == "instagram" and duration_s is None:
+    if duration_s is None:  # every link kind; only a file can read its length from Drive
         raise ValueError(TYPE_LENGTH)
     conn = _c()
     with db.transaction():
@@ -292,7 +311,15 @@ async def complete(rid, file_id, actor) -> dict:
             await gdrive.share_with(file_id, email, "reader")
         except Exception as e:
             log.warning(f"could not share reference reel {rid} with the editor: {e}")
-    return mark_uploaded(rid, file_id, actor)
+    return mark_uploaded(rid, file_id, actor, duration_s=_drive_length(f))
+
+
+def _drive_length(f) -> "float | None":
+    """Drive's own reading of the video's length; None while Drive has not processed it."""
+    try:
+        return _duration(int((f.get("videoMediaMetadata") or {}).get("durationMillis")) / 1000)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 async def media_link(rid, role) -> dict:
@@ -303,12 +330,14 @@ async def media_link(rid, role) -> dict:
     return {"url": f"{gdrive.API}/files/{r['drive_file_id']}?alt=media", **await svc._credentials(role)}
 
 
-def mark_uploaded(rid, file_id, actor, now=None) -> dict:
+def mark_uploaded(rid, file_id, actor, now=None, duration_s=None) -> dict:
+    """duration_s (Drive's) wins over the length the upload form sent."""
     now = time.time() if now is None else now
     conn = _c()
     with db.transaction():
-        if conn.execute("UPDATE editor_refs SET status='live', drive_file_id=?, updated_at=? WHERE id=?"
-                        " AND status='uploading'", (file_id, now, rid)).rowcount:
+        if conn.execute("UPDATE editor_refs SET status='live', drive_file_id=?, updated_at=?,"
+                        " duration_s=COALESCE(?, duration_s) WHERE id=? AND status='uploading'",
+                        (file_id, now, duration_s, rid)).rowcount:
             _added(actor, get_row(rid)["title"], now)
     return get(rid)
 
@@ -356,21 +385,23 @@ def _intervals(played) -> list:
         raise ValueError(f"played must be a list of at most {MAX_INTERVALS} [start_s, end_s] pairs")
     out = []
     for p in played:
-        if (not isinstance(p, list) or len(p) != 2
-                or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) for x in p)
-                or not 0 <= p[0] <= p[1] <= 86400):
-            raise ValueError("Each played entry must be [start_s, end_s] with 0 <= start_s <= end_s")
-        if p[1] > p[0]:
-            out.append([float(p[0]), float(p[1])])
+        msg = "Each played entry must be [start_s, end_s] with 0 <= start_s <= end_s"
+        if not isinstance(p, list) or len(p) != 2:
+            raise ValueError(msg)
+        a, b = _num(p[0], msg), _num(p[1], msg)
+        if not 0 <= a <= b <= 86400:
+            raise ValueError(msg)
+        if b > a:
+            out.append([a, b])
     return out
 
 
 def record_progress(rid, role, played, duration_s=None, now=None) -> dict:
-    """Only the editor's plays count. A reported duration can only raise the stored one, so a short
-    report cannot shrink the bar to cross 90%."""
+    """Only the editor's plays count. Only the streamer's reported duration is kept, and it can only raise the
+    stored one: an editor-sent length could make a one-second play count as the whole reel."""
     now = time.time() if now is None else now
     intervals = _intervals(played)
-    duration_s = _duration(duration_s)
+    duration_s = _duration(duration_s) if role == "admin" else None
     _c()
     with db.transaction() as conn:
         r = get_row(rid)
@@ -399,8 +430,8 @@ def record_view(rid, role, play_pressed, visible_s, now=None) -> dict:
     now = time.time() if now is None else now
     if not isinstance(play_pressed, bool):
         raise ValueError("play_pressed must be true or false")
-    if isinstance(visible_s, bool) or not isinstance(visible_s, (int, float)) or not math.isfinite(visible_s) \
-            or visible_s < 0:
+    visible_s = _num(visible_s, "visible_s must be a number of seconds")
+    if visible_s < 0:
         raise ValueError("visible_s must be a number of seconds")
     _c()
     with db.transaction() as conn:
