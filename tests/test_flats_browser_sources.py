@@ -41,7 +41,7 @@ def test_urls():
         "https://www.99acres.com/search/property/buy/kr-puram-bangalore?preference=S&res_com=R"
         "&bedroom_num=2%2C3&budget_min=5000000&budget_max=20000000&page=3&city=22")
     r = Query(mode="rent", city="Pune", areas=["Baner"])
-    assert housing.search_url(r, "Baner", 1) == "https://housing.com/in/rent/pune/baner-gid/"
+    assert housing.search_url(r, "Baner", 1) is None  # no rent guess: /in/rent/...-gid/ is a 404
     assert acres99.search_url(r, "Baner", 1).endswith("/rent/baner-pune?preference=R&res_com=R")
 
 
@@ -68,8 +68,8 @@ def test_owner_area_urls_win_over_the_guess(monkeypatch):
     assert housing.search_url(b, "Horamavu Agara", 1) == "https://housing.com/in/buy/bengaluru/horamavu-agara-gid/"
     assert housing.search_url(q, "Horamavu Agara", 1) == HOUSING_HA
     assert housing.search_url(q, "Horamavu Agara", 3) == HOUSING_HA + "?page=3"
-    # another area, or another city, keeps the guess
-    assert housing.search_url(q, "Baner", 1) == "https://housing.com/in/rent/bengaluru/baner-gid/"
+    # another area, or another city, keeps the guess (Housing has none for rent)
+    assert housing.search_url(q, "Baner", 1) is None
     assert "pune" in acres99.search_url(Query(mode="rent", city="Pune", areas=["x"]), "Horamavu Agara", 1)
 
 
@@ -191,17 +191,16 @@ def test_area_url_kind_must_match_the_search(monkeypatch):
     buy_link = "https://housing.com/in/buy/bengaluru/horamavu-gid/"
     monkeypatch.setitem(config._data, "flats_area_urls", {"bangalore|horamavu": {"housing": buy_link}})
     assert housing.search_url(Query(mode="buy", city="Bangalore", areas=["Horamavu"]), "Horamavu", 1) == buy_link
-    assert housing.search_url(Query(mode="rent", city="Bangalore", areas=["Horamavu"]), "Horamavu", 1) == \
-        "https://housing.com/in/rent/bengaluru/horamavu-gid/"
+    assert housing.search_url(Query(mode="rent", city="Bangalore", areas=["Horamavu"]), "Horamavu", 1) is None
 
 
 def test_area_url_own_page_is_replaced_by_the_hubs(monkeypatch):
     acres = "https://www.99acres.com/search/property/rent/horamavu-bangalore?preference=R&page=2"
-    hous = "https://housing.com/in/rent/bengaluru/horamavu-gid/?page=2"
+    hous = "https://housing.com/rent/flats-for-rent-in-horamavu-bengaluru-P1?page=2"
     monkeypatch.setitem(config._data, "flats_area_urls", {"bangalore|horamavu": {"acres99": acres, "housing": hous}})
     q = Query(mode="rent", city="Bangalore", areas=["Horamavu"])
-    assert housing.search_url(q, "Horamavu", 1) == "https://housing.com/in/rent/bengaluru/horamavu-gid/"
-    assert housing.search_url(q, "Horamavu", 3) == "https://housing.com/in/rent/bengaluru/horamavu-gid/?page=3"
+    assert housing.search_url(q, "Horamavu", 1) == "https://housing.com/rent/flats-for-rent-in-horamavu-bengaluru-P1"
+    assert housing.search_url(q, "Horamavu", 3) == "https://housing.com/rent/flats-for-rent-in-horamavu-bengaluru-P1?page=3"
     u1, u3 = acres99.search_url(q, "Horamavu", 1), acres99.search_url(q, "Horamavu", 3)
     assert "page=" not in u1 and "preference=R" in u1
     assert u3.count("page=") == 1 and "page=3" in u3
@@ -223,11 +222,43 @@ def test_housing_rent_card_urls_must_be_housing_https_and_odd_blocks_are_skipped
     assert ls[2].site_ref["seller_url"].startswith("https://housing.com/")
 
 
+def test_housing_real_rent_page_reads_every_card():
+    # the owner's page (2026-12-19, window mode, no listings XHR): 30 cards in ld+json, seller names scrubbed
+    ls = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(json.loads((FX / "housing_rent_page.json").read_text())))
+    # every card has price, coords and a photo; only the 1 RK has no BHK
+    assert len(ls) == 30 and [l.id for l in ls if not (l.price and l.bhk and l.lat and l.images)] == ["21675518"]
+    by_id = {l.id: l for l in ls}
+    assert by_id["21690466"].bhk == 3 and by_id["21690466"].builtup_sqft == 2400  # an independent floor
+    assert by_id["20721133"].bhk == 3  # a villa (SingleFamilyResidence)
+    # every card's locality is the title's place, even where containedInPlace is a project or block
+    blocks = json.loads((FX / "housing_rent_page.json").read_text())
+    cards = [b for b in blocks if "/rent/" in str(b.get("url", ""))]
+    assert [l.locality for l in ls] == [b["name"].split(" for rent in ")[1] for b in cards]
+    assert ls[0].locality == "Jyotipuram"
+    project = next(b for b in cards if (b.get("containedInPlace") or {}).get("name") == "Nitesh Forest Hills")
+    assert by_id[housing._RENT_URL.match(project["url"]).group(1)].locality == "K R Puram"
+    parse = lambda **kw: housing._parse_page(HOUSING_HA, "rent")(housing_ld_page([{**cards[0], **kw}]))[0].locality
+    # no title: the url slug after -on-rent-in- minus the city
+    assert parse(name="") == "Jyotipuram"
+    assert parse(name="", url="https://housing.com/rent/9-500-sqft-1-bhk-apartment-on-rent-in-hsr-layout-bengaluru") \
+        == "Hsr Layout"
+    # no title nor slug: the address, cut at a price or size (any case), not any number
+    bare = "https://housing.com/rent/9-500-sqft-1-bhk-x"
+    got = [parse(name="", url=bare, address=a) for a in (
+        "12th Main Road, HSR Layout", "Sector 5", "Mahindra Eden Kanakpura Road 48k Include maintenance",
+        "Sunny Homes 2 Bhk near park", "Green Acres 1203 Sqft corner")]
+    assert got == ["12th Main Road", "Sector 5", "Mahindra Eden Kanakpura Road", "Sunny Homes", "Green Acres"]
+    # the 40-character cap cuts at the last space, never mid-word
+    long = "Whitefield Hoskote Road Kannamangala Village Extension"
+    assert parse(name=f"2 BHK Flat for rent in {long}") == "Whitefield Hoskote Road Kannamangala"
+    assert housing._cap("x" * 50) == "x" * 40
+
+
 def test_housing_rent_page_is_one_listing_per_card():
     blocks = json.loads((FX / "housing_rent_ld.json").read_text())
     a, b = housing._parse_page(HOUSING_HA, "rent")(housing_ld_page(blocks))
     assert (a.id, a.mode, a.price, a.bhk, a.builtup_sqft, a.locality, a.lat, a.lon, a.posted_by) == (
-        "21635204", "rent", 27000, 2, 1180, "Horamavu Agara", 13.040811, 77.654256, "agent")
+        "21635204", "rent", 27000, 2, 1180, "Horamavu", 13.040811, 77.654256, "agent")
     assert a.title == "2 BHK Flat for rent in Horamavu" and a.description == "Posted by Ali."
     assert a.images == ["https://is1-2.housingcdn.com/01c16c28/a1b2/v0/medium/2_bhk_apartment-for-rent-hennur.jpg"]
     assert a.site_ref == {"listing_id": "21635204", "url": blocks[1]["url"],

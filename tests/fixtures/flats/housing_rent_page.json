@@ -1,0 +1,1433 @@
+[
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Jyotipuram",
+"url": "https://housing.com/rent/21688460-1203-sqft-2-bhk-apartment-on-rent-in-jyotipuram-bengaluru",
+"address": "Mahindra Eden Kanakpura Road 48k Include Maintaince 2 Bhk / 2 Bath / 2 Balcony 1203 Sqft East 6/ 28 Floors Semi",
+"containedInPlace": {
+"name": "Jyotipuram",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/d83cff6cf5abb94ef751065df6f02edd/v0/fs/2_bhk_apartment-for-rent-jyotipuram-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Mahindra Eden Kanakpura Road 48k Include Maintaince 2 Bhk / 2 Bath / 2 Balcony 1203 Sqft East 6/ 28 Floors Semi",
+"addressCountry": "India",
+"latitude": "12.868581",
+"longitude": "77.543205"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/80ff5db3def9db77c1973b2e91f6a7dc/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21688460-1203-sqft-2-bhk-apartment-on-rent-in-jyotipuram-bengaluru",
+"@type": "Offer",
+"price": 48000
+},
+"image": "https://is1-2.housingcdn.com/4f2250e8/dd7d97af18c9a4bcbeba888395ef1f3a/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"SingleFamilyResidence"
+],
+"name": "3 BHK Independent Builder Floor for rent in Doddakallasandra",
+"url": "https://housing.com/rent/21690466-2400-sqft-3-bhk-independent-floor-on-rent-in-doddakallasandra-bengaluru",
+"address": "Doddkalsandra Metro Station",
+"containedInPlace": {
+"name": "Doddakallasandra",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/9b51ca2758a542c6b5aa54687d5c8129/v0/fs/3_bhk_independent_builder_floor-for-rent-doddakallasandra_1-Bengaluru-bedroom_one.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Doddkalsandra Metro Station",
+"addressCountry": "India",
+"latitude": "12.880099",
+"longitude": "77.557324"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png"
+}
+],
+"url": "https://housing.com/rent/21690466-2400-sqft-3-bhk-independent-floor-on-rent-in-doddakallasandra-bengaluru",
+"@type": "Offer",
+"price": 46000
+},
+"image": "https://is1-3.housingcdn.com/01c16c28/9b51ca2758a542c6b5aa54687d5c8129/v0/fs/3_bhk_independent_builder_floor-for-rent-doddakallasandra_1-Bengaluru-bedroom_one.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"SingleFamilyResidence"
+],
+"name": "2 BHK Independent Builder Floor for rent in Doddakallasandra",
+"url": "https://housing.com/rent/21690607-1600-sqft-2-bhk-independent-floor-on-rent-in-doddakallasandra-bengaluru",
+"address": "Doddkalsandra",
+"containedInPlace": {
+"name": "Doddakallasandra",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/7413eb767efb493787636946966f931f/v0/fs/2_bhk_independent_builder_floor-for-rent-doddakallasandra_1-Bengaluru-bedroom_one.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Doddkalsandra",
+"addressCountry": "India",
+"latitude": "12.880028",
+"longitude": "77.557279"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png"
+}
+],
+"url": "https://housing.com/rent/21690607-1600-sqft-2-bhk-independent-floor-on-rent-in-doddakallasandra-bengaluru",
+"@type": "Offer",
+"price": 35000
+},
+"image": "https://is1-3.housingcdn.com/01c16c28/7413eb767efb493787636946966f931f/v0/fs/2_bhk_independent_builder_floor-for-rent-doddakallasandra_1-Bengaluru-bedroom_one.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Vimanapura",
+"url": "https://housing.com/rent/21673578-1200-sqft-2-bhk-apartment-on-rent-in-vimanapura-bengaluru",
+"address": "Lbs Nagar",
+"containedInPlace": {
+"name": "Vinayaka Nagar",
+"containedInPlace": {
+"name": "Vimanapura",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/5400f4b40bec3ed7ad74a9824f1340e5/v0/fs/2_bhk_apartment-for-rent-vimanapura_bangalore-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Lbs Nagar",
+"addressCountry": "India",
+"latitude": "12.962248",
+"longitude": "77.67337"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-2.housingcdn.com/fb15c03b/556709673f3394592d2d835771121e58/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21673578-1200-sqft-2-bhk-apartment-on-rent-in-vimanapura-bengaluru",
+"@type": "Offer",
+"price": 45000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/57c8bf6fadd3528dd846afc1077ab2b1/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Halasahalli",
+"url": "https://housing.com/rent/21641589-1000-sqft-2-bhk-apartment-on-rent-in-halasahalli-bengaluru",
+"address": "Nagraj Nivas, Vaikuntam Layout,next To Bmtc Quarts,gunjur Hosahalli, Banglore-560087",
+"containedInPlace": {
+"name": "Halasahalli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/0c86a66d6d9404d4621853fdde09b4c7/v0/fs/2_bhk_apartment-for-rent-halasahalli-Bengaluru-bedroom_one.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Nagraj Nivas, Vaikuntam Layout,next To Bmtc Quarts,gunjur Hosahalli, Banglore-560087",
+"addressCountry": "India",
+"latitude": "12.9215112",
+"longitude": "77.743815"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/1002539547aa7ca0ab34ee2fd5146ab1/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21641589-1000-sqft-2-bhk-apartment-on-rent-in-halasahalli-bengaluru",
+"@type": "Offer",
+"price": 26000
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/0c86a66d6d9404d4621853fdde09b4c7/v0/fs/2_bhk_apartment-for-rent-halasahalli-Bengaluru-bedroom_one.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Budigere Cross",
+"url": "https://housing.com/rent/8986436-1425-sqft-3-bhk-apartment-on-rent-in-budigere-cross-bengaluru-v2",
+"address": "Salarpuria Sattva East Crest, Old Madras Roadd, Near Budigere Cross, Konadasapura, Bengaluru -560049",
+"containedInPlace": {
+"name": "Budigere Cross",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/730f5eb96c91bb57473d254e7af043c8/v0/fs/3_bhk_apartment-for-rent-budigere_cross-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Salarpuria Sattva East Crest, Old Madras Roadd, Near Budigere Cross, Konadasapura, Bengaluru -560049",
+"addressCountry": "India",
+"latitude": "13.044114",
+"longitude": "77.74825"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/ede372a74b1784c87fe24062bd621429/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/8986436-1425-sqft-3-bhk-apartment-on-rent-in-budigere-cross-bengaluru-v2",
+"@type": "Offer",
+"price": 45000
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/730f5eb96c91bb57473d254e7af043c8/v0/fs/3_bhk_apartment-for-rent-budigere_cross-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Kannamangala - Whitefield Hoskote Road",
+"url": "https://housing.com/rent/21574914-1639-sqft-3-bhk-apartment-on-rent-in-kannamangala-bengaluru",
+"address": "Kannamangala - Whitefield Hoskote Road, Bengaluru",
+"containedInPlace": {
+"name": "Ardendale",
+"containedInPlace": {
+"name": "Kannamangala - Whitefield Hoskote Road",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/ed459b029015167e424f90e88b140a59/v0/fs/3_bhk_apartment-for-rent-kannamangala-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Kannamangala - Whitefield Hoskote Road, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.02451",
+"longitude": "77.762016"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/795fcbbcf799da67d4ebf5adc6c3e8ee/v1/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21574914-1639-sqft-3-bhk-apartment-on-rent-in-kannamangala-bengaluru",
+"@type": "Offer",
+"price": 63001
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/b1c0a83a5baa9a45d76c752c9cbd75c2/v0/version.png"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in K R Puram",
+"url": "https://housing.com/rent/21318492-1600-sqft-3-bhk-apartment-on-rent-in-k-r-puram-bengaluru",
+"address": "K R Puram, Bengaluru",
+"containedInPlace": {
+"name": "Nitesh Forest Hills",
+"containedInPlace": {
+"name": "K R Puram",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/592886e071f23ec77dd09e31e4b771d2/v0/fs/3_bhk_apartment-for-rent-krishnarajapura_bangalore_1-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "K R Puram, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.015245",
+"longitude": "77.763145"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "Person",
+"name": "Sample Agent",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru"
+}
+],
+"url": "https://housing.com/rent/21318492-1600-sqft-3-bhk-apartment-on-rent-in-k-r-puram-bengaluru",
+"@type": "Offer",
+"price": 52000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/c0d43321ab4aade701a67d6a591509f5/v2/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Kambipura",
+"url": "https://housing.com/rent/21697427-1080-sqft-3-bhk-apartment-on-rent-in-kambipura-bengaluru",
+"address": "Kambipura, Bengaluru",
+"containedInPlace": {
+"name": "Kambipura",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Mysore-Bangalore Road"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/1a316290e8aea15e1022859e4187ce45/v0/fs/3_bhk_apartment-for-rent-kambipura-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Kambipura, Bengaluru",
+"addressCountry": "India",
+"latitude": "12.887001",
+"longitude": "77.46888"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "Person",
+"name": "Sample Agent",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru"
+}
+],
+"url": "https://housing.com/rent/21697427-1080-sqft-3-bhk-apartment-on-rent-in-kambipura-bengaluru",
+"@type": "Offer",
+"price": 24000
+},
+"image": "https://is1-3.housingcdn.com/01c16c28/1a316290e8aea15e1022859e4187ce45/v0/fs/3_bhk_apartment-for-rent-kambipura-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "1 BHK Flat for rent in Rajajinagar",
+"url": "https://housing.com/rent/21701338-510-sqft-1-bhk-apartment-on-rent-in-rajajinagar-bengaluru",
+"address": "Rajajinagar, Bengaluru",
+"containedInPlace": {
+"name": "One Bangalore West",
+"containedInPlace": {
+"name": "Rajajinagar",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Central Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/6b758d89b7c506955315b4863047572f/v0/fs/1_bhk_apartment-for-rent-rajajinagar-Bengaluru-bedroom.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Rajajinagar, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.009999",
+"longitude": "77.553597"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "Person",
+"name": "Sample Agent",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru"
+}
+],
+"url": "https://housing.com/rent/21701338-510-sqft-1-bhk-apartment-on-rent-in-rajajinagar-bengaluru",
+"@type": "Offer",
+"price": 15000
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/6b758d89b7c506955315b4863047572f/v0/fs/1_bhk_apartment-for-rent-rajajinagar-Bengaluru-bedroom.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Byagadadhenahalli",
+"url": "https://housing.com/rent/20769331-970-sqft-3-bhk-apartment-on-rent-in-byagadadhenahalli-bengaluru",
+"address": "Vbhc Vaibhava, Byagadadhenahalli, Karnataka 562166, India",
+"containedInPlace": {
+"name": "Byagadadhenahalli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/477e2f059a30f6c68be78cf3700adfb7/v0/fs/3_bhk_apartment-for-rent-byagadadhenahalli-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Vbhc Vaibhava, Byagadadhenahalli, Karnataka 562166, India",
+"addressCountry": "India",
+"latitude": "12.756317",
+"longitude": "77.702415"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/ede372a74b1784c87fe24062bd621429/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/20769331-970-sqft-3-bhk-apartment-on-rent-in-byagadadhenahalli-bengaluru",
+"@type": "Offer",
+"price": 18000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/f36aa904c1237cb005eeb8325d1ff2a9/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Yelahanka",
+"url": "https://housing.com/rent/21482900-2555-sqft-3-bhk-apartment-on-rent-in-yelahanka-bengaluru",
+"address": "Yelahanka, Bengaluru",
+"containedInPlace": {
+"name": "Vajram Tiara",
+"containedInPlace": {
+"name": "Yelahanka",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "North Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/21c463b3cd863caf9fb86b91e73d33d5/v0/fs/3_bhk_apartment-for-rent-yelahanka-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Yelahanka, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.137724",
+"longitude": "77.569382"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/bd812b762b7909a8d092559ede55fe59/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21482900-2555-sqft-3-bhk-apartment-on-rent-in-yelahanka-bengaluru",
+"@type": "Offer",
+"price": 125000
+},
+"image": "https://is1-2.housingcdn.com/4f2250e8/717dffb0200e15329ecf0b0a43903f2b/v0/version.png"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Villa for rent in Attibele",
+"url": "https://housing.com/rent/20721133-2346-sqft-3-bhk-villa-on-rent-in-attibele-bengaluru",
+"address": "Golden Homes, Indlabele Village, Attibele-sarjapur Road, Attibele Hobli, Anekal Taluk, Bangalore-562107",
+"containedInPlace": {
+"name": "Liberty Acres",
+"containedInPlace": {
+"name": "Attibele",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Sarjapur Road"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/7c3889779a7f35404c2a1e6720ee3263/v0/fs/3_bhk_villa-for-rent-attibele_1-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Golden Homes, Indlabele Village, Attibele-sarjapur Road, Attibele Hobli, Anekal Taluk, Bangalore-562107",
+"addressCountry": "India",
+"latitude": "12.791864",
+"longitude": "77.781616"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/ede372a74b1784c87fe24062bd621429/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/20721133-2346-sqft-3-bhk-villa-on-rent-in-attibele-bengaluru",
+"@type": "Offer",
+"price": 38000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/7e7320cbf092876171f995878ae65dd6/v2/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Kalkere",
+"url": "https://housing.com/rent/21105850-1400-sqft-3-bhk-apartment-on-rent-in-kalkere-bengaluru",
+"address": "Kalkere, Bengaluru",
+"containedInPlace": {
+"name": "Dodda Kempaiah Layout",
+"containedInPlace": {
+"name": "Kalkere",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/869cc799af84332aace2eaf9207159b3/v0/fs/3_bhk_apartment-for-rent-kalkere-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Kalkere, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.036311",
+"longitude": "77.667132"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "Person",
+"name": "Sample Agent",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru"
+}
+],
+"url": "https://housing.com/rent/21105850-1400-sqft-3-bhk-apartment-on-rent-in-kalkere-bengaluru",
+"@type": "Offer",
+"price": 27500
+},
+"image": "https://is1-3.housingcdn.com/01c16c28/869cc799af84332aace2eaf9207159b3/v0/fs/3_bhk_apartment-for-rent-kalkere-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Uttarahalli -Manavarthekaval",
+"url": "https://housing.com/rent/21440859-988-sqft-2-bhk-apartment-on-rent-in-uttarahalli--manavarthekaval-bengaluru",
+"address": "Kanakapura Road In Banashankari (Uttarahalli Manavarthekaval / Talaghattapura Area), South Bengaluru",
+"containedInPlace": {
+"name": "Uttarahalli -Manavarthekaval",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/a9ebb816c122480b914e399262c7f1ee/v0/fs/2_bhk_apartment-for-rent-uttarahalli_manavarthekaval-Bengaluru-bathroom.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Kanakapura Road In Banashankari (Uttarahalli Manavarthekaval / Talaghattapura Area), South Bengaluru",
+"addressCountry": "India",
+"latitude": "12.867845",
+"longitude": "77.523033"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png"
+}
+],
+"url": "https://housing.com/rent/21440859-988-sqft-2-bhk-apartment-on-rent-in-uttarahalli--manavarthekaval-bengaluru",
+"@type": "Offer",
+"price": 30000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/6de6529dff9aceec0e640aadf9be389a/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "1 RK Flat for rent in Adugodi",
+"url": "https://housing.com/rent/21675518-1200-sqft-1-rk-apartment-on-rent-in-adugodi-bengaluru",
+"address": "Adugodi Near Bosch Campus",
+"containedInPlace": {
+"name": "AK Colony",
+"containedInPlace": {
+"name": "Adugodi",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Central Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/4e3b3a5e0a8011234e8487c89817cdef/v0/fs/1_rk_apartment-for-rent-adugodi-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Adugodi Near Bosch Campus",
+"addressCountry": "India",
+"latitude": "12.944013",
+"longitude": "77.60988"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png"
+}
+],
+"url": "https://housing.com/rent/21675518-1200-sqft-1-rk-apartment-on-rent-in-adugodi-bengaluru",
+"@type": "Offer",
+"price": 12500
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/4e3b3a5e0a8011234e8487c89817cdef/v0/fs/1_rk_apartment-for-rent-adugodi-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Kannamangala - Whitefield Hoskote Road",
+"url": "https://housing.com/rent/21521720-1496-sqft-3-bhk-apartment-on-rent-in-kannamangala-bengaluru",
+"address": "Kannamangala - Whitefield Hoskote Road, Bengaluru",
+"containedInPlace": {
+"name": "Ardendale",
+"containedInPlace": {
+"name": "Kannamangala - Whitefield Hoskote Road",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/20d013a9b5fd4f4383687ec945f56de6/v0/fs/3_bhk_apartment-for-rent-kannamangala-Bengaluru-bedroom_one.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Kannamangala - Whitefield Hoskote Road, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.02451",
+"longitude": "77.762016"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/795fcbbcf799da67d4ebf5adc6c3e8ee/v1/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21521720-1496-sqft-3-bhk-apartment-on-rent-in-kannamangala-bengaluru",
+"@type": "Offer",
+"price": 58000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/b1c0a83a5baa9a45d76c752c9cbd75c2/v0/version.png"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Arakere",
+"url": "https://housing.com/rent/21654803-1250-sqft-2-bhk-apartment-on-rent-in-arakere-bengaluru",
+"address": "Arekere , Bangalore",
+"containedInPlace": {
+"name": "Block 2",
+"containedInPlace": {
+"name": "Arakere",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/7f526410ebd57ec4356572f2218073b3/v0/fs/2_bhk_apartment-for-rent-arakere-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Arekere , Bangalore",
+"addressCountry": "India",
+"latitude": "12.882439",
+"longitude": "77.613132"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/7609200eebba313e830a47d4e8abcbc3/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21654803-1250-sqft-2-bhk-apartment-on-rent-in-arakere-bengaluru",
+"@type": "Offer",
+"price": 41999
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/7f526410ebd57ec4356572f2218073b3/v0/fs/2_bhk_apartment-for-rent-arakere-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Chikkabana Halli",
+"url": "https://housing.com/rent/21521754-1523-sqft-3-bhk-apartment-on-rent-in-chikkabana-halli-bengaluru",
+"address": "Chikkabana Halli, Bengaluru",
+"containedInPlace": {
+"name": "Suma Dhura Eden Garden",
+"containedInPlace": {
+"name": "Chikkabana Halli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/88600b982d81d5c5ebb826c384b18e39/v0/fs/3_bhk_apartment-for-rent-chikkabana_halli-Bengaluru-others.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Chikkabana Halli, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.027815",
+"longitude": "77.75161"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/795fcbbcf799da67d4ebf5adc6c3e8ee/v1/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21521754-1523-sqft-3-bhk-apartment-on-rent-in-chikkabana-halli-bengaluru",
+"@type": "Offer",
+"price": 65000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/15ae065e483d22ae0e67222b87179c58/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Chansandra",
+"url": "https://housing.com/rent/21469419-1400-sqft-3-bhk-apartment-on-rent-in-chansandra-bengaluru",
+"address": "Chansandra, Bengaluru",
+"containedInPlace": {
+"name": "Isha Misty Green",
+"containedInPlace": {
+"name": "Chansandra",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/b5d4f973ea9c2c1653079d059b5f356a/v0/fs/3_bhk_apartment-for-rent-chansandra-Bengaluru-bedroom.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Chansandra, Bengaluru",
+"addressCountry": "India",
+"latitude": "12.979498",
+"longitude": "77.76696"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/795fcbbcf799da67d4ebf5adc6c3e8ee/v1/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21469419-1400-sqft-3-bhk-apartment-on-rent-in-chansandra-bengaluru",
+"@type": "Offer",
+"price": 42500
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/d34af435d05e01b6449d93a7537745f2/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Arakere",
+"url": "https://housing.com/rent/21654640-1100-sqft-2-bhk-apartment-on-rent-in-arakere-bengaluru",
+"address": "Arekere , Ka 51 Rto , Bangalore",
+"containedInPlace": {
+"name": "Block 2",
+"containedInPlace": {
+"name": "Arakere",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/b68c41c0df8b55eb6008db47391bd921/v0/fs/2_bhk_apartment-for-rent-arakere-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Arekere , Ka 51 Rto , Bangalore",
+"addressCountry": "India",
+"latitude": "12.882354",
+"longitude": "77.613243"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/7609200eebba313e830a47d4e8abcbc3/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21654640-1100-sqft-2-bhk-apartment-on-rent-in-arakere-bengaluru",
+"@type": "Offer",
+"price": 39999
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/b68c41c0df8b55eb6008db47391bd921/v0/fs/2_bhk_apartment-for-rent-arakere-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Hulimavu",
+"url": "https://housing.com/rent/21683248-1550-sqft-3-bhk-apartment-on-rent-in-hulimavu-bengaluru",
+"address": "Habitat Apartment, Hulimavu, Bannerghatta Bangaluru Near Hulimavu Metro Station",
+"containedInPlace": {
+"name": "Pai Layout",
+"containedInPlace": {
+"name": "Hulimavu",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/52a3dec6209a0c29c4e034bf0f237a6e/v0/fs/3_bhk_apartment-for-rent-hulimavu-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Habitat Apartment, Hulimavu, Bannerghatta Bangaluru Near Hulimavu Metro Station",
+"addressCountry": "India",
+"latitude": "12.883744",
+"longitude": "77.60142"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://assets-0.housingcdn.com/static/mystery-man.png"
+}
+],
+"url": "https://housing.com/rent/21683248-1550-sqft-3-bhk-apartment-on-rent-in-hulimavu-bengaluru",
+"@type": "Offer",
+"price": 60000
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/52a3dec6209a0c29c4e034bf0f237a6e/v0/fs/3_bhk_apartment-for-rent-hulimavu-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Gulimangala",
+"url": "https://housing.com/rent/21698362-1275-sqft-2-bhk-apartment-on-rent-in-gulimangala-bengaluru",
+"address": "Electronic City",
+"containedInPlace": {
+"name": "Gulimangala",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/4f2250e8/0430b9b13893e6a1ab10711ac4b7eb2a/v0/fs.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Electronic City",
+"addressCountry": "India",
+"latitude": "12.838267",
+"longitude": "77.693996"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-2.housingcdn.com/fb15c03b/92d8466d90acea31bbc3b7c4a1f28b2f/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21698362-1275-sqft-2-bhk-apartment-on-rent-in-gulimangala-bengaluru",
+"@type": "Offer",
+"price": 33500
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/0430b9b13893e6a1ab10711ac4b7eb2a/v0/version.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"SingleFamilyResidence"
+],
+"name": "2 BHK Independent Builder Floor for rent in Ckikkakammana Halli",
+"url": "https://housing.com/rent/21689948-1200-sqft-2-bhk-independent-floor-on-rent-in-ckikkakammana-halli-bengaluru",
+"address": "Subham, Golden Pearl Layout, Doddakammanahalli, Gottigere, Bannerghatta Road, Bengaluru",
+"containedInPlace": {
+"name": "Eagle Ridge",
+"containedInPlace": {
+"name": "Ckikkakammana Halli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/1b3106821ad04896bf7785ceef62ccf5/v0/fs/2_bhk_independent_builder_floor-for-rent-ckikkakammana_halli-Bengaluru-bedroom_one.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Subham, Golden Pearl Layout, Doddakammanahalli, Gottigere, Bannerghatta Road, Bengaluru",
+"addressCountry": "India",
+"latitude": "12.852838",
+"longitude": "77.602205"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/79d9f05decab53da5d96e1c6d203d34b/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21689948-1200-sqft-2-bhk-independent-floor-on-rent-in-ckikkakammana-halli-bengaluru",
+"@type": "Offer",
+"price": 30000
+},
+"image": "https://is1-3.housingcdn.com/01c16c28/1b3106821ad04896bf7785ceef62ccf5/v0/fs/2_bhk_independent_builder_floor-for-rent-ckikkakammana_halli-Bengaluru-bedroom_one.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Chikkabana Halli",
+"url": "https://housing.com/rent/21576879-1105-sqft-2-bhk-apartment-on-rent-in-chikkabana-halli-bengaluru",
+"address": "Chikkabana Halli, Bengaluru",
+"containedInPlace": {
+"name": "Suma Dhura Eden Garden",
+"containedInPlace": {
+"name": "Chikkabana Halli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/339b797c6c063716ca28eae736280430/v0/fs/2_bhk_apartment-for-rent-chikkabana_halli-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Chikkabana Halli, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.027815",
+"longitude": "77.75161"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/795fcbbcf799da67d4ebf5adc6c3e8ee/v1/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21576879-1105-sqft-2-bhk-apartment-on-rent-in-chikkabana-halli-bengaluru",
+"@type": "Offer",
+"price": 44000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/15ae065e483d22ae0e67222b87179c58/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Villa for rent in Kotiganahalli",
+"url": "https://housing.com/rent/21687665-2227-sqft-3-bhk-villa-on-rent-in-kotiganahalli-bengaluru",
+"address": "Kotiganahalli, Bengaluru",
+"containedInPlace": {
+"name": "Kotiganahalli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District"
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/35abac2444a1276f50b6a7f6fb226290/v0/fs/3_bhk_villa-for-rent-kotiganahalli_1-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Kotiganahalli, Bengaluru",
+"addressCountry": "India",
+"latitude": "12.835614",
+"longitude": "77.766891"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/ede372a74b1784c87fe24062bd621429/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21687665-2227-sqft-3-bhk-villa-on-rent-in-kotiganahalli-bengaluru",
+"@type": "Offer",
+"price": 35000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/41665300fcacd2aee42a08bda2f1e9d5/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Electronic City Phase 2",
+"url": "https://housing.com/rent/21683733-1390-sqft-3-bhk-apartment-on-rent-in-electronic-city-phase-ii-bengaluru",
+"address": "Ajmera Nucleus Electronic City Phase 2",
+"containedInPlace": {
+"name": "Shanthi Pura",
+"containedInPlace": {
+"name": "Electronic City Phase 2",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/c5eeb77ae4b4402598f2ca608a536531/v0/fs/3_bhk_apartment-for-rent-electronic_city_phase_ii-Bengaluru-bedroom_one.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Ajmera Nucleus Electronic City Phase 2",
+"addressCountry": "India",
+"latitude": "12.849932",
+"longitude": "77.679726"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/6e0d4658c16e181574b5eb14564bd552/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21683733-1390-sqft-3-bhk-apartment-on-rent-in-electronic-city-phase-ii-bengaluru",
+"@type": "Offer",
+"price": 60000
+},
+"image": "https://is1-3.housingcdn.com/4f2250e8/0cfbdc33d8d226205e127d79492dee6f/v0/version.jpeg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "3 BHK Flat for rent in Medahalli",
+"url": "https://housing.com/rent/21605912-1744-sqft-3-bhk-apartment-on-rent-in-medahalli-bengaluru",
+"address": "Medahalli, Bengaluru",
+"containedInPlace": {
+"name": "Medahalli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "Bangalore East"
+}
+}
+}
+},
+"photo": "https://is1-3.housingcdn.com/01c16c28/610cf145855a95af6b4cc8b898ffc18d/v0/fs/3_bhk_apartment-for-rent-medahalli-Bengaluru-others.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Medahalli, Bengaluru",
+"addressCountry": "India",
+"latitude": "13.031514",
+"longitude": "77.7238"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/795fcbbcf799da67d4ebf5adc6c3e8ee/v1/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21605912-1744-sqft-3-bhk-apartment-on-rent-in-medahalli-bengaluru",
+"@type": "Offer",
+"price": 54000
+},
+"image": "https://is1-2.housingcdn.com/4f2250e8/b4d27c978eeb0a5629a0a460f62c225c/v0/version.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"SingleFamilyResidence"
+],
+"name": "2 BHK Independent Builder Floor for rent in Chandapura",
+"url": "https://housing.com/rent/21667924-1000-sqft-2-bhk-independent-floor-on-rent-in-chandapura-bengaluru",
+"address": "Site No. Hig 255, Santasa Shree, Opposite To Srinidhi Vaibhav Hotel, Surya Nagar Phase I, Iggalur Chandapura- Anekal Road Bangalore- 560 081.",
+"containedInPlace": {
+"name": "Phase I",
+"containedInPlace": {
+"name": "Suryanagar",
+"containedInPlace": {
+"name": "Chandapura",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District",
+"containedInPlace": {
+"name": "South Bangalore"
+}
+}
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/c7e3c2e77bfd2fbbaa244fa316c6005e/v0/fs/2_bhk_independent_builder_floor-for-rent-chandapura-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Site No. Hig 255, Santasa Shree, Opposite To Srinidhi Vaibhav Hotel, Surya Nagar Phase I, Iggalur Chandapura- Anekal Road Bangalore- 560 081.",
+"addressCountry": "India",
+"latitude": "12.792584",
+"longitude": "77.70608"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/ede372a74b1784c87fe24062bd621429/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21667924-1000-sqft-2-bhk-independent-floor-on-rent-in-chandapura-bengaluru",
+"@type": "Offer",
+"price": 25000
+},
+"image": "https://is1-2.housingcdn.com/01c16c28/c7e3c2e77bfd2fbbaa244fa316c6005e/v0/fs/2_bhk_independent_builder_floor-for-rent-chandapura-Bengaluru-hall.jpg"
+},
+{
+"@context": "http://schema.org",
+"@type": [
+"Product",
+"Apartment"
+],
+"name": "2 BHK Flat for rent in Margondanahalli",
+"url": "https://housing.com/rent/21687782-1150-sqft-2-bhk-apartment-on-rent-in-margondanahalli-bengaluru",
+"address": "Samitha Serene Mtb, Srivari Road, K. C. Krishna Reddy Layout, Kithiganur, Krishnarajapuram (kr Puram), Bengaluru, Karnataka 560036",
+"containedInPlace": {
+"name": "K C Krishna Reddy Layout",
+"containedInPlace": {
+"name": "Margondanahalli",
+"containedInPlace": {
+"name": "Bengaluru",
+"containedInPlace": {
+"name": "Bangalore Urban District"
+}
+}
+}
+},
+"photo": "https://is1-2.housingcdn.com/01c16c28/0d4633cad4062fac35ac06b23d89b356/v0/fs/2_bhk_apartment-for-rent-margondanahalli-Bengaluru-hall.jpg",
+"geo": {
+"@type": "GeoCoordinates",
+"address": "Samitha Serene Mtb, Srivari Road, K. C. Krishna Reddy Layout, Kithiganur, Krishnarajapuram (kr Puram), Bengaluru, Karnataka 560036",
+"addressCountry": "India",
+"latitude": "13.03951",
+"longitude": "77.696648"
+},
+"offers": {
+"priceCurrency": "INR",
+"availability": "InStock",
+"seller": [
+{
+"@type": "RealEstateAgent",
+"name": "Sample Agent",
+"url": "/buy-property-by-sample-agent-aid-1-in-bengaluru",
+"image": "https://is1-3.housingcdn.com/fb15c03b/ede372a74b1784c87fe24062bd621429/v0/medium.jpg"
+}
+],
+"url": "https://housing.com/rent/21687782-1150-sqft-2-bhk-apartment-on-rent-in-margondanahalli-bengaluru",
+"@type": "Offer",
+"price": 36000
+},
+"image": "https://is1-2.housingcdn.com/4f2250e8/507229a9fc2c3d0e10f3451357a59d25/v0/version.jpeg"
+}
+]

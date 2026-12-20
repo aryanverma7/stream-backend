@@ -672,14 +672,28 @@ def test_the_city_and_area_are_whole_words():
                             "Ramamurthy Nagar", "Bengaluru") == 1
 
 
-def test_housing_rent_url_is_the_buy_gid_page_moved_to_rent():
-    from flats.resolve import rent_url
-    from flats.sources import link_mode
-    u = rent_url("https://housing.com/in/buy/bengaluru/dr-ambedkar-nagar-ramamurthy-nagar-gid/")
-    assert u == "https://housing.com/in/rent/bengaluru/dr-ambedkar-nagar-ramamurthy-nagar-gid/" and link_mode(u) == "rent"
-    assert rent_url("https://housing.com/in/buy/bengaluru/x-gid/?page=2") == "https://housing.com/in/rent/bengaluru/x-gid/?page=2"
-    other = "https://housing.com/rent/flats-for-rent-in-ramamurthy-nagar-bengaluru-P1"
-    assert rent_url(other) == other
+async def test_a_housing_rent_lookup_takes_only_a_flats_for_rent_page():
+    from flats import sources, store
+    from flats.sources import area_url, ensure_area_url, link_mode, mode_url_ok
+    good = "https://housing.com/rent/flats-for-rent-in-ramamurthy-nagar-bengaluru-P1"
+    gid = "https://housing.com/in/rent/bengaluru/ramamurthy-nagar-gid/"  # a 404 on Housing (2026-12-19)
+    assert link_mode(good) == "rent" and mode_url_ok(good, "housing", "rent")
+    assert not mode_url_ok(gid, "housing", "rent") and mode_url_ok(gid, "housing", "buy")
+    assert mode_url_ok(gid, "acres99", "rent")
+    for i, bad in enumerate(("https://housing.com/in/buy/bengaluru/ramamurthy-nagar-gid/", gid)):
+        sources._resolve_failed.clear()
+        r = Resolver(bad)
+        r.lookup_failures = {}
+        await ensure_area_url(r, "housing", "Bengaluru", f"Ramamurthy Nagar {i}", "rent")
+        assert r.lookup_failures == {"housing": 1}  # a failed lookup, counted toward LOOKUP_FAILS_MAX
+        assert area_url("housing", "Bengaluru", f"Ramamurthy Nagar {i}", {}, "rent") is None
+    # an older build's cached /in/rent/...-gid/ find is not used: the area is looked up again
+    store.cache_put("flat_area_urls", {"housing|rent|bangalore|ramamurthy-nagar": gid})
+    assert area_url("housing", "Bengaluru", "Ramamurthy Nagar", {}, "rent") is None
+    sources._resolve_failed.clear()
+    r = Resolver(good)
+    await ensure_area_url(r, "housing", "Bengaluru", "Ramamurthy Nagar", "rent")
+    assert len(r.calls) == 1 and area_url("housing", "Bengaluru", "Ramamurthy Nagar", {}, "rent") == good
 
 
 async def test_two_failed_lookups_stop_lookups_for_that_source_this_search():
@@ -706,8 +720,12 @@ async def test_a_housing_guess_with_no_listings_says_so_and_an_owner_link_does_n
     monkeypatch.setattr(housing, "ensure_area_url", nothing)
     q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
     f = fetcher(Fake())
+    buy = Query(mode="buy", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
     with pytest.raises(NoAreaPage, match=r"Housing found nothing for Ramamurthy Nagar \(no page there, or no listings\); "
                        r"if Housing has this area, add its link in Settings > Flat finder area links"):
+        await housing.fetch(buy, "Ramamurthy Nagar", None, f)
+    # rent has no guess at all (Housing's /in/rent/...-gid/ is a 404): nothing is fetched
+    with pytest.raises(NoAreaPage, match=r"^Housing found no rent page for Ramamurthy Nagar; if Housing has this area"):
         await housing.fetch(q, "Ramamurthy Nagar", None, f)
     monkeypatch.setattr(config, "_data", {"flats_area_urls": {"bangalore|ramamurthy-nagar": {
         "housing": "https://housing.com/rent/flats-for-rent-in-ramamurthy-nagar-bengaluru-P1"}}})
@@ -726,7 +744,7 @@ async def test_a_housing_page_with_its_listings_xhr_but_no_parser_says_the_forma
         return parse(browser.with_xhr("<html></html>", ['{"data": {"searchResults": {"items": [{"x": 1}]}}}']))
     monkeypatch.setattr(housing, "ensure_area_url", nothing)
     monkeypatch.setattr(housing, "cached_page", page)
-    q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
+    q = Query(mode="buy", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"])
     with pytest.raises(housing.UnreadableListings, match="^Housing listings arrive in a format the hub cannot read yet$"):
         await housing.fetch(q, "Ramamurthy Nagar", None, fetcher(Fake()))
 
@@ -765,7 +783,7 @@ async def test_an_empty_housing_page_2_with_an_xhr_keeps_page_1(monkeypatch):
         return parse(browser.with_xhr("<html></html>", ['{"data": {"searchResults": {"unknown": 1}}}']))
     monkeypatch.setattr(housing, "ensure_area_url", nothing)
     monkeypatch.setattr(housing, "cached_page", page)
-    q = Query(mode="rent", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"], max_pages=3)
+    q = Query(mode="buy", city="Bengaluru", areas=["Ramamurthy Nagar"], sources=["housing"], max_pages=3)
     assert await housing.fetch(q, "Ramamurthy Nagar", None, fetcher(Fake())) == ["listing"]
     assert len(urls) == 2
 
@@ -881,17 +899,25 @@ class Page:
     """A fake nodriver browser + tab for resolve(): `suggest` maps the typed text to the suggestion texts shown,
     clicking one moves the tab to `moves_to`."""
 
-    def __init__(self, suggest, moves_to):
+    def __init__(self, suggest, moves_to, tab=True, tab_click_fails=False, js_click=True):
         from flats import resolve
         self.R, self.suggest, self.moves_to = resolve, suggest, moves_to
         self.url, self.typed, self.queries, self.tabs = resolve.HOME["housing"], "", [], [self]
         self.tid = 1
+        self.tab, self.js_click, self.tab_clicked = tab, js_click, None
         el = self
 
         class Opt:
             async def click(self):
                 el.url = el.moves_to
         self.opt = Opt()
+
+        class Tab:
+            async def click(self):
+                if tab_click_fails:
+                    raise RuntimeError("Could not find node")
+                el.tab_clicked = "nodriver"
+        self.tab_el = Tab()
 
     async def get(self, url, new_tab=False):
         return self
@@ -926,12 +952,17 @@ class Page:
     async def select_all(self, _):
         return [self]
 
-    async def select(self, _):
-        return self.opt
+    async def select(self, sel):
+        return self.tab_el if sel == "[data-hub-probe-tab]" else self.opt
 
     async def evaluate(self, js):
         if js == "location.href":
             return self.url
+        if "querySelector('[data-hub-probe-tab]')" in js:  # CLICK_TAB_JS
+            self.tab_clicked = "js" if self.js_click else None
+            return self.js_click
+        if "data-hub-probe-tab" in js:  # TAB_JS
+            return "div tab" if self.tab else ""
         if "querySelectorAll('input')" in js:
             return json.dumps([{"type": "text", "placeholder": "Search locality", "aria": "", "name": "", "id": "",
                                 "visible": True}])
@@ -957,6 +988,26 @@ async def test_resolve_tries_other_names_in_the_same_page(nodriver):
     p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, url)
     assert await p.R.resolve(p, "housing", "MSO Colony", "rent", "Bengaluru", ["Jeevanahalli", "Cox Town"]) == url
     assert p.queries == ["MSO Colony", "MSO C", "Jeevanahalli", "Cox Town"]
+
+
+async def test_resolve_rent_needs_the_rent_tab_clicked_by_nodriver_or_js(nodriver):
+    url = "https://housing.com/rent/flats-for-rent-in-cox-town-bengaluru-P9"
+    p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, url)
+    assert await p.R.resolve(p, "housing", "Cox Town", "rent", "Bengaluru") == url and p.tab_clicked == "nodriver"
+    p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, url, tab_click_fails=True)
+    assert await p.R.resolve(p, "housing", "Cox Town", "rent", "Bengaluru") == url and p.tab_clicked == "js"
+    for p in (Page({"Cox Town": ["Cox Town, Bengaluru"]}, url, tab=False),
+              Page({"Cox Town": ["Cox Town, Bengaluru"]}, url, tab_click_fails=True, js_click=False)):
+        with pytest.raises(LookupError, match="Rent tab"):
+            await p.R.resolve(p, "housing", "Cox Town", "rent", "Bengaluru")
+        assert p.queries == []  # nothing typed
+    # only Housing needs it: 99acres goes on without the tab
+    url = "https://www.99acres.com/search/property/rent/cox-town-bangalore?city=22&locality=9&preference=R"
+    p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, url, tab=False)
+    assert await p.R.resolve(p, "acres99", "Cox Town", "rent", "Bengaluru") == url and p.queries
+    # buy needs no tab: a site lands on its buy pages anyway
+    p = Page({"Cox Town": ["Cox Town, Bengaluru"]}, "https://housing.com/in/buy/bengaluru/cox-town-gid/", tab=False)
+    assert await p.R.resolve(p, "housing", "Cox Town", "buy", "Bengaluru") == p.moves_to
 
 
 async def test_resolve_raises_blocked_on_housing_block_page(nodriver):
