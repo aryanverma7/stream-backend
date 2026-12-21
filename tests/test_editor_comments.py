@@ -199,3 +199,23 @@ def test_search_skips_soft_deleted_projects():
     assert len(ec.search("needle")) == 1
     es._set("projects", t["project_id"], None, deleted_at=9.0)
     assert ec.search("needle") == []
+
+
+def test_fixed_mark_set_cleared_and_cleared_by_reopening():
+    t, v1, v2 = _two()
+    c = ec.add_comment(v1["id"], "aryan", "fix", "cut", now=3.0)
+    assert ec.comments_for_iteration(v1["id"])[0]["fixed_at"] is None
+    got = ec.set_fixed(c["id"], True, "ed", now=5.0)
+    assert (got["fixed_at"], got["fixed_by"]) == (5.0, "ed")
+    ec.set_fixed(c["id"], True, "ed", now=6.0)  # again: unchanged, no second event
+    assert [e["kind"] for e in es.events_since(0)].count("comment_fixed") == 1
+    ec.set_resolved(c["id"], v1["id"], True, "aryan")
+    assert ec.comments_for_iteration(v1["id"])[0]["fixed_at"] == 5.0  # resolving clears nothing
+    ec.set_resolved(c["id"], v1["id"], False, "aryan")
+    assert ec.comments_for_iteration(v1["id"])[0]["fixed_at"] is None  # reopening does
+    ec.set_fixed(c["id"], True, "ed", now=7.0)
+    ec.set_resolved(c["id"], v1["id"], False, "aryan")  # was not resolved: the mark stays
+    assert ec._comment(c["id"])["fixed_at"] == 7.0
+    assert ec.set_fixed(c["id"], False, "ed")["fixed_by"] is None
+    with pytest.raises(ValueError):
+        ec.set_fixed(10**6, True, "ed")

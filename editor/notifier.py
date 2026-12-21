@@ -21,7 +21,8 @@ OUTAGE_SECONDS = 600
 _CURSOR = "notify_cursor"
 _OTHER = {"admin": "editor", "editor": "streamer"}
 _DIGEST_KINDS = ("comment_added", "reply_added", "comment_resolved", "start_over")
-_COUNTED = (*_DIGEST_KINDS, "guest_notes_added")  # guest notes: always the streamer's, never the editor's
+# guest notes and Fixed marks: always the streamer's news, never the editor's
+_COUNTED = (*_DIGEST_KINDS, "comment_fixed", "guest_notes_added")
 _READY = "ready"  # digest_pending pseudo-recipient for finished uploads; DMed to the editor
 _READY_NAMES = 5
 _REFS = "refs"  # digest_pending pseudo-recipient for new reference reels; DMed to the editor
@@ -65,7 +66,7 @@ def _handle(ev: dict, now: float) -> None:
         # at once, not a digest; the summary is the whole message (leaves.py). The streamer's own is not news.
         if role_for_username(actor) == "editor":
             notify_outbox.enqueue("streamer", ev["summary"], f"leave:{ev['id']}", now, channel="editor")
-    elif kind == "guest_notes_added":
+    elif kind == "guest_notes_added" or (kind == "comment_fixed" and role_for_username(actor) == "editor"):
         db.get().execute("INSERT OR IGNORE INTO digest_pending(recipient_role, event_id, actor, at)"
                          " VALUES(?,?,?,?)", ("streamer", ev["id"], actor, ev["at"]))
     elif kind in _DIGEST_KINDS:
@@ -82,6 +83,8 @@ def _count(kind: str, n: int) -> str:
         return f"{n} repl{'y' if n == 1 else 'ies'}"
     if kind == "comment_resolved":
         return f"{n} resolved"
+    if kind == "comment_fixed":
+        return f"{n} marked fixed"
     if kind == "guest_notes_added":
         return f"{n} guest note{'' if n == 1 else 's'} to approve"
     return "started over" if n == 1 else f"started over {n} times"

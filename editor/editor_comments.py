@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS comment_state(
 """
 # client_id makes a post idempotent (a retried request returns the row it already made).
 _ALTERS = (("comments", "client_id"), ("replies", "client_id"))
+# The editor's "Fixed" mark: on the comment row, so it travels with carry-over; reopening clears it.
+_FIXED_COLS = (("fixed_at", "REAL"), ("fixed_by", "TEXT"))
 
 
 def _cc():
@@ -37,6 +39,10 @@ def _cc():
         if col not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
             db.ensure(f"ALTER TABLE {table} ADD COLUMN {col} TEXT;")
         db.ensure(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_{col} ON {table}({col}) WHERE {col} IS NOT NULL;")
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(comments)")}
+    for col, typ in _FIXED_COLS:
+        if col not in have:
+            db.ensure(f"ALTER TABLE comments ADD COLUMN {col} {typ};")
     return conn
 
 
@@ -162,6 +168,10 @@ def set_resolved(comment_id, iteration_id, resolved, by, now=None):
         raise ValueError("comment is not on that iteration")
     project_id, edit_id = _ctx(iteration_id)
     with db.transaction() as conn:
+        if not resolved:  # reopening clears the editor's Fixed mark (a no-op unless it was resolved)
+            conn.execute("UPDATE comments SET fixed_at=NULL, fixed_by=NULL WHERE id=? AND EXISTS("
+                         "SELECT 1 FROM comment_state WHERE comment_id=? AND iteration_id=? AND resolved=1)",
+                         (comment_id, comment_id, iteration_id))
         conn.execute("UPDATE comment_state SET resolved=?, resolved_by=?, resolved_at=?"
                      " WHERE comment_id=? AND iteration_id=?",
                      (1, by, now, comment_id, iteration_id) if resolved else (0, None, None, comment_id, iteration_id))
@@ -169,6 +179,28 @@ def set_resolved(comment_id, iteration_id, resolved, by, now=None):
             es.record_event(by, "comment_resolved", f"{by} resolved a comment", project_id=project_id,
                             edit_id=edit_id, iteration_id=iteration_id, comment_id=comment_id, now=now)
     return _one("SELECT * FROM comment_state WHERE comment_id=? AND iteration_id=?", (comment_id, iteration_id))
+
+
+def set_fixed(comment_id, fixed, by, now=None):
+    """The editor's "I fixed this" on a comment (either role may set it). Setting it again changes nothing."""
+    now = time.time() if now is None else now
+    _cc()
+    c = _comment(comment_id)
+    if c is None:
+        raise ValueError(f"no comment {comment_id}")
+    if (c["fixed_at"] is not None) == fixed:
+        return c
+    project_id, edit_id = _ctx(c["iteration_id"])
+    with db.transaction() as conn:
+        if fixed:
+            conn.execute("UPDATE comments SET fixed_at=?, fixed_by=? WHERE id=?", (now, by, comment_id))
+            newest = conn.execute("SELECT MAX(iteration_id) FROM comment_state WHERE comment_id=?",
+                                  (comment_id,)).fetchone()[0]  # the version it was fixed on, for the label
+            es.record_event(by, "comment_fixed", f"{by} marked a comment fixed", project_id=project_id,
+                            edit_id=edit_id, iteration_id=newest, comment_id=comment_id, now=now)
+        else:
+            conn.execute("UPDATE comments SET fixed_at=NULL, fixed_by=NULL WHERE id=?", (comment_id,))
+    return _comment(comment_id)
 
 
 def start_over(iteration_id, by, now=None) -> int:
