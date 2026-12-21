@@ -712,6 +712,40 @@ async def test_fix_list_is_the_latest_versions_unresolved_comments():
 
 
 @pytest.mark.asyncio
+async def test_fixed_mark_route_and_counts_on_home_and_fix_list():
+    p, t, it, c = _world()  # Clutch v1: the editor's open comment
+    mine = [ec.add_comment(it["id"], "aryan", "fix", b, now=5.0 + i) for i, b in enumerate(("one", "two"))]
+    async with api() as a:
+        assert (await a.editor("POST", f"/api/editor/comments/{mine[0]['id']}/fixed", {"fixed": "yes"}))[0] == 400
+        assert (await a.editor("POST", "/api/editor/comments/999999/fixed", {"fixed": True}))[0] == 404
+        status, got = await a.editor("POST", f"/api/editor/comments/{mine[0]['id']}/fixed", {"fixed": True})
+        assert (status, got["fixed_by"]) == (200, "cutguy") and got["fixed_at"] is not None
+        _, view = await a.admin("GET", f"/api/editor/iterations/{it['id']}")
+        assert [x["fixed_at"] is not None for x in view["comments"]] == [False, True, False]
+        _, home = await a.admin("GET", "/api/editor/home")
+        assert [(x["edit"]["name"], x["open_comments"], x["fixed_comments"]) for x in home["open_edits"]] == [
+            ("Clutch", 2, 1)]
+        assert [(x["edit"]["name"], x["latest_iteration_id"], x["open_comments"], x["fixed_comments"])
+                for x in home["my_open_comments"]] == [("Clutch", it["id"], 1, 1)]
+        assert "my_open_comments" not in (await a.editor("GET", "/api/editor/home"))[1]
+        _, fixes = await a.editor("GET", "/api/editor/fix-list")
+        assert (fixes["open"], fixes["fixed"], len(fixes["items"])) == (2, 1, 3)
+        assert (await a.admin("POST", f"/api/editor/comments/{mine[0]['id']}/fixed", {"fixed": False}))[1][
+            "fixed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_notifications_seen_by_ids():
+    a1, a2 = (es.record_event("cutguy", "edit_created", x, now=1.0) for x in "ab")
+    async with api() as a:
+        assert (await a.admin("POST", "/api/editor/notifications/seen", {"ids": [a2]}))[0] == 200
+        _, got = await a.admin("GET", "/api/editor/notifications")
+        assert (got["unseen"], [i["seen"] for i in got["items"]]) == (1, [True, False])
+        for bad in ({"ids": "1"}, {"ids": [-1]}, {"ids": ["1"]}, {"ids": list(range(501))}):
+            assert (await a.admin("POST", "/api/editor/notifications/seen", bad))[0] == 400, bad
+
+
+@pytest.mark.asyncio
 async def test_me_carries_the_brand_kit_link():
     async with api() as a:
         assert (await a.editor("GET", "/api/editor/me"))[1] == {"username": "cutguy", "role": "editor",

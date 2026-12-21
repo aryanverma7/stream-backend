@@ -188,6 +188,17 @@ async def test_digest_groups_by_edit_and_version():
 
 
 @pytest.mark.asyncio
+async def test_fixed_marks_digest_to_the_streamer_only():
+    _, _, it = edit_with_version()
+    ev("ed", "comment_fixed", it, T)
+    ev("ed", "comment_fixed", it, T)
+    ev("Aryan", "comment_fixed", it, T)  # the streamer's own mark tells nobody
+    await notifier.run(T + 600)
+    assert [(r["recipient_role"], r["content"]) for r in outbox()] == [
+        ("streamer", "ed: 2 marked fixed on Jett dash v1.")]
+
+
+@pytest.mark.asyncio
 async def test_system_actor_digests_nothing():
     _, _, it = edit_with_version()
     for actor in ("system", "agent", "stranger"):

@@ -256,13 +256,23 @@ def _open_edits(projects):
 async def home(request, me):
     live = _live_projects()
     ready = [p for p in live if p["vod_status"] == "ready" and p["kind"] != "twitch"]
-    open_edits = [{"edit": t, "project_name": p["name"], "latest_iteration_id": it["id"],
-                   "latest_version": it["version"], "open_comments": len(cs)} for p, t, it, cs in _open_edits(live)]
-    return _ok({"vods_ready": [_project_view(p) for p in ready if p["download_clicked_at"] is None],
-                "deletes_to_confirm": [_project_view(p) for p in ready if p["download_clicked_at"] is not None
-                                       and not deletions.has_live_request("vod", p["id"])],
-                "open_edits": sorted(open_edits, key=lambda x: -x["open_comments"]),
-                "notices": notices.list_all()})
+    edits = list(_open_edits(live))
+
+    def row(p, t, it, cs, **more):
+        fixed = sum(c["fixed_at"] is not None for c in cs)
+        return {"edit": t, "project_name": p["name"], "latest_iteration_id": it["id"],
+                "latest_version": it["version"], "open_comments": len(cs) - fixed, "fixed_comments": fixed, **more}
+    view = {"vods_ready": [_project_view(p) for p in ready if p["download_clicked_at"] is None],
+            "deletes_to_confirm": [_project_view(p) for p in ready if p["download_clicked_at"] is not None
+                                   and not deletions.has_live_request("vod", p["id"])],
+            # open_comments: still to fix; fixed_comments: marked Fixed, waiting for the streamer to resolve
+            "open_edits": sorted((row(*e) for e in edits), key=lambda x: -x["open_comments"]),
+            "notices": notices.list_all()}
+    if me["role"] == "admin":  # the streamer's own comments still open, counted per edit
+        mine = [(p, t, it, [c for c in cs if c["author"].lower() == me["username"].lower()])
+                for p, t, it, cs in edits]
+        view["my_open_comments"] = [row(*e) for e in mine if e[3]]
+    return _ok(view)
 
 
 @_route
@@ -270,7 +280,9 @@ async def fix_list(request, me):
     items = [{"comment": c, "edit_id": t["id"], "edit_name": t["name"], "project_id": p["id"],
               "iteration_id": it["id"], "version": it["version"]}
              for p, t, it, cs in _open_edits(_live_projects()) for c in cs]
-    return _ok({"items": sorted(items, key=lambda i: (i["comment"]["created_at"], i["comment"]["id"]))})
+    fixed = sum(i["comment"]["fixed_at"] is not None for i in items)
+    return _ok({"items": sorted(items, key=lambda i: (i["comment"]["created_at"], i["comment"]["id"])),
+                "open": len(items) - fixed, "fixed": fixed})
 
 
 # -- projects --
@@ -705,6 +717,16 @@ async def set_resolved(request, me):
 
 
 @_route
+async def set_fixed(request, me):
+    """The editor's "Fixed" mark; the streamer may set or clear it too."""
+    c = _comment(_id(request))
+    fixed = (await _body(request)).get("fixed")
+    if not isinstance(fixed, bool):
+        raise _Fail(400, "fixed must be true or false")
+    return _ok(ec.set_fixed(c["id"], fixed, me["username"]))
+
+
+@_route
 async def search(request, me):
     q = request.query.get("q", "")
     hits = ec.search(q)
@@ -889,7 +911,15 @@ async def notifications(request, me):
 
 @_route
 async def notifications_seen(request, me):
-    editor_bell.mark_seen(me["username"], _non_negative_int((await _body(request)).get("up_to_id")))
+    """{up_to_id} marks everything up to it, {ids: [..]} just those items (up to 500); either or both."""
+    body = await _body(request)
+    up_to, ids = body.get("up_to_id"), body.get("ids")
+    if up_to is None and ids is None:
+        raise _Fail(400, "Send up_to_id or ids")
+    if ids is not None and (not isinstance(ids, list) or len(ids) > 500):
+        raise _Fail(400, "ids must be a list of at most 500 event ids")
+    editor_bell.mark_seen(me["username"], None if up_to is None else _non_negative_int(up_to),
+                          [_non_negative_int(i) for i in ids or ()])
     return _ok({"ok": True})
 
 
@@ -1080,6 +1110,7 @@ def register_routes(app: web.Application) -> None:
     r.add_patch(f"{p}/comments/{{id:{_ID}}}", edit_comment)
     r.add_post(f"{p}/comments/{{id:{_ID}}}/replies", add_reply)
     r.add_put(f"{p}/iterations/{{iid:{_ID}}}/comments/{{cid:{_ID}}}/resolved", set_resolved)
+    r.add_post(f"{p}/comments/{{id:{_ID}}}/fixed", set_fixed)
     r.add_post(f"{p}/iterations/{{id:{_ID}}}/share", create_share)
     r.add_get(f"{p}/share-links", list_shares)
     r.add_post(f"{p}/share-links/{{id:{_ID}}}/revoke", revoke_share)
