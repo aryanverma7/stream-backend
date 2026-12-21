@@ -28,6 +28,7 @@ _UNSEEN = " AND id>? AND id NOT IN (SELECT event_id FROM bell_seen WHERE usernam
 def _c():
     ec._cc()  # events + comments
     db.ensure(_DDL)
+    db.ensure(db._META_DDL)  # mark_seen reads/writes meta inside a transaction
     return db.get()
 
 

@@ -58,6 +58,15 @@ def test_bell_unseen_and_mark_seen():
     assert editor_bell.feed("ed")["unseen"] == 0
 
 
+def test_mark_seen_on_fresh_db_without_meta_table():
+    a = es.record_event("ed", "edit_created", "x", now=1.0)
+    b = es.record_event("ed", "edit_created", "y", now=2.0)
+    assert db.get().execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone() is None
+    editor_bell.mark_seen("aryan", ids=[b])
+    editor_bell.mark_seen("aryan", a)
+    assert editor_bell.feed("aryan")["unseen"] == 0
+
+
 def test_mark_seen_clamps_to_newest_event():
     a = es.record_event("ed", "edit_created", "x", now=1.0)
     editor_bell.mark_seen("aryan", a + 1000)
