@@ -18,6 +18,8 @@ W = {"used": 41.5, "resets_at": 1800000000}
 ROLE = {"five_hour": W, "seven_day": {"used": 0, "resets_at": None}, "forecast": {"runs_out_at": 1800000000, "lasts": False},
         "signed_out": False}
 USAGE = {"sent_at": 1790000000, "roles": {"primary": ROLE, "secondary": ROLE}, "mode": "team"}
+GEMINI = {"requests_today": 12, "day_resets_at": 1798012800, "today_usd": 0.04, "month_usd": 0.31, "left_usd": 9.69,
+          "credit_usd": 10, "refresh_at": 1800000000, "blocked_at": None}
 
 
 @pytest_asyncio.fixture
@@ -162,6 +164,26 @@ async def test_unreadable_and_oversize_bodies(client):
     for raw in (b"{", b"\xff\xfe", b"", b"[" * 8000):
         assert (await client.post("/api/desk/claude-usage", data=raw, headers=H)).status == 400
     assert (await client.post("/api/desk/claude-usage", data=b" " * 8193, headers=H)).status == 413
+
+
+@pytest.mark.asyncio
+async def test_gemini_is_optional_and_comes_back(client):
+    unset = {**GEMINI, "left_usd": None, "credit_usd": None, "refresh_at": None, "blocked_at": 1797000000}
+    for gemini in (GEMINI, None, unset):
+        assert (await client.post("/api/desk/claude-usage", json={**USAGE, "gemini": gemini}, headers=H)).status == 200
+        assert (await (await client.get("/api/desk/claude-usage", headers=H)).json())["usage"]["gemini"] == gemini
+
+
+@pytest.mark.parametrize("gemini", [
+    [], 5, {}, {**GEMINI, "extra": 1}, {k: v for k, v in GEMINI.items() if k != "blocked_at"},
+    {**GEMINI, "requests_today": None}, {**GEMINI, "requests_today": 1000001}, {**GEMINI, "requests_today": True},
+    {**GEMINI, "today_usd": -1}, {**GEMINI, "month_usd": None}, {**GEMINI, "month_usd": float("nan")},
+    {**GEMINI, "left_usd": "9"}, {**GEMINI, "credit_usd": 100001}, {**GEMINI, "day_resets_at": "soon"},
+    {**GEMINI, "refresh_at": 1e12}, {**GEMINI, "blocked_at": False},
+])
+def test_bad_gemini_is_refused(gemini):
+    with pytest.raises(desk_api.BadUsage):
+        desk_api.validate_usage({**USAGE, "gemini": gemini})
 
 
 def test_a_signed_out_role_may_have_no_numbers():

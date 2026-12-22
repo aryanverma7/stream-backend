@@ -1,7 +1,7 @@
 # Desk panel (iPad)
 
 A third screen on the desk, in three tabs: the gaming PC's load and temperatures beside the merged
-Twitch, YouTube and Kick chat; music and the bet/dare buttons; channel numbers and Claude usage. It is a web page the Mac Mini serves at `/desk`; the iPad just
+Twitch, YouTube and Kick chat; music and the bet/dare buttons; channel numbers and AI usage (Claude and Gemini). It is a web page the Mac Mini serves at `/desk`; the iPad just
 shows it. The gaming PC only runs LibreHardwareMonitor, and the Mac Mini asks it for numbers every
 2 seconds while the panel is open. With the iPad off it only checks once every 30 seconds, so the
 admin dashboard's Status page can show whether the hardware monitor is reachable.
@@ -52,10 +52,11 @@ The panel opens on **Live** the first time, then on whichever tab was open last.
 - **Music & Games**: the bet and dare buttons, then what Spotify is playing (cover, who requested it, progress),
   previous / play or pause / next, volume down and up (5 % a tap) and the next 3 songs in the queue. An amber dot on the
   tab means a bet or dare is live.
-- **Channel & Claude**: followers (YouTube: subscribers), today's change and live viewers for each
-  platform, the follower goal (all three platforms added together), then Claude usage.
+- **Channel & AI**: followers (YouTube: subscribers), today's change and live viewers for each
+  platform, the follower goal (all three platforms added together), then **AI usage**: a card per Claude role and one
+  for Gemini.
 
-The buttons, the queue and Claude usage need the desk key: open `/desk#key=<key>`
+The buttons, the queue and AI usage need the desk key: open `/desk#key=<key>`
 once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an open page is taken straight away.
 
 - **Change today**: from 12:00 AM to 11:59 PM (the Mac Mini's clock), compared with the last count stored before
@@ -73,19 +74,30 @@ once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an op
 - **Claude**: each role's 5-hour and weekly use with the reset times, and whether the week's allowance will last at
   this pace. In solo mode only the primary shows. After 20 minutes without news it goes grey: "the PC is off or duo is
   not running". The last report survives a backend restart. The numbers are only
-  given out with the desk key; the public widget socket just says that they changed.
+  given out with the desk key; the public widget socket just says that they changed. A window that is 80% used or more
+  turns amber.
+- **Gemini**: the balance left with a used bar and its refresh date ("Balance not set" until one is entered on the PC),
+  requests today and when that count resets (midnight in Los Angeles, shown in the iPad's time), and what was spent
+  this month. Google has no way to ask for these, so the PC counts its own calls: every figure is an estimate. An amber
+  "Google refused the last call (limit reached)" stays until a later call works. No Gemini card means the PC's duo does
+  not send it yet.
 
-### For the PC's duo: sending Claude usage
+### For the PC's duo: sending AI usage
 
 `POST /api/desk/claude-usage` with header `X-Desk-Key`, JSON, at most 8192 bytes. Every key below must be there and no
-others; `five_hour`, `seven_day`, `forecast` and the times may be `null`; `secondary` may be left out. Times are Unix
+others, except `gemini`, which may be left out or `null`; `five_hour`, `seven_day`, `forecast` and the times may be `null`; `secondary` may be left out. Times are Unix
 seconds. A wrong body gets 400 with the reason, an oversize one 413, a wrong key 403.
 
 ```json
 {"sent_at": 1796300000, "mode": "team", "roles": {"primary": {
   "five_hour": {"used": 42, "resets_at": 1796310000}, "seven_day": {"used": 71, "resets_at": 1796600000},
-  "forecast": {"runs_out_at": 1796500000, "lasts": false}, "signed_out": false}}}
+  "forecast": {"runs_out_at": 1796500000, "lasts": false}, "signed_out": false}},
+ "gemini": {"requests_today": 12, "day_resets_at": 1798012800, "today_usd": 0.04, "month_usd": 0.31,
+  "left_usd": 9.69, "credit_usd": 10, "refresh_at": 1800000000, "blocked_at": null}}
 ```
+
+In `gemini`, dollars run from 0 to 100000 and requests from 0 to 1000000. `left_usd`, `credit_usd` and `refresh_at` are
+`null` until a balance is entered; `blocked_at` is the time of the newest refusal, `null` once a later call works.
 
 ## Reading it
 

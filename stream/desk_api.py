@@ -1,8 +1,8 @@
 """
-The desk panel's music controls and Claude usage, behind the same
-X-Desk-Key as the bet and dare buttons (minigames_api._desk).
+The desk panel's music controls and AI usage (Claude, Gemini), behind the
+same X-Desk-Key as the bet and dare buttons (minigames_api._desk).
 
-Claude usage is sent by the PC's duo, kept in memory and in `meta` (so it
+AI usage is sent by the PC's duo, kept in memory and in `meta` (so it
 survives a restart) and read only through the keyed GET. The widget tag
 "claude" is public, so it only says that something changed.
 Its age is measured on this machine's clock alone, never the PC's.
@@ -77,6 +77,8 @@ USAGE_TAG = "claude"
 USAGE_META = "desk_claude_usage"
 USAGE_MAX_BYTES = 8192
 MAX_EPOCH = 4102444800  # 2100: anything later is not a time
+MAX_USD = 100000
+MAX_REQUESTS = 1000000
 
 _usage: "dict | None" = None  # {"received_at": epoch, "usage": the validated body}
 
@@ -108,9 +110,25 @@ def _bool(value, name: str) -> bool:
     return value
 
 
+def _gemini(value) -> None:
+    g = _obj(value, ("requests_today", "day_resets_at", "today_usd", "month_usd", "left_usd", "credit_usd",
+                     "refresh_at", "blocked_at"), "gemini")
+    _num(g["requests_today"], MAX_REQUESTS, "gemini.requests_today")
+    for key in ("today_usd", "month_usd"):
+        _num(g[key], MAX_USD, f"gemini.{key}")
+    for key in ("left_usd", "credit_usd"):  # null until the owner enters a balance
+        if g[key] is not None:
+            _num(g[key], MAX_USD, f"gemini.{key}")
+    for key in ("day_resets_at", "refresh_at", "blocked_at"):
+        _time_or_null(g[key], f"gemini.{key}")
+
+
 def validate_usage(body) -> dict:
     """The body, checked field by field. A window or forecast may be null (not known, e.g. signed out)."""
-    body = _obj(body, ("sent_at", "roles", "mode"), "body")
+    keys = ("sent_at", "roles", "mode")
+    if isinstance(body, dict) and "gemini" in body:  # optional: an older sender leaves it out
+        keys += ("gemini",)
+    body = _obj(body, keys, "body")
     if body["mode"] not in ("solo", "team"):
         raise BadUsage("mode must be solo or team")
     _num(body["sent_at"], MAX_EPOCH, "sent_at")
@@ -129,6 +147,8 @@ def validate_usage(body) -> dict:
             _time_or_null(f["runs_out_at"], f"{role}.forecast.runs_out_at")
             _bool(f["lasts"], f"{role}.forecast.lasts")
         _bool(r["signed_out"], f"{role}.signed_out")
+    if body.get("gemini") is not None:
+        _gemini(body["gemini"])
     return body
 
 
