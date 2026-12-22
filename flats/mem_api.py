@@ -2,7 +2,7 @@
 votes, the shared lists and undo. Every route needs a session (auth.py); none ever answers with a cookie jar.
 
 A site that refuses is paused, never blocked for good: blocks.py gives it a retry_after (30 min doubling to 24 h,
-reset on success); once that passes the next real use tries once more, and the owner's retry clears it at once."""
+reset on success); once that passes the next real use tries once more, and the person's retry clears it at once."""
 from __future__ import annotations
 
 import json
@@ -17,19 +17,19 @@ from aiohttp import web
 from core import auth
 from core.logger import get_logger
 from flats import alerts, blocks, connectors, household as hh, mem, store
-from flats.connectors import LoginError, Refused, RevealError
+from flats.connectors import LoginError, Refused, RevealError, SignedOut
 from flats.models import SOURCES, Listing
 
 log = get_logger("flats")
 REVEALS_PER_HOUR = 10
-LOGINS_PER_HOUR = 5        # per household
-LOGINS_PER_USER = 5        # per person (admin exempt): a deleted and remade household starts no fresh count
+LOGINS_PER_USER = 5        # per person, the admin too
 LOGINS_PER_PHONE = 3       # per number, across everyone: each start may text that phone an OTP
+OTP_GAP_SECONDS = 60       # a reveal asks for no new code this soon after the last one to that number
 _reveals: dict[str, deque] = {}  # username -> reveal times (in memory)
 NAME_MAX = 80             # characters of a typed-in contact name
 WRITES_PER_HOUR = 300     # mark/viewed/called/added-contact writes per person (admin exempt)
 _writes: dict[str, deque] = {}  # username -> mark/viewed/called times (in memory)
-_logins: dict[tuple, deque] = {}  # ("mem", id) | ("user", name) | ("phone", number) -> login start times
+_logins: dict[tuple, deque] = {}  # ("user", name) | ("phone", number) -> login start times
 _revealing: set[int] = set()     # mems with a reveal in flight: one at a time each
 clock = time.monotonic
 
@@ -70,31 +70,16 @@ def _prune(d: dict) -> None:
         del d[k]
 
 
-def _key(mid: int, site: str) -> str:
-    return f"mem:{mid}:{site}"
-
-
-def _ukey(user: str, site: str) -> str:
-    """A person's own sign-in backoff: not under mem:<id>:, so deleting the household keeps it."""
+def _key(user: str, site: str) -> str:
+    """A person's own backoff at a site, for sign-ins and reveals alike."""
     return f"login:{user}:{site}"
 
 
-def _wait(mid: int, user: str, site: str) -> int | None:
-    waits = [w for w in (blocks.wait(_key(mid, site)), blocks.wait(_ukey(user, site))) if w is not None]
-    return max(waits) if waits else None
-
-
-def _paused(mid: int, site: str, reason: str, user: str | None = None) -> int | None:
-    """Record a refusal: an existing site row goes blocked with the reason; returns seconds until it may be tried.
-    A sign-in's refusal is kept for the person too; nothing else is recorded for a household deleted meanwhile."""
-    if user:
-        blocks.refused(_ukey(user, site), reason)
-    if not mem.alive(mid):
-        alerts.add(site, "blocked", reason)
-        return None
-    until = blocks.refused(_key(mid, site), reason)
-    mem.update_site(mid, site, status="blocked", detail=reason[:200])
-    log.warning("flats: %s refused household %s: %s", site, mid, reason)  # reason is a status and a path only
+def _paused(user: str, site: str, reason: str) -> int:
+    """Record a refusal: an existing site row goes blocked with the reason; returns seconds until it may be tried."""
+    until = blocks.refused(_key(user, site), reason)
+    mem.update_site(user, site, status="blocked", detail=reason[:200])
+    log.warning("flats: %s refused %s: %s", site, user, reason)  # reason is a status and a path only
     alerts.add(site, "blocked", reason)  # after the refusal is recorded; add() never raises anyway
     return int(until - time.time()) + 1
 
@@ -126,8 +111,7 @@ async def create_mem(request, user):
 
 @handles
 async def delete_mem(request, user):
-    mid = mem.delete(user)
-    blocks.forget_prefix(f"mem:{mid}:")
+    mem.delete(user)
     return web.json_response({"ok": True})
 
 
@@ -181,20 +165,18 @@ def _site(request) -> str:
     return site
 
 
-def _owned(user: str) -> int:
-    return mem.owned(user)["id"]
-
-
 @handles
 async def sites(request, user):
-    m = mem.need(user)
-    out = []
+    """The person's own sign-ins; about the other members only who is connected (`shared_by`)."""
+    out, mid = [], (mem.real_mem(user) or {}).get("id")
     for site in connectors.SITES:
-        row = mem.site_row(m["id"], site) or {}
-        wait = _wait(m["id"], user, site)  # a refused first sign-in has a wait but no row
+        row = mem.site_row(user, site) or {}
+        wait = blocks.wait(_key(user, site))  # a refused first sign-in has a wait but no row
         out.append({"site": site, "status": row.get("status") or ("blocked" if wait else "signed_out"),
-                    "detail": row.get("detail"), "phone_last4": row.get("phone_last4"), "plan": row.get("plan"),
-                    "retry_after": wait})
+                    "detail": row.get("detail"), "phone_last4": (row.get("phone") or "")[-4:] or None,
+                    "plan": row.get("plan"), "retry_after": wait,
+                    "shared_by": [a["username"] for a in mem.accounts(mid, site)
+                                  if a["status"] == "connected" and a["username"] != user]})
     return web.json_response({"sites": out})
 
 
@@ -203,79 +185,99 @@ def _step_out(lid: str | None, step: dict) -> dict:
     return {"login_id": lid, "ask": step["ask"], "captcha_image": step["captcha_image"], "message": step["message"]}
 
 
-def _cancelled():
-    return _err("This sign-in was cancelled", 409)
+def _refusal(msg: str, status: int, **extra) -> tuple[dict, int]:
+    return {"error": msg, **extra}, status
 
 
-async def _signed_in(mid: int, site: str, step: dict, last4: str, lid: str, user: str) -> dict | None:
+_CANCELLED = _refusal("This sign-in was cancelled", 409)
+
+
+async def _signed_in(request, user: str, site: str, step: dict, lid: str, keep: dict) -> tuple[dict, int]:
     jar = step["state"]["jar"]
     plan = None
     try:
         plan = (await connectors.get(site).check(jar)).get("plan")
     except Exception as e:  # the plan is a nicety; the sign-in already worked
         log.info("flats: %s plan check failed: %s", site, type(e).__name__)
-    if not mem.finish_login(lid, mid, site, jar=jar, status="connected", detail=None, plan=plan,
-                            phone_last4=last4):
-        return None  # disconnected or household deleted while the site answered: the jar is dropped
-    blocks.ok(_key(mid, site))
-    blocks.ok(_ukey(user, site))
-    return _step_out(None, step)
+    if not mem.finish_login(lid, user, site, jar=jar, status="connected", detail=None, plan=plan,
+                            phone=keep["_phone"]):
+        return _CANCELLED  # disconnected while the site answered: the jar is dropped
+    blocks.ok(_key(user, site))
+    out = _step_out(None, step)
+    if keep["_reveal"]:  # this sign-in was asked for by a reveal: go on with it
+        try:
+            body, status = await _try_reveal(request, user, site, keep["_reveal"], resumed=True)
+        except mem.MemError as e:
+            body, status = _refusal(str(e), e.status)
+        out |= {"contact": body["contact"]} if status == 200 else {"reveal_error": body}
+    return out, 200
 
 
-async def _run_step(mid: int, site: str, coro, lid: str, last4: str, user: str, fresh: bool = False):
+async def _run_step(request, user: str, site: str, coro, lid: str, keep: dict, fresh: bool = False) -> tuple[dict, int]:
     """One login step. The site's row (and a still-good connection) is untouched until a sign-in succeeds: an
     unfinished login lives only in flat_mem_logins, so a lost network, a wrong code or an abandoned OTP costs
-    nothing but that row. The row exists from before the first call, so Disconnect or deleting the household
-    while a step is out cancels it, and whatever the site answers then is dropped."""
+    nothing but that row. The row exists from before the first call, so Disconnect while a step is out cancels it,
+    and whatever the site answers then is dropped. `keep` is the hub's own part of the state: the phone, and the
+    listing id of the reveal that asked for this sign-in."""
     try:
         step = await coro
     except Refused as e:
         if not mem.login_done(lid):
-            return _cancelled()
-        return _err(str(e), 409, retry_after=_paused(mid, site, str(e), user))
+            return _CANCELLED
+        return _refusal(str(e), 409, retry_after=_paused(user, site, str(e)))
     except LoginError as e:
         mem.login_done(lid)
-        return _err(str(e), 400)
+        return _refusal(str(e), 400)
     except (aiohttp.ClientError, TimeoutError):
         if fresh:  # nothing to continue from
             mem.login_done(lid)
-        return _err("Could not reach the site; try again", 502)
+        return _refusal("Could not reach the site; try again", 502)
     if step["ask"] is None:
-        out = await _signed_in(mid, site, step, last4, lid, user)
-        return web.json_response(out) if out else _cancelled()
-    if not mem.login_step(lid, {**step["state"], "_last4": last4}):
-        return _cancelled()
-    return web.json_response(_step_out(lid, step))
+        return await _signed_in(request, user, site, step, lid, keep)
+    if not mem.login_step(lid, {**step["state"], **keep}):
+        return _CANCELLED
+    return _step_out(lid, step), 200
+
+
+async def _begin_login(request, user: str, site: str, phone: str, reveal: str | None = None) -> tuple[dict, int]:
+    """Ask the site for a code. `reveal`: the listing id whose reveal found the session ended."""
+    if (wait := blocks.wait(_key(user, site))) is not None:
+        return _refusal(f"{site} refused the hub lately; try again later", 429, retry_after=wait)
+    _prune(_logins)
+    asked = _logins.get(("phone", phone))
+    if reveal and asked and (gap := asked[-1] + OTP_GAP_SECONDS - clock()) > 0:
+        return _refusal("A code was asked for less than a minute ago; try again shortly", 429,
+                        retry_after=int(gap) + 1)
+    limits = [(("user", user), LOGINS_PER_USER, f"At most {LOGINS_PER_USER} sign-ins an hour"),
+              (("phone", phone), LOGINS_PER_PHONE, f"At most {LOGINS_PER_PHONE} sign-ins an hour for this number")]
+    for k, limit, msg in limits:  # check them all before counting any
+        if (wait := _over(_logins.setdefault(k, deque()), limit)) is not None:
+            return _refusal(f"{msg}; try again later", 429, retry_after=wait)
+    for k, _, _ in limits:
+        _logins[k].append(clock())
+    lid = uuid.uuid4().hex
+    mem.login_put(lid, user, site, {"_busy": True})
+    return await _run_step(request, user, site, connectors.get(site).start_login(phone), lid,
+                           {"_phone": phone, "_reveal": reveal}, fresh=True)
 
 
 @handles
 async def login_start(request, user):
-    site, mid = _site(request), _owned(user)
-    phone = connectors.ten_digits((await _body(request)).get("phone"))
+    """{phone}, or no phone to sign in again with the remembered one."""
+    site = _site(request)
+    given = (await _body(request)).get("phone")
+    phone = connectors.ten_digits(given) if given else (mem.site_row(user, site) or {}).get("phone")
     if not phone:
         return _err("Give a 10-digit mobile number", 400)
-    if (wait := _wait(mid, user, site)) is not None:
-        return _err(f"{site} refused the hub lately; try again later", 429, retry_after=wait)
-    _prune(_logins)
-    limits = [(("mem", mid), LOGINS_PER_HOUR, f"At most {LOGINS_PER_HOUR} sign-ins an hour"),
-              (("phone", phone), LOGINS_PER_PHONE, f"At most {LOGINS_PER_PHONE} sign-ins an hour for this number")]
-    if not _admin(request):
-        limits.append((("user", user), LOGINS_PER_USER, f"At most {LOGINS_PER_USER} sign-ins an hour"))
-    for k, limit, msg in limits:  # check them all before counting any
-        if (wait := _over(_logins.setdefault(k, deque()), limit)) is not None:
-            return _err(f"{msg}; try again later", 429, retry_after=wait)
-    for k, _, _ in limits:
-        _logins[k].append(clock())
-    lid = uuid.uuid4().hex
-    mem.login_put(lid, mid, site, {"_busy": True})
-    return await _run_step(mid, site, connectors.get(site).start_login(phone), lid, phone[-4:], user, fresh=True)
+    body, status = await _begin_login(request, user, site, phone)
+    return web.json_response(body, status=status)
 
 
 @handles
 async def login_continue(request, user):
-    site, mid = _site(request), _owned(user)
+    site = _site(request)
     lid = request.match_info["id"]
-    state = mem.login_get(lid, mid, site)
+    state = mem.login_get(lid, user, site)
     if state is None:
         return _err("This sign-in has expired; start again", 404)
     if state.get("_busy") == "code":
@@ -289,25 +291,31 @@ async def login_continue(request, user):
         answer = (await _body(request)).get("answer")
         if not isinstance(answer, str) or not answer.strip() or len(answer) > 20:
             return _err("Type the code or the picture's text", 400)
-        last4 = state.pop("_last4", None)
-        return await _run_step(mid, site, connectors.get(site).continue_login(state, answer), lid, last4, user)
+        keep = {k: state.pop(k, None) for k in ("_phone", "_reveal")}
+        body, status = await _run_step(request, user, site, connectors.get(site).continue_login(state, answer), lid,
+                                       keep)
+        return web.json_response(body, status=status)
     finally:  # a step that neither finished nor moved on leaves the row as it was, ready for another try
-        if (now := mem.login_get(lid, mid, site)) is not None and now.get("_busy") == "code":
+        if (now := mem.login_get(lid, user, site)) is not None and now.get("_busy") == "code":
             mem.login_step(lid, original)
 
 
 @handles
 async def disconnect(request, user):
-    site, mid = _site(request), _owned(user)
-    mem.drop_site(mid, site)
+    mem.drop_site(user, _site(request))
+    return web.json_response({"ok": True})
+
+
+@handles
+async def disconnect_all(request, user):
+    """Delete everything kept about the person's site accounts: every session and phone number."""
+    mem.drop_site(user)
     return web.json_response({"ok": True})
 
 
 @handles
 async def retry(request, user):
-    site, mid = _site(request), _owned(user)
-    blocks.clear_wait(_key(mid, site))
-    blocks.clear_wait(_ukey(user, site))
+    blocks.clear_wait(_key(user, _site(request)))
     return web.json_response({"ok": True})
 
 
@@ -366,57 +374,109 @@ def _ids(b: dict) -> tuple[str, str]:
     return source, str(lid)
 
 
-@handles
-async def reveal(request, user):
-    source, lid = _ids(await _body(request))
+def _in(user: str, mid: int) -> bool:
+    return (mem.real_mem(user) or {}).get("id") == mid
+
+
+async def _try_reveal(request, user: str, source: str, lid: str, resumed: bool = False) -> tuple[dict, int]:
+    """Reveal with a session of the household: the caller's own with a plan, a member's with a plan, the caller's
+    own, then the other members'. A session that is out of contacts, ended or paused gives way to the next; any
+    other error stops, so one refusal never becomes several. kind "needs_otp" = none worked and the caller's own has
+    ended. `resumed`: the person signed in a moment ago for this very reveal."""
     mid = _need_mem(user)
     if row := hh.contact_get(mid, source, lid):  # never spend an unlock twice
-        return web.json_response({"contact": hh.shown(row, user)})
-    if source not in connectors.SITES or (mem.site_row(mid, source) or {}).get("status") not in ("connected",
-                                                                                                "blocked"):
-        return _err(f"Connect {source} first", 409)
-    if (wait := blocks.wait(_key(mid, source))) is not None:
-        return _err(f"{source} refused the hub lately; try again later", 429, retry_after=wait)
+        return {"contact": hh.shown(row, user)}, 200
+    if source not in connectors.SITES or not mem.accounts(mid, source):
+        return _refusal(f"Connect {source} first", 409)
     if mid in _revealing:
-        return _err("Another contact is being revealed; try again in a moment", 409)
+        return _refusal("Another contact is being revealed; try again in a moment", 409)
     _prune(_reveals)
     if not _admin(request) and (wait := _over(_reveals.setdefault(user, deque()), REVEALS_PER_HOUR)) is not None:
-        return _err(f"At most {REVEALS_PER_HOUR} contacts an hour; try again later", 429, retry_after=wait)
+        return _refusal(f"At most {REVEALS_PER_HOUR} contacts an hour; try again later", 429, retry_after=wait)
     found = find_listing(user, mid, source, lid)
     listing = _as_listing(found) if found else None
     if listing is None:
-        return _err("Search for this flat again first", 404)
+        return _refusal("Search for this flat again first", 404)
     if source == "magicbricks" and not (listing.site_ref.get("encId") and listing.site_ref.get("oid")):
-        return _err("Search for this flat again", 409)  # an import or old row: the site would only refuse
-    jar = mem.jar(mid, source)
-    if not jar:
-        return _err(f"Connect {source} first", 409)
+        return _refusal("Search for this flat again", 409)  # an import or old row: the site would only refuse
+    tried, ended, problems = set(), set(), {}
+    counts = False  # a try that only met ended sessions is not counted against the caller
     _revealing.add(mid)
     try:
-        if not _admin(request):
-            _reveals[user].append(clock())
-        try:
-            ct = await connectors.get(source).reveal(jar, listing)
-        except Refused as e:
-            return _err(str(e), 409, retry_after=_paused(mid, source, str(e)))
-        except RevealError as e:
-            mem.update_site(mid, source, jar=jar)  # cookies the site refreshed still count
-            if e.kind == "signed_out":
-                mem.update_site(mid, source, status="signed_out", detail=str(e))
-            elif e.kind == "blocked":
-                return _err(str(e), 409, kind=e.kind, retry_after=_paused(mid, source, str(e)))
-            return _err(str(e), 409, kind=e.kind)
-        except (aiohttp.ClientError, TimeoutError):
-            return _err("Could not reach the site; try again", 502)
-        if not mem.update_site(mid, source, jar=jar, status="connected", detail=None):
-            return _err(f"{source} was disconnected meanwhile; nothing was saved", 409)
-        blocks.ok(_key(mid, source))
-        hh.contact_put(mid, source, lid, ct, hh.place_of(found), user)
-        hh.record_called(mid, source, lid, "revealed", user)
-        hh.keep(mid, found)
-        return web.json_response({"contact": hh.shown(hh.contact_get(mid, source, lid), user)})
+        # read again on every turn: someone may leave, disconnect or sign in while a site answers
+        while left := [a for a in mem.accounts(mid, source) if a["username"] not in tried]:
+            account = min(left, key=lambda a: (not a["plan"], a["username"] != user))
+            who, used = account["username"], account["jar"]
+            tried.add(who)
+            if (wait := blocks.wait(_key(who, source))) is not None:
+                problems[who] = _refusal(f"{source} refused the hub lately; try again later", 429, retry_after=wait)
+                continue
+            jar = mem.jar(who, source)
+            if not jar or account["status"] == "signed_out":
+                ended.add(who)
+                continue
+            before, counts = counts, True
+            try:
+                ct = await connectors.get(source).reveal(jar, listing)
+            except (Refused, RevealError) as e:
+                kind = getattr(e, "kind", None)
+                if kind in ("signed_out", "needs_otp") or (isinstance(e, SignedOut) and not (resumed and who == user)):
+                    counts = before
+                    mem.save_used(who, source, used, jar=None, status="signed_out", detail=str(e))
+                    ended.add(who)
+                elif kind is None:
+                    return _refusal(str(e), 409, retry_after=_paused(who, source, str(e)))
+                else:
+                    mem.save_used(who, source, used, jar=jar)  # cookies the site refreshed still count
+                    if kind == "blocked":
+                        return _refusal(str(e), 409, kind=kind, retry_after=_paused(who, source, str(e)))
+                    problems[who] = _refusal(str(e), 409, kind=kind)
+                    if kind not in ("paywall", "limit"):
+                        return problems[who]
+                if not _in(user, mid):
+                    return _refusal("You left the household meanwhile", 409)
+                continue
+            except (aiohttp.ClientError, TimeoutError):
+                return _refusal("Could not reach the site; try again", 502)
+            if not mem.save_used(who, source, used, jar=jar, status="connected", detail=None):
+                return _refusal(f"{source} was disconnected meanwhile; nothing was saved", 409)
+            blocks.ok(_key(who, source))
+            if not _in(user, mid):
+                return _refusal("You left the household meanwhile; nothing was saved", 409)
+            if not _in(who, mid):
+                return _refusal(f"{who} left the household meanwhile; nothing was saved", 409)
+            hh.contact_put(mid, source, lid, ct, hh.place_of(found), user)
+            hh.record_called(mid, source, lid, "revealed", user)
+            hh.keep(mid, found)
+            return {"contact": hh.shown(hh.contact_get(mid, source, lid), user)}, 200
     finally:
         _revealing.discard(mid)
+        if counts and not _admin(request):
+            _reveals.setdefault(user, deque()).append(clock())
+    out = [a for a in mem.accounts(mid, source) if a["username"] in ended]
+    if any(a["username"] == user and a["phone"] for a in out):
+        return _refusal(f"Your {source} session has ended", 409, kind="needs_otp")
+    if names := [a["username"] for a in out if a["username"] != user]:  # never text a code to someone else's phone
+        return _refusal(f"Ask {' or '.join(names)} to sign in to {source} again", 409)
+    return problems.get(user) or next(iter(problems.values()), _refusal(f"Connect {source} first", 409))
+
+
+@handles
+async def reveal(request, user):
+    """The contact; or, when nobody's session worked and the person's own has ended, 409 kind "needs_otp" with the
+    sign-in already started for the remembered number: answering it at mem/sites/{site}/login/{login_id} goes on with this reveal.
+    (MagicBricks shows its captcha before it sends a code, so there `ask` is "captcha" first.)"""
+    source, lid = _ids(await _body(request))
+    body, status = await _try_reveal(request, user, source, lid)
+    if body.get("kind") == "needs_otp":
+        phone = (mem.site_row(user, source) or {}).get("phone")
+        if not phone:  # disconnected meanwhile, or an old row that never had it
+            return _err(f"Connect {source} first", 409)
+        body, status = await _begin_login(request, user, source, phone, reveal=lid)
+        if body.get("ask"):
+            body, status = {**body, "error": body["message"], "kind": "needs_otp", "site": source,
+                            "phone_last4": phone[-4:]}, 409
+    return web.json_response(body, status=status)
 
 
 @handles
@@ -550,6 +610,7 @@ def register_routes(app: web.Application) -> None:
     r.add_post("/api/flats/mem/invites/{id}/decline", decline_invite)
     r.add_delete("/api/flats/mem/members/{username}", remove_member)
     r.add_get("/api/flats/mem/sites", sites)
+    r.add_delete("/api/flats/mem/sites", disconnect_all)
     r.add_post("/api/flats/mem/sites/{site}/login", login_start)
     r.add_post("/api/flats/mem/sites/{site}/login/{id}", login_continue)
     r.add_post("/api/flats/mem/sites/{site}/retry", retry)

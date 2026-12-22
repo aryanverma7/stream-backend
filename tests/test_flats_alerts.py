@@ -87,8 +87,8 @@ def test_mem_refusal_recorded_even_when_alerts_fail(monkeypatch):
         raise RuntimeError("alerts down")
     monkeypatch.setattr(mem_api.alerts, "add", boom)
     with pytest.raises(RuntimeError):
-        mem_api._paused(999, "nobroker", "403 /login", user="aryan")
-    assert blocks.wait(mem_api._ukey("aryan", "nobroker")) is not None
+        mem_api._paused("aryan", "nobroker", "403 /login")
+    assert blocks.wait(mem_api._key("aryan", "nobroker")) is not None
 
 
 @pytest.mark.asyncio
@@ -133,7 +133,7 @@ def test_mem_sign_in_refusal_alerts_but_never_dms():
     from editor import notify_outbox
     from flats import mem_api
     notify_outbox.ensure_schema()
-    mem_api._paused(999, "nobroker", "403 /login?phone=9999999999", user="aryan")
+    mem_api._paused("aryan", "nobroker", "403 /login?phone=9999999999")
     assert alerts.last_for("nobroker")["kind"] == "blocked"
     assert db.get().execute("SELECT COUNT(*) FROM dm_outbox").fetchone()[0] == 0
 

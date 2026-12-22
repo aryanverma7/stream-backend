@@ -1,4 +1,4 @@
-"""Site connectors: the hub signs in to a property site with the owner's own account and reveals owner contacts.
+"""Site connectors: the hub signs in to a property site with a person's own account and reveals owner contacts.
 
 A connector is a module with `NAME` and async `start_login(phone)` and `continue_login(state, answer)` (each a `step`),
 `check(jar)` ({"signed_in", "plan"}) and `reveal(jar, listing)` (a `contact`, or raises `RevealError`); a new site is
@@ -35,6 +35,10 @@ _CHALLENGE = ("cf-chl", "challenge-platform", "just a moment...", "we'll be back
 
 class Refused(Exception):
     """The site refused the hub. The message is a plain reason, safe to show and store."""
+
+
+class SignedOut(Refused):
+    """A 401: the saved session has ended (during a sign-in it is a refusal like any other)."""
 
 
 class LoginError(Exception):
@@ -115,6 +119,8 @@ class Site:
             raw = await r.read()
             ctype = r.headers.get("Content-Type", "")
             status = r.status
+        if status == 401:
+            raise SignedOut(f"401 from {path}")
         if status in (403, 406, 429):
             raise Refused(f"{status} from {path}")
         if kind == "bytes":
