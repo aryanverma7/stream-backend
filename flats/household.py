@@ -256,24 +256,26 @@ def hide_contact(user: str, mid: int, source: str, lid: str, hide: bool = True) 
     return token
 
 
-def tally(h: str) -> dict:
-    rows = mem.c().execute("SELECT verdict, count(*) AS n FROM flat_votes WHERE phone_hash=? GROUP BY verdict",
-                           (h,)).fetchall()
+def tally(h: str, mid: int) -> dict:
+    """The votes household mid sees: everyone's on a revealed number, plus its own on one it only typed in."""
+    rows = mem.c().execute("SELECT verdict, count(*) AS n FROM flat_votes WHERE phone_hash=? AND only_mem IN (0, ?) "
+                           "GROUP BY verdict", (h, mid)).fetchall()
     out = {"owner": 0, "broker": 0, "unsure": 0}
     out.update({r["verdict"]: r["n"] for r in rows})
     return out
 
 
-def likely_broker(h: str) -> bool:
-    """The number answers for listings in 3+ different societies or areas, in any household's book."""
-    n = mem.c().execute("SELECT count(DISTINCT place) FROM flat_contacts WHERE phone_hash=? AND place IS NOT NULL",
-                        (h,)).fetchone()[0]
+def likely_broker(h: str, mid: int) -> bool:
+    """The number answers for listings in 3+ different societies or areas: revealed ones in any household's book,
+    typed-in ones only in household mid's own (anyone can type anything, so it must not brand a number for others)."""
+    n = mem.c().execute("SELECT count(DISTINCT place) FROM flat_contacts WHERE phone_hash=? AND place IS NOT NULL "
+                        "AND (added=0 OR mem_id=?)", (h, mid)).fetchone()[0]
     return n >= LIKELY_BROKER_PLACES
 
 
 def shown(row: dict, user: str) -> dict:
     """A contact as a member of its household sees it, with the crowd's verdict."""
-    t = tally(row["phone_hash"])
+    t = tally(row["phone_hash"], row["mem_id"])
     mine = mem.c().execute("SELECT verdict FROM flat_votes WHERE phone_hash=? AND username=?",
                            (row["phone_hash"], user)).fetchone()
     title = place_of(kept(row["mem_id"], row["source"], row["listing_id"]) or {}) or row["place"]
@@ -281,7 +283,8 @@ def shown(row: dict, user: str) -> dict:
             "name": row["name"], "phone": row["phone"],
             "said_role": row["said_role"], "virtual": bool(row["virtual"]), "revealed_by": row["revealed_by"],
             "revealed_at": row["revealed_at"], "hidden": bool(row["hidden"]), "votes": t,
-            "my_vote": mine["verdict"] if mine else None, "likely_broker": likely_broker(row["phone_hash"]),
+            "my_vote": mine["verdict"] if mine else None,
+            "likely_broker": likely_broker(row["phone_hash"], row["mem_id"]),
             "mismatch": row["said_role"] == "owner" and t["broker"] > t["owner"]}
 
 
@@ -303,12 +306,16 @@ def book(user: str, mid: int, show_hidden: bool = False) -> dict:
 
 
 def vote(user: str, mid: int, phone, verdict: str) -> dict:
-    """One vote per person per number (a new one replaces theirs); only on a number in their household's book."""
+    """One vote per person per number (a new one replaces theirs); only on a number in their household's book.
+    A number the household holds only as typed in gets a vote that counts in that household alone."""
     h = phone_hash(phone)
-    if not mem.c().execute("SELECT 1 FROM flat_contacts WHERE mem_id=? AND phone_hash=?", (mid, h)).fetchone():
+    typed = mem.c().execute("SELECT min(added) FROM flat_contacts WHERE mem_id=? AND phone_hash=?",
+                            (mid, h)).fetchone()[0]
+    if typed is None:
         raise mem.MemError("Your household has not seen this number", 404)
-    mem.c().execute("INSERT OR REPLACE INTO flat_votes VALUES (?, ?, ?, ?)", (h, user, verdict, time.time()))
-    return {"votes": tally(h), "likely_broker": likely_broker(h)}
+    mem.c().execute("INSERT OR REPLACE INTO flat_votes (phone_hash, username, verdict, at, only_mem) "
+                    "VALUES (?, ?, ?, ?, ?)", (h, user, verdict, time.time(), mid if typed else 0))
+    return {"votes": tally(h, mid), "likely_broker": likely_broker(h, mid)}
 
 
 def annotate(listings: list[dict], user: str, show_hidden: bool) -> tuple[list[dict], int]:

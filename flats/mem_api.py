@@ -430,12 +430,18 @@ async def add_contact(request, user):
         return _err("Give a 10-digit phone number", 400)
     if name is not None and not isinstance(name, str):
         return _err("name must be text", 400)
+    try:
+        (name or "").encode()
+    except UnicodeEncodeError:  # a lone surrogate: SQLite cannot store it
+        return _err("name has characters that cannot be saved", 400)
     if role not in (None, "owner", "agent", "builder"):
         return _err("role is owner, agent or builder", 400)
     mid = _need_mem(user)
     found = find_listing(user, mid, source, lid)
     if found is None:
         return _err("Search for this flat again first", 404)
+    if mid in _revealing:  # the paid number would replace this one, then be lost by this one's undo
+        return _err("A contact is being revealed; try again in a moment", 409)
     row = hh.contact_get(mid, source, lid)
     if row and not (row["added"] and row["revealed_by"] == user):
         return _err("Your household already has a number for this flat", 409)

@@ -661,7 +661,8 @@ async def test_add_contact_refuses_bad_input_strangers_and_unknown_flats(client)
     assert (await add(client)).status == 403  # no household
     mem.create("aryan", "Hunt")
     for bad in ({"phone": ""}, {"phone": "12345"}, {"phone": "call me"}, {"phone": None}, {"phone": 9123456789},
-                {"phone": "²" * 10}, {"name": 5}, {"role": "broker"}, {"role": []}, {"source": "evil"}):
+                {"phone": "²" * 10}, {"name": 5}, {"name": "Ravi \ud800"}, {"role": "broker"}, {"role": []},
+                {"source": "evil"}):
         assert (await add(client, **bad)).status == 400, bad
     assert (await add(client, id="never-seen")).status == 404
     assert mem.c().execute("SELECT count(*) FROM flat_contacts").fetchone()[0] == 0
@@ -714,6 +715,26 @@ async def test_listings_and_offers_say_how_their_contact_is_got(client):
     assert [o["contact_mode"] for o in got["p1"]["offers"]] == ["reveal", "reveal", "manual"]
 
 
+@pytest.mark.asyncio
+async def test_add_contact_waits_for_a_reveal_in_flight(client):
+    mid = mem.create("aryan", "Hunt")
+    job_with("aryan", L("acres99", "a1"))
+    mem_api._revealing.add(mid)
+    try:
+        assert (await add(client)).status == 409
+        assert hh.contact_get(mid, "acres99", "a1") is None and not hh._undo
+    finally:
+        mem_api._revealing.discard(mid)
+    assert (await add(client)).status == 200
+
+
+def test_old_votes_get_the_only_mem_column_and_count_for_everyone():
+    db.get().execute("""CREATE TABLE flat_votes (phone_hash TEXT, username TEXT, verdict TEXT, at REAL,
+        PRIMARY KEY (phone_hash, username))""")
+    db.get().execute("INSERT INTO flat_votes VALUES ('h', 'a', 'broker', 1)")
+    assert hh.tally("h", 7)["broker"] == 1
+
+
 def test_a_contacts_table_from_before_added_gets_the_column():
     db.get().execute("""CREATE TABLE flat_contacts (mem_id INTEGER, source TEXT, listing_id TEXT, name TEXT,
         phone TEXT, phone_hash TEXT, said_role TEXT, virtual INTEGER, place TEXT, revealed_by TEXT, revealed_at REAL,
@@ -725,8 +746,36 @@ def test_a_contacts_table_from_before_added_gets_the_column():
 
 # --- votes -------------------------------------------------------------------------------------
 
-def reveal_row(mid, lid, phone, place, by="aryan", said="owner"):
-    hh.contact_put(mid, "nobroker", lid, {"name": "X", "phone": phone, "said_role": said}, place, by)
+def reveal_row(mid, lid, phone, place, by="aryan", said="owner", added=False):
+    hh.contact_put(mid, "nobroker", lid, {"name": "X", "phone": phone, "said_role": said}, place, by, added)
+
+
+def test_typed_numbers_make_a_likely_broker_only_in_their_own_household():
+    a, b = mem.create("aryan", "A"), mem.create("other", "B")
+    h = hh.phone_hash("9123456789")
+    for i in range(3):
+        reveal_row(a, f"t{i}", "9123456789", f"place {i}", added=True)
+    assert hh.likely_broker(h, a) and not hh.likely_broker(h, b)
+    reveal_row(b, "r1", "9123456789", "Palm Court", by="other")
+    reveal_row(b, "r2", "9123456789", "Lake View", by="other")
+    assert not hh.likely_broker(h, b)  # two real places; A's typed ones are not added to them
+    reveal_row(b, "r3", "9123456789", "Hill Top", by="other")
+    assert hh.likely_broker(h, b) and hh.likely_broker(h, mem.create("third", "C"))  # real reveals: for everyone
+
+
+def test_a_vote_on_a_typed_number_counts_only_in_that_household():
+    a, b = mem.create("aryan", "A"), mem.create("other", "B")
+    h = hh.phone_hash("9123456789")
+    reveal_row(a, "t1", "9123456789", "x", added=True)
+    reveal_row(b, "r1", "9123456789", "x", by="other")
+    assert hh.vote("aryan", a, "9123456789", "broker")["votes"]["broker"] == 1
+    seen = hh.shown(hh.contact_get(b, "nobroker", "r1"), "other")
+    assert seen["votes"]["broker"] == 0 and seen["mismatch"] is False
+    hh.vote("other", b, "9123456789", "owner")  # B revealed it: counts for everyone
+    assert hh.tally(h, a) == {"owner": 1, "broker": 1, "unsure": 0}
+    reveal_row(a, "r2", "9123456789", "x")  # A now holds a real reveal too, so voting again counts everywhere
+    hh.vote("aryan", a, "9123456789", "broker")
+    assert hh.tally(h, b) == {"owner": 1, "broker": 1, "unsure": 0}
 
 
 @pytest.mark.asyncio
@@ -749,7 +798,7 @@ async def test_votes_replace_tally_pending_broker_and_mismatch(client):
     # seen by other households on three different societies
     reveal_row(b, "q1", "9123456789", "Palm Court", by="other")
     reveal_row(b, "q2", "9123456789", "Lake View", by="other")
-    assert hh.likely_broker(hh.phone_hash("9123456789"))
+    assert hh.likely_broker(hh.phone_hash("9123456789"), a)
     other_book = await (await client.get("/api/flats/contacts", headers=H("other"))).json()
     assert {c["listing_id"] for c in other_book["contacts"]} == {"q1", "q2"}  # never p1
     assert len(other_book["pending_votes"]) == 2
