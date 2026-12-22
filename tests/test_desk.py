@@ -358,6 +358,20 @@ def test_the_game_switch_stays_hidden_without_a_key():
     assert html.index("if (!key) { askKey(badNote); return; }") < html.index("function showGame(")
 
 
+def test_the_gemini_card_shows_the_balance_or_says_it_is_not_set():
+    _page("""const all = e => [e.textContent].concat((e.children || []).map(all)).filter(Boolean).join(" ");
+      const role = {five_hour: null, seven_day: null, forecast: null, signed_out: false};
+      const say = gemini => { win.desk.claude({type: "claude_usage", mode: "solo", roles: {primary: role}, gemini}); return all($("roles")); };
+      const g = {requests_today: 1234, day_resets_at: null, today_usd: 0, month_usd: 0.31, left_usd: 9.69, credit_usd: 10,
+        refresh_at: new Date(2027, 0, 15).getTime() / 1000, blocked_at: null};
+      let t = say(g);
+      for (const s of ["$9.69 left of $10", "refreshes 15 Jan", "Requests today 1,234", "Spent this month $0.31", "Estimate"]) assert.ok(t.includes(s), t);
+      assert.ok(!t.includes("refused") && !t.includes("not set"));
+      t = say(Object.assign({}, g, {left_usd: null, credit_usd: null, refresh_at: null, blocked_at: 1798000000}));
+      assert.ok(t.includes("Balance not set") && t.includes("Google refused the last call (limit reached)") && !t.includes("left of"), t);
+      assert.ok(!say(null).includes("Gemini")); assert.ok(!say(undefined).includes("Gemini"));""")
+
+
 def test_follower_change_says_today_or_since():
     _page("""const box = el(), parts = {}; box.querySelector = s => parts[s] || (parts[s] = el(s)); els["p-twitch"] = box;
       const mid = new Date().setHours(0, 0, 0, 0) / 1000;

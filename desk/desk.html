@@ -92,9 +92,20 @@ button { font: inherit; }
 .viewers { font-size: 20px; margin-top: 4px; }
 #claude.old { opacity: 0.4; }
 #roles { display: flex; margin-right: -9px; }
-#roles .card { flex: 1; min-width: 0; margin: 6px 14px 10px 0; }
-.usage { margin-top: 8px; font-size: 17px; color: var(--paper); }
-.usage b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 20px; color: var(--white); margin-left: 6px; }
+#roles .card { display: flex; flex-direction: column; flex: 1; min-width: 0; margin: 6px 14px 10px 0; }
+#roles .card > .head { align-self: flex-start; }
+#p-gemini > .head::before { background: #8fd3ff; }
+#p-gemini { position: relative; } #p-gemini .est { position: absolute; top: 17px; right: 14px; }
+.usage { display: flex; align-items: baseline; margin-top: 6px; font-size: 17px; line-height: 30px; color: var(--paper); white-space: nowrap; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
+.usage b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 24px; color: var(--white); margin-left: 8px; }
+.usage .small { margin-left: auto; padding-left: 8px; }
+.usage + .track { flex: none; margin-top: 2px; }
+.usage.low b { color: var(--amber); } .usage.low + .track div { background: var(--amber); }
+.usage .left { font-size: 34px; line-height: 38px; margin: 0 8px 0 0; }
+.blocked { margin-top: 10px; padding: 5px 10px; font-size: 16px; line-height: 20px; color: var(--black); background: var(--amber); }
+/* The last line of each card sits at its foot, so the cards line up. */
+.foot { margin-top: auto; padding-top: 12px; font-size: 16px; line-height: 21px; color: #cfcac0; }
+.foot.low { color: var(--amber); }
 #goaltext { font-size: 19px; font-weight: 700; }
 #stats { width: 40%; display: flex; flex-direction: column; padding: 10px 6px 10px 10px; box-sizing: border-box; }
 #chat { width: 60%; display: flex; flex-direction: column; padding: 10px 10px 10px 6px; box-sizing: border-box; }
@@ -180,8 +191,9 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 @media (orientation: portrait) {
   #tabs button { font-size: 15px; }
   #plats .card > .head { padding: 0 6px; font-size: 14px; }
-  #roles { flex-direction: column; }
-  #roles .card { flex: none; }
+  #roles { flex-wrap: wrap; }
+  #roles .card { flex: 1 1 40%; }
+  #roles #p-gemini { flex-basis: 90%; }
   .big { font-size: 40px; }
   #wrap { flex-direction: column; }
   #stats { width: 100%; height: 48%; padding: 10px 10px 4px; }
@@ -197,7 +209,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
 <body class="stale">
 <div id="loader" role="status"><div class="slash"></div><svg class="star" viewBox="-100 -100 200 200"><path d="M0-98L22-34L88-52L48 2L94 50L28 42L10 98L-18 44L-82 66L-50 10L-98-28L-32-28Z" fill="#fff"/><path d="M0-78L18-26L70-40L38 2L74 40L22 33L8 78L-14 34L-65 52L-39 8L-78-22L-26-22Z" fill="#0b0b0b"/></svg><div class="word">LOADING</div></div>
 <div id="tabs">
-  <button id="tab-wrap">Live</button><button id="tab-tunes">Music &amp; Games<span id="gamesdot"></span></button><button id="tab-channel">Channel &amp; Claude</button>
+  <button id="tab-wrap">Live</button><button id="tab-tunes">Music &amp; Games<span id="gamesdot"></span></button><button id="tab-channel">Channel &amp; AI</button>
 </div>
 <div id="wrap" class="page">
   <section id="stats">
@@ -262,7 +274,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   </div>
   <div class="small">YouTube rounds its subscriber count, so small changes there do not show.</div>
   <div class="card" id="goalcard"><div id="goaltext"></div><div class="track"><div id="goalbar"></div></div></div>
-  <div class="bar"><div class="title head"><span>Claude</span></div><span class="wl on" id="wl-claude" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>
+  <div class="bar"><div class="title head"><span>AI usage</span></div><span class="wl on" id="wl-claude" role="img" aria-label="Loading"><i></i><i></i><i></i><i></i></span></div>
   <div id="claude"><div class="small" id="c-age"></div><div id="roles"></div></div>
 </div>
 <div id="icons">
@@ -468,14 +480,15 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   window.desk = { stats: renderStats, chat: addChat, connect: connect, wait: wait, load: load, loaded: loaded, ready: ready };  // also for the screenshot harness
 })();
 </script>
-<!-- Tabs, music, channel and Claude usage. Server text only ever goes in through textContent. -->
+<!-- Tabs, music, channel and AI usage. Server text only ever goes in through textContent. -->
 <script>
 (function () {
   "use strict";
-  var TAB_KEY = "deskTab", PAGES = ["wrap", "tunes", "channel"], CLAUDE_OLD_MS = 20 * 60000;
+  var TAB_KEY = "deskTab", PAGES = ["wrap", "tunes", "channel"], CLAUDE_OLD_MS = 20 * 60000, LOW_PCT = 80;
   var tab = "", spotify = null, song = null, songAt = 0, songName = "", songTimer = null, usage = null, usageAt = 0;
   var PLAY = "M6 4v16l14-8z", PAUSE = "M5 4h5v16H5zM14 4h5v16h-5z";
   var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   function el(id) { return document.getElementById(id); }
   function num(v) { return typeof v === "number" && isFinite(v); }
@@ -602,13 +615,38 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     el("goalbar").style.width = goal.target > 0 ? pct(total / goal.target * 100) : "0";
   }
 
-  // ---- Claude usage ----
+  // ---- AI usage ----
+  function track(card, used) { add(add(card, "div", "track", ""), "div", "", "").style.width = pct(used); }
   function usageBar(card, label, w) {
-    var line = add(card, "div", "usage", label), outer;
+    var line = add(card, "div", "usage" + (w && w.used >= LOW_PCT ? " low" : ""), label);
     add(line, "b", "", w ? Math.round(w.used) + "%" : "–");
-    if (w && num(w.resets_at)) add(line, "span", "small", "  resets " + when(w.resets_at));
-    outer = add(card, "div", "track", "");
-    add(outer, "div", "", "").style.width = w ? pct(w.used) : "0";
+    if (w && num(w.resets_at)) add(line, "span", "small", "resets " + when(w.resets_at));
+    track(card, w ? w.used : 0);
+  }
+  // "$10", "$9.69"; a real cost under a cent is not shown as nothing.
+  function usd(v) { return v > 0 && v < 0.005 ? "<$0.01" : "$" + commas(v % 1 ? v.toFixed(2) : v); }
+  // Google has no API for any of this: the PC counts its own calls, so every figure is an estimate.
+  function geminiCard(g) {
+    var card = add(el("roles"), "div", "card", ""), line, used, d;
+    card.id = "p-gemini";
+    add(card, "div", "head", "Gemini");
+    add(card, "div", "small est", "Estimate");
+    if (num(g.left_usd) && num(g.credit_usd)) {
+      used = g.credit_usd > 0 ? (1 - g.left_usd / g.credit_usd) * 100 : 100;
+      line = add(card, "div", "usage" + (used >= LOW_PCT ? " low" : ""), "");
+      add(line, "b", "left", usd(g.left_usd));
+      add(line, "span", "", "left of " + usd(g.credit_usd));
+      if (num(g.refresh_at)) {
+        d = new Date(g.refresh_at * 1000);
+        add(line, "span", "small", "refreshes " + d.getDate() + " " + MONTHS[d.getMonth()]);
+      }
+      track(card, used);
+    } else add(card, "div", "usage", "Balance not set");
+    line = add(card, "div", "usage", "Requests today");
+    add(line, "b", "", commas(g.requests_today));
+    if (num(g.day_resets_at)) add(line, "span", "small", "resets " + when(g.day_resets_at));
+    add(add(card, "div", "usage", "Spent this month"), "b", "", usd(g.month_usd));
+    if (num(g.blocked_at)) add(card, "div", "blocked", "Google refused the last call (limit reached)");
   }
   function renderUsage() {
     var names = ["primary", "secondary"], i, r, card, f;
@@ -618,14 +656,15 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
       r = usage.roles[names[i]];
       if (!r || (i === 1 && usage.mode === "solo")) continue;
       card = add(el("roles"), "div", "card", "");
-      add(card, "div", "head", names[i]);
+      add(card, "div", "head", "Claude " + names[i]);
       if (r.signed_out) { add(card, "div", "usage", "Signed out"); continue; }
       usageBar(card, "5 hours", r.five_hour);
       usageBar(card, "Week", r.seven_day);
       f = r.forecast;
-      add(card, "div", "usage", !f ? "No forecast yet" : f.lasts ? "Lasts the week" :
+      add(card, "div", "foot" + (f && !f.lasts && num(f.runs_out_at) ? " low" : ""), !f ? "No forecast yet" : f.lasts ? "Lasts the week" :
         num(f.runs_out_at) ? "At this pace the weekly runs out ~" + when(f.runs_out_at, true) : "No forecast yet");
     }
+    if (usage.gemini) geminiCard(usage.gemini);  // an older duo sends none: no card
   }
   function usageAge() {
     if (!usage) return;
@@ -644,7 +683,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     ask("GET", "claude-usage", null, function (status, out) {
       window.desk.load("claude", -1); window.desk.wait("claude", false);
       if (status === 200 && out && out.usage) onUsage(out.usage);
-      else if (status !== 200 && !usage) el("c-age").textContent = (out && out.reason) || "Claude usage not available";
+      else if (status !== 200 && !usage) el("c-age").textContent = (out && out.reason) || "AI usage not available";
       else if (!usage) el("c-age").textContent = "Nothing received from the PC yet.";
     });
   }
