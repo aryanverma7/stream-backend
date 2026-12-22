@@ -1,4 +1,4 @@
-"""Site connectors: the hub signs in to a property site with each person's own account and reveals owner contacts.
+"""Site connectors: the hub signs in to a property site with a person's own account and reveals owner contacts.
 
 A connector is a module with `NAME` and async `start_login(phone)` and `continue_login(state, answer)` (each a `step`),
 `check(jar)` ({"signed_in", "plan"}) and `reveal(jar, listing)` (a `contact`, or raises `RevealError`); a new site is

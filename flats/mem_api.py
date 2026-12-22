@@ -167,13 +167,16 @@ def _site(request) -> str:
 
 @handles
 async def sites(request, user):
-    out = []
+    """The person's own sign-ins; about the other members only who is connected (`shared_by`)."""
+    out, mid = [], (mem.real_mem(user) or {}).get("id")
     for site in connectors.SITES:
         row = mem.site_row(user, site) or {}
         wait = blocks.wait(_key(user, site))  # a refused first sign-in has a wait but no row
         out.append({"site": site, "status": row.get("status") or ("blocked" if wait else "signed_out"),
                     "detail": row.get("detail"), "phone_last4": (row.get("phone") or "")[-4:] or None,
-                    "plan": row.get("plan"), "retry_after": wait})
+                    "plan": row.get("plan"), "retry_after": wait,
+                    "shared_by": [a["username"] for a in mem.accounts(mid, site)
+                                  if a["status"] == "connected" and a["username"] != user]})
     return web.json_response({"sites": out})
 
 
@@ -371,17 +374,20 @@ def _ids(b: dict) -> tuple[str, str]:
     return source, str(lid)
 
 
+def _in(user: str, mid: int) -> bool:
+    return (mem.real_mem(user) or {}).get("id") == mid
+
+
 async def _try_reveal(request, user: str, source: str, lid: str, resumed: bool = False) -> tuple[dict, int]:
-    """Reveal with the caller's own session. kind "needs_otp" = that session has ended and a new sign-in is needed.
-    `resumed`: the person signed in a moment ago for this very reveal."""
+    """Reveal with a session of the household: the caller's own with a plan, a member's with a plan, the caller's
+    own, then the other members'. A session that is out of contacts, ended or paused gives way to the next; any
+    other error stops, so one refusal never becomes several. kind "needs_otp" = none worked and the caller's own has
+    ended. `resumed`: the person signed in a moment ago for this very reveal."""
     mid = _need_mem(user)
     if row := hh.contact_get(mid, source, lid):  # never spend an unlock twice
         return {"contact": hh.shown(row, user)}, 200
-    account = mem.site_row(user, source) if source in connectors.SITES else None
-    if account is None:
+    if source not in connectors.SITES or not mem.accounts(mid, source):
         return _refusal(f"Connect {source} first", 409)
-    if (wait := blocks.wait(_key(user, source))) is not None:
-        return _refusal(f"{source} refused the hub lately; try again later", 429, retry_after=wait)
     if mid in _revealing:
         return _refusal("Another contact is being revealed; try again in a moment", 409)
     _prune(_reveals)
@@ -393,47 +399,72 @@ async def _try_reveal(request, user: str, source: str, lid: str, resumed: bool =
         return _refusal("Search for this flat again first", 404)
     if source == "magicbricks" and not (listing.site_ref.get("encId") and listing.site_ref.get("oid")):
         return _refusal("Search for this flat again", 409)  # an import or old row: the site would only refuse
-    jar = mem.jar(user, source)
-    if not jar or account["status"] == "signed_out":
-        return _refusal(f"Your {source} session has ended", 409, kind="needs_otp")
+    tried, ended, problems = set(), set(), {}
+    counts = False  # a try that only met ended sessions is not counted against the caller
     _revealing.add(mid)
     try:
-        if not _admin(request):
-            _reveals[user].append(clock())
-        try:
-            ct = await connectors.get(source).reveal(jar, listing)
-        except (Refused, RevealError) as e:
-            kind = getattr(e, "kind", None)
-            if kind in ("signed_out", "needs_otp") or (isinstance(e, SignedOut) and not resumed):
-                mem.update_site(user, source, jar=None, status="signed_out", detail=str(e))
-                if not _admin(request):
-                    _reveals[user].pop()  # nothing was revealed; the try after the sign-in counts
-                return _refusal(str(e), 409, kind="needs_otp")
-            if kind is None:
-                return _refusal(str(e), 409, retry_after=_paused(user, source, str(e)))
-            mem.update_site(user, source, jar=jar)  # cookies the site refreshed still count
-            if kind == "blocked":
-                return _refusal(str(e), 409, kind=kind, retry_after=_paused(user, source, str(e)))
-            return _refusal(str(e), 409, kind=kind)
-        except (aiohttp.ClientError, TimeoutError):
-            return _refusal("Could not reach the site; try again", 502)
-        if not mem.update_site(user, source, jar=jar, status="connected", detail=None):
-            return _refusal(f"{source} was disconnected meanwhile; nothing was saved", 409)
-        blocks.ok(_key(user, source))
-        if (mem.real_mem(user) or {}).get("id") != mid:
-            return _refusal("You left the household meanwhile; nothing was saved", 409)
-        hh.contact_put(mid, source, lid, ct, hh.place_of(found), user)
-        hh.record_called(mid, source, lid, "revealed", user)
-        hh.keep(mid, found)
-        return {"contact": hh.shown(hh.contact_get(mid, source, lid), user)}, 200
+        # read again on every turn: someone may leave, disconnect or sign in while a site answers
+        while left := [a for a in mem.accounts(mid, source) if a["username"] not in tried]:
+            account = min(left, key=lambda a: (not a["plan"], a["username"] != user))
+            who, used = account["username"], account["jar"]
+            tried.add(who)
+            if (wait := blocks.wait(_key(who, source))) is not None:
+                problems[who] = _refusal(f"{source} refused the hub lately; try again later", 429, retry_after=wait)
+                continue
+            jar = mem.jar(who, source)
+            if not jar or account["status"] == "signed_out":
+                ended.add(who)
+                continue
+            before, counts = counts, True
+            try:
+                ct = await connectors.get(source).reveal(jar, listing)
+            except (Refused, RevealError) as e:
+                kind = getattr(e, "kind", None)
+                if kind in ("signed_out", "needs_otp") or (isinstance(e, SignedOut) and not (resumed and who == user)):
+                    counts = before
+                    mem.save_used(who, source, used, jar=None, status="signed_out", detail=str(e))
+                    ended.add(who)
+                elif kind is None:
+                    return _refusal(str(e), 409, retry_after=_paused(who, source, str(e)))
+                else:
+                    mem.save_used(who, source, used, jar=jar)  # cookies the site refreshed still count
+                    if kind == "blocked":
+                        return _refusal(str(e), 409, kind=kind, retry_after=_paused(who, source, str(e)))
+                    problems[who] = _refusal(str(e), 409, kind=kind)
+                    if kind not in ("paywall", "limit"):
+                        return problems[who]
+                if not _in(user, mid):
+                    return _refusal("You left the household meanwhile", 409)
+                continue
+            except (aiohttp.ClientError, TimeoutError):
+                return _refusal("Could not reach the site; try again", 502)
+            if not mem.save_used(who, source, used, jar=jar, status="connected", detail=None):
+                return _refusal(f"{source} was disconnected meanwhile; nothing was saved", 409)
+            blocks.ok(_key(who, source))
+            if not _in(user, mid):
+                return _refusal("You left the household meanwhile; nothing was saved", 409)
+            if not _in(who, mid):
+                return _refusal(f"{who} left the household meanwhile; nothing was saved", 409)
+            hh.contact_put(mid, source, lid, ct, hh.place_of(found), user)
+            hh.record_called(mid, source, lid, "revealed", user)
+            hh.keep(mid, found)
+            return {"contact": hh.shown(hh.contact_get(mid, source, lid), user)}, 200
     finally:
         _revealing.discard(mid)
+        if counts and not _admin(request):
+            _reveals.setdefault(user, deque()).append(clock())
+    out = [a for a in mem.accounts(mid, source) if a["username"] in ended]
+    if any(a["username"] == user and a["phone"] for a in out):
+        return _refusal(f"Your {source} session has ended", 409, kind="needs_otp")
+    if names := [a["username"] for a in out if a["username"] != user]:  # never text a code to someone else's phone
+        return _refusal(f"Ask {' or '.join(names)} to sign in to {source} again", 409)
+    return problems.get(user) or next(iter(problems.values()), _refusal(f"Connect {source} first", 409))
 
 
 @handles
 async def reveal(request, user):
-    """The contact; or, when the person's session has ended, 409 kind "needs_otp" with the sign-in already started
-    for the remembered number: answering it at mem/sites/{site}/login/{login_id} goes on with this reveal.
+    """The contact; or, when nobody's session worked and the person's own has ended, 409 kind "needs_otp" with the
+    sign-in already started for the remembered number: answering it at mem/sites/{site}/login/{login_id} goes on with this reveal.
     (MagicBricks shows its captcha before it sends a code, so there `ask` is "captcha" first.)"""
     source, lid = _ids(await _body(request))
     body, status = await _try_reveal(request, user, source, lid)

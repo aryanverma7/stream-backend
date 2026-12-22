@@ -1,7 +1,8 @@
-"""Households ("mems"): a flat hunt shared by up to a few people, each signed in to the sites with their own account.
+"""Households ("mems"): a flat hunt shared by up to a few people, whose site sign-ins serve the whole household.
 
 A mem holds the contacts its members revealed and their likes, dislikes, views and calls. A site sign-in (cookie jar
-and phone number) belongs to one person, never to a mem: every read and write of one is keyed by the username.
+and phone number) belongs to one person, never to a mem: every row is keyed by the username, and only that person
+signs in or disconnects. While they are in a mem, its members' reveals may use the session (`accounts`).
 A user in no mem who marks a listing gets a personal mem (personal=1): invisible as a mem, it only keeps their
 lists. Creating a real mem turns it into one. Nobody is added to a mem: the owner invites, and only when the
 invitee accepts do they join and do their personal marks move there.
@@ -46,7 +47,8 @@ CREATE TABLE IF NOT EXISTS flat_mem_invites (id INTEGER PRIMARY KEY, mem_id INTE
 # reused, so a late write for it finds nothing.
 LOGIN_SECONDS = 600
 HARD_MAX = 6
-NOTICE = "Each member signs in to the sites with their own account; the contacts anyone reveals are shared."
+NOTICE = ("Members can use each other's site sign-ins to reveal contacts, which may use up that person's plan; "
+          "the contacts anyone reveals are shared.")
 _USER = re.compile(r"^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$")  # GitHub's username rule
 
 
@@ -276,6 +278,12 @@ def site_row(user: str, site: str) -> dict | None:
     return dict(row) if row else None
 
 
+def accounts(mid: int, site: str) -> list[dict]:
+    """The site rows of the mem's current members, for a reveal. They hold jars and phones: never send one out."""
+    return [dict(r) for r in c().execute("""SELECT s.* FROM flat_mem_members x JOIN flat_mem_sites s
+        ON s.username = x.username WHERE x.mem_id=? AND s.site=? ORDER BY x.added_at, x.username""", (mid, site))]
+
+
 def _cols(fields: dict) -> tuple[str, tuple]:
     if "jar" in fields and fields["jar"] is not None:
         fields["jar"] = json.dumps(fields["jar"])
@@ -289,6 +297,15 @@ def update_site(user: str, site: str, **fields) -> bool:
     cols, vals = _cols(fields)
     return c().execute(f"UPDATE flat_mem_sites SET {cols} WHERE username=? AND site=?",
                        (*vals, user, site)).rowcount > 0
+
+
+def save_used(user: str, site: str, used: str | None, **fields) -> bool:
+    """update_site after a reveal that used the session `used` (the row's jar text at the time). A newer sign-in
+    made meanwhile stays as it is. False: the row is gone."""
+    row = site_row(user, site)
+    if row and row["jar"] != used:
+        return True
+    return update_site(user, site, **fields)
 
 
 def finish_login(lid: str, user: str, site: str, **fields) -> bool:

@@ -146,15 +146,17 @@ A **household** is one flat hunt shared by a few people (you and a roommate, say
 one and becomes its owner; the owner invites people by GitHub username (an invite holds a place
 until it is accepted, declined or cancelled), and removes them (anyone may also leave). The
 invited person sees the invite on the Flats page and joins only by accepting it; their own likes
-and views join the household then, not before. **Each member signs in to the sites with their own
-account**; the contacts anyone reveals are shared in the household. A person is in at most one household.
+and views join the household then, not before. **Members can use each other's
+site sign-ins**, so one person's membership may serve the whole household, and the contacts anyone reveals are
+shared. A person is in at most one household.
 
-**Connecting a site** (each person for themselves, Flats page > Household > Sites): type the phone number of
+**Connecting a site** (each person connects their own account; one connected member is enough, Flats page > Household > Sites): type the phone number of
 your NoBroker or MagicBricks account, once. The site sends you a code by SMS; type it into the page.
 The hub remembers the number (pages only ever show its last 4 digits) and no password. When the site
-has ended your session, revealing a contact sends a new code to that number by itself: type the code
-and the same contact opens. **Disconnect** deletes the session and the number. Leaving or deleting a
-household keeps your own sign-ins; nobody else can use or see them. MagicBricks first shows a picture with characters (a captcha): the hub shows you the picture and
+has ended your session and nobody else's works, revealing a contact sends a new code to that number by itself: type
+the code and the same contact opens. **Disconnect** deletes the session and the number; only you can disconnect
+yours. Other members see that you are connected, never your number, session or plan. Leaving a household, being
+removed or deleting it ends the sharing both ways at once and keeps your own sign-ins. MagicBricks first shows a picture with characters (a captcha): the hub shows you the picture and
 you type what it says. The hub never reads, solves or skips a captcha or a code for you, and
 never fakes the browser checks these sites run. 99acres and Housing.com have no sign-in
 connector.
@@ -164,7 +166,10 @@ and suspend or ban the account. If a site refuses the hub, it is paused (30 minu
 hour, doubling up to a day; a success resets it) and nothing retries on its own. After the wait
 the next reveal or sign-in tries once more; **Try again now** ends the wait at once.
 
-**Revealing a contact**: a listing's "Show owner's number" spends one unlock on your plan. The
+**Revealing a contact**: a listing's "Show owner's number" spends one unlock: on your plan if
+you have one, else on another member's, else on a sign-in without a plan (yours first). When one is out of contacts,
+signed out or paused, the next is tried. The hub never texts a code to another member; it says whom to ask to sign
+in again. The
 household's contact book keeps it, so nobody in the household ever spends a second unlock on the
 same flat. One reveal runs at a time per household; each person may reveal 10 an hour (you are
 not limited). Someone in no household is told to join or create one first.
@@ -389,9 +394,16 @@ writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each ho
 each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).
 **One sign-in per person per site (task 166)**: the `mem/sites` routes need no household and act on the caller's own rows
 only; `GET` shows `phone_last4`. `POST mem/sites/{site}/login` with no `phone` uses the remembered one. `DELETE mem/sites`
-deletes every session and phone the caller has. `contacts/reveal` uses the caller's session. When it has ended
-(`RevealError` `signed_out` or `needs_otp`, a 401 (`connectors.SignedOut`), or a row already signed out) the jar is
-dropped and the hub starts a sign-in with the remembered phone: 409 `{kind: "needs_otp", site, login_id, ask,
+deletes every session and phone the caller has. **Shared sessions (task 166-2)**: `contacts/reveal` tries the rows of the household's current members
+(`mem.accounts`, read again before each try): the caller's own with a `plan`, a member's with a `plan`, the caller's
+own, the other members'. `paywall`, `limit`, a cooldown already running and an ended session (`RevealError`
+`signed_out` or `needs_otp`, a 401 (`connectors.SignedOut`), or a row already signed out; the jar is dropped) go on to
+the next; every other error, a fresh refusal included, stops. A reveal counts once, against the caller (not when it met
+only ended sessions). If the caller or the session's person left the household, or that person disconnected, while the
+site answered, nothing is saved (409). `mem/sites` rows carry `shared_by`: the usernames of the *other* members
+connected there. When none worked and the caller's own session has ended, the hub starts a sign-in with the caller's
+remembered phone (below); else, when a member's has ended, 409 "Ask <name> to sign in to <site> again"; else the
+caller's own error, or the first member's. The sign-in: 409 `{kind: "needs_otp", site, login_id, ask,
 captcha_image, message, phone_last4, error}` (`ask` is `otp`, or `captcha` first on MagicBricks, which sends no code
 before it). At most one such start per number per 60 s, inside the login caps: else 429 with `retry_after`. Answers go
 to `POST mem/sites/{site}/login/{login_id}` as in any sign-in; the login state carries the listing (`_reveal`), so the

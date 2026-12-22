@@ -192,7 +192,7 @@ async def join(client, owner, who):
 async def test_mem_create_invite_accept_roles_and_limits(client, monkeypatch):
     r = await client.post("/api/flats/mem", json={"name": "Flat hunt"}, headers=H("aryan"))
     body = await r.json()
-    assert r.status == 201 and body["mem"]["owner"] == "aryan" and "their own account" in body["mem"]["notice"]
+    assert r.status == 201 and body["mem"]["owner"] == "aryan" and "each other's site sign-ins" in body["mem"]["notice"]
     assert (await client.post("/api/flats/mem", json={"name": "Two"}, headers=H("aryan"))).status == 409
     r, body = await invite(client, "aryan", "Roomie")
     assert r.status == 201 and [i["username"] for i in body["mem"]["invites"]] == ["roomie"]
@@ -305,7 +305,7 @@ async def test_login_flow_over_the_api_never_shows_the_jar(client, caplog):
     seen.append(await r.text())
     nb = next(s for s in (await r.json())["sites"] if s["site"] == "nobroker")
     assert nb == {"site": "nobroker", "status": "connected", "detail": None, "phone_last4": "3210",
-                  "plan": "active plan", "retry_after": None}
+                  "plan": "active plan", "retry_after": None, "shared_by": []}
     seen.append(await (await client.get("/api/flats/mem", headers=H("aryan"))).text())
     row = mem.site_row("aryan", "nobroker")
     assert SECRET in row["jar"] and row["phone"] == "9876543210"
@@ -679,6 +679,7 @@ def answer(client, who, login_id, code="1234"):
 async def test_an_ended_session_asks_for_one_otp_and_the_code_finishes_the_reveal(client, monkeypatch, caplog, ended):
     caplog.set_level(logging.DEBUG)
     mid = connected("boss", "nobroker", "roomie")
+    mem.drop_site("boss")
     sign_in("roomie", phone="9000000001", secret="old")
     job_with("roomie", L(site_ref={"propertyId": "p1"}))
     site = OtpSite(ended)
@@ -737,22 +738,177 @@ async def test_otps_for_reveals_keep_the_login_cap(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_one_person_never_uses_or_sees_anothers_session_or_phone(client, monkeypatch):
+async def test_a_member_sees_only_who_is_connected_and_cannot_disconnect_them(client, monkeypatch):
     connected("boss", "nobroker", "roomie")
-    job_with("roomie", L(site_ref={"propertyId": "p1"}))
-    site = OtpSite()
-    monkeypatch.setattr(connectors, "get", lambda _: site)
-    r = await ask(client, "roomie")  # the owner's sign-in is not theirs to use
-    assert r.status == 409 and (await r.json())["error"] == "Connect nobroker first"
-    assert site.jars == [] and site.otps == []
-    sites = (await (await client.get("/api/flats/mem/sites", headers=H("roomie"))).json())["sites"]
-    assert all(s["status"] == "signed_out" and s["phone_last4"] is None for s in sites)
+    mem.update_site("boss", "nobroker", plan="secret plan", detail="secret detail")
+    r = await client.get("/api/flats/mem/sites", headers=H("roomie"))
+    text = await r.text()
+    sites = {s["site"]: s for s in json.loads(text)["sites"]}
+    assert sites["nobroker"]["shared_by"] == ["boss"] and sites["magicbricks"]["shared_by"] == []
+    assert all(s["status"] == "signed_out" and s["phone_last4"] is None and s["plan"] is None for s in sites.values())
+    assert not any(x in text for x in ("3210", SECRET, "secret plan", "secret detail"))
+    for who in ("boss", "loner"):  # not oneself, and nobody outside the household
+        got = (await (await client.get("/api/flats/mem/sites", headers=H(who))).json())["sites"]
+        assert all(s["shared_by"] == [] for s in got)
     # with no number of their own, the login route does not fall back to anyone's
     assert (await client.post("/api/flats/mem/sites/nobroker/login", json={}, headers=H("roomie"))).status == 400
-    assert (await client.delete("/api/flats/mem/sites/nobroker", headers=H("roomie"))).status == 200
+    for path in ("/nobroker", ""):
+        assert (await client.delete(f"/api/flats/mem/sites{path}", headers=H("roomie"))).status == 200
     assert mem.site_row("boss", "nobroker")["phone"] == "9876543210"  # untouched by the other's Disconnect
-    sign_in("roomie", phone="9000000001", secret="new")
-    assert (await ask(client, "roomie")).status == 200 and site.jars == ["new"]
+    mem.update_site("boss", "nobroker", status="signed_out", jar=None)
+    got = (await (await client.get("/api/flats/mem/sites", headers=H("roomie"))).json())["sites"]
+    assert all(s["shared_by"] == [] for s in got)
+
+
+# --- sessions shared in the household (task 166-2) ----------------------------------------------
+
+class Shared:
+    """A connector told what each session (its cookie, here the username) answers; `tried` is the order."""
+
+    def __init__(self, **answers):
+        self.tried, self.otps, self.answers = [], [], answers
+
+    async def start_login(self, phone):
+        self.otps.append(phone)
+        return connectors.step("otp", "Code sent", {"jar": {"phone": phone}})
+
+    async def reveal(self, jar, listing):
+        who = jar["cookies"][0][1]
+        self.tried.append(who)
+        a = self.answers.get(who)
+        if callable(a):
+            a = a()
+        if isinstance(a, Exception):
+            raise a
+        return {"name": "Ravi", "phone": "9123456789", "said_role": "owner"}
+
+
+PAYWALL, ENDED = RevealError("paywall", "Buy a plan"), RevealError("signed_out", "Signed out")
+PHONES = {"boss": "9000000001", "ann": "9000000002", "roomie": "9000000003", "zed": "9000000004"}
+
+
+def shared(monkeypatch, *signed_in, plans=(), **answers):
+    """boss's household with ann, roomie and zed; roomie asks. Returns (mem id, connector)."""
+    mid = mem.create("boss", "Hunt")
+    for u in ("ann", "roomie", "zed"):
+        mem.accept(u, mem.invite("boss", u))
+    for u in signed_in:
+        sign_in(u, phone=PHONES[u], secret=u)
+    for u in plans:
+        mem.update_site(u, "nobroker", plan="active plan")
+    job_with("roomie", L(site_ref={"propertyId": "p1"}))
+    site = Shared(**answers)
+    monkeypatch.setattr(connectors, "get", lambda _: site)
+    return mid, site
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plans, order", [
+    (("roomie", "ann"), ["roomie", "ann", "boss", "zed"]), (("zed",), ["zed", "roomie", "boss", "ann"]),
+    ((), ["roomie", "boss", "ann", "zed"])])
+async def test_sessions_are_tried_own_plan_then_a_members_then_own_then_others(client, monkeypatch, plans, order):
+    mid, site = shared(monkeypatch, *PHONES, plans=plans, **dict.fromkeys(order[:-1], PAYWALL))
+    r = await ask(client, "roomie")
+    assert r.status == 200 and site.tried == order
+    assert hh.contact_get(mid, "nobroker", "p1")["revealed_by"] == "roomie"
+    assert {u: len(t) for u, t in mem_api._reveals.items() if t} == {"roomie": 1}  # once, the caller's
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", [PAYWALL, RevealError("limit", "Used up"), ENDED, RevealError("needs_otp", "Verify"),
+                                   connectors.SignedOut("401 from /x"), "cooldown"])
+async def test_a_session_that_cannot_reveal_gives_way_to_the_next(client, monkeypatch, first):
+    _, site = shared(monkeypatch, "roomie", "boss", roomie=first)
+    if first == "cooldown":
+        blocks.refused("login:roomie:nobroker", "403")
+    assert (await ask(client, "roomie")).status == 200 and site.otps == []
+    assert site.tried == (["boss"] if first == "cooldown" else ["roomie", "boss"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, status", [(RevealError("pending", "Later"), 409), (RevealError("blocked", "No"), 409),
+                                           (Refused("403 from /x"), 409), (aiohttp.ClientError(), 502)])
+async def test_any_other_error_stops(client, monkeypatch, error, status):
+    _, site = shared(monkeypatch, "roomie", "boss", roomie=error)
+    assert (await ask(client, "roomie")).status == status and site.tried == ["roomie"]
+
+
+@pytest.mark.asyncio
+async def test_a_members_refusal_pauses_the_member_not_the_caller(client, monkeypatch):
+    shared(monkeypatch, "boss", boss=Refused("403 from /x"))
+    assert (await ask(client, "roomie")).status == 409
+    assert blocks.wait("login:boss:nobroker") and blocks.wait("login:roomie:nobroker") is None
+    r = await ask(client, "roomie")
+    assert r.status == 429 and (await r.json())["retry_after"] > 0
+
+
+@pytest.mark.asyncio
+async def test_all_ended_asks_the_caller_for_a_code_or_names_the_members(client, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    _, site = shared(monkeypatch, "ann", "boss", ann=ENDED, boss=ENDED, roomie=ENDED)
+    r = await ask(client, "roomie")  # no number of their own: nobody is texted
+    text = await r.text()
+    assert r.status == 409 and site.otps == []
+    assert json.loads(text) == {"error": "Ask boss or ann to sign in to nobroker again"}
+    assert not mem_api._reveals.get("roomie")  # nothing was revealed
+    sign_in("roomie", phone=PHONES["roomie"], secret="roomie")
+    r = await ask(client, "roomie")
+    body = await r.json()
+    assert r.status == 409 and body["kind"] == "needs_otp" and body["phone_last4"] == "0003"
+    assert site.otps == [PHONES["roomie"]] and site.tried == ["boss", "ann", "roomie"]  # ended ones are not retried
+    assert not any(p in t for p in PHONES.values() for t in (text, json.dumps(body), caplog.text))
+
+
+@pytest.mark.asyncio
+async def test_out_of_contacts_is_not_answered_with_a_code(client, monkeypatch):
+    _, site = shared(monkeypatch, "roomie", "boss", roomie=PAYWALL, boss=PAYWALL)
+    r = await ask(client, "roomie")
+    assert r.status == 409 and (await r.json())["kind"] == "paywall" and site.otps == []
+    assert len(mem_api._reveals["roomie"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leaver, by", [("ann", "ann"), ("ann", "boss"), ("roomie", "boss")])
+async def test_leaving_mid_reveal_ends_the_sharing(client, monkeypatch, leaver, by):
+    mid, site = shared(monkeypatch, "ann", ann=lambda: mem.remove_member(by, leaver))
+    r = await ask(client, "roomie")
+    assert r.status == 409 and "left the household" in (await r.json())["error"]
+    assert hh.contact_get(mid, "nobroker", "p1") is None
+    assert mem.site_row("ann", "nobroker")["status"] == "connected"  # their own sign-in stays theirs
+    job_with("roomie", L(site_ref={"propertyId": "p1"}))
+    assert (await ask(client, "roomie")).status in (403, 409) and site.tried == ["ann"]  # and no longer used
+
+
+@pytest.mark.asyncio
+async def test_a_member_or_the_caller_leaving_between_tries_is_noticed(client, monkeypatch):
+    def leaves(*who):
+        def go():
+            for u in who:
+                mem.remove_member("boss", u)
+            return PAYWALL
+        return go
+    _, site = shared(monkeypatch, "roomie", "ann", "zed", roomie=leaves("ann"), zed=leaves("roomie"))
+    r = await ask(client, "roomie")
+    assert r.status == 409 and "You left" in (await r.json())["error"] and site.tried == ["roomie", "zed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer_", [ENDED, None])
+async def test_a_reveal_never_overwrites_a_members_newer_sign_in(client, monkeypatch, answer_):
+    def signs_in_again():
+        sign_in("boss", phone=PHONES["boss"], secret="newer")
+        return answer_
+    shared(monkeypatch, "boss", boss=signs_in_again)
+    await ask(client, "roomie")
+    assert mem.jar("boss", "nobroker")["cookies"][0][1] == "newer"
+    assert mem.site_row("boss", "nobroker")["status"] == "connected"
+
+
+@pytest.mark.asyncio
+async def test_a_member_disconnecting_mid_reveal_saves_nothing(client, monkeypatch):
+    mid, _ = shared(monkeypatch, "boss", boss=lambda: mem.drop_site("boss"))
+    assert (await ask(client, "roomie")).status == 409
+    assert hh.contact_get(mid, "nobroker", "p1") is None and mem.site_row("boss", "nobroker") is None
 
 
 @pytest.mark.asyncio
