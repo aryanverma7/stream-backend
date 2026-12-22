@@ -163,11 +163,19 @@ household's contact book keeps it, so nobody in the household ever spends a seco
 same flat. One reveal runs at a time per household; each person may reveal 10 an hour (you are
 not limited). Someone in no household is told to join or create one first.
 
+**Adding a number yourself.** The hub can fetch numbers from NoBroker and MagicBricks only. 99acres
+and Housing.com refuse the hub, and SquareYards has no connector, so there you open the listing in
+your own browser, read the number on the site and save it here (with a name, and owner, agent or
+builder, if you know them). The household's contact book keeps it like a revealed one, marked as
+added by hand, and new searches then leave the flat out. You can correct a number you typed
+yourself; nobody can type over one that was revealed or that somebody else added. Adding can be
+undone for 10 seconds.
+
 **Who answered?** After a call, the page asks whether the owner or a broker picked up. Votes
 from every household add up per number (no names kept; a number is stored as a hash in votes).
 A number seen on listings in three or more different societies or areas is marked **likely a
 broker**; a site that said "owner" while the votes say broker is flagged too. Only the
-household that revealed a number sees the number itself.
+household that revealed or added a number sees the number itself.
 
 **Lists.** Like, dislike, "we called this owner" and "viewed" are shared within the household,
 and every listing shows the household's likes, dislikes and who viewed it. New searches leave
@@ -355,21 +363,28 @@ a first mark; it becomes real on create, or merges into a household when the per
 `flat_mem_sites` (jar JSON, status, `plan`; made only by a finished sign-in whose login row still exists, then only UPDATEd, so a reveal or sign-in
 finishing after Disconnect or a household delete writes nothing), `flat_mem_logins`
 (10 min; the only record of a sign-in in progress), `flat_contacts`
-(phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`), `flat_votes`
+(phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`, `added` = typed in by a member), `flat_votes`
 (phone sha256, username), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_mem_kept` (per household: a
 listing snapshot taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`; a twin's
 mark keeps the whole flat with its offers under every twin's id, and the lists show a flat once). `flats/household.py`
 holds counts, hide rules, lists, contacts, votes and the in-memory 10 s undo (a snapshot of the rows a change touches,
 put back exactly; void once the user's household changed, and dropped when they accept an invite). `flats/mem_api.py` routes: `mem` (GET also lists the user's `invites`), `mem/invites` (POST invite, DELETE `/{id}` cancel,
 `/{id}/accept`, `/{id}/decline`), `DELETE mem/members/{username}`, `mem/sites[/{site}/login[/{id}]|/retry]`,
-`contacts`, `contacts/reveal`, `contacts/hide`, `votes`, `marks`, `viewed`, `called`, `lists`, `undo`. Reveal finds the
+`contacts`, `contacts/add`, `contacts/reveal`, `contacts/hide`, `votes`, `marks`, `viewed`, `called`, `lists`, `undo`. Reveal finds the
 listing in the user's jobs (offers included), `flat_listings`, their imports (no `site_ref`) or their household's `flat_mem_kept`. `GET search/{id}`
 annotates on every poll (`household`, `contact`, `hidden`), drops hidden flats unless `Query.show_hidden`, and reports
 `result.hidden_count` (how many the household rules hid). A search source's backoff resets only when at least one of
 its area fetches succeeded. Limits
-(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour, 300 mark/viewed/called
+(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour, 300 mark/viewed/called/added-contact
 writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each household keeps its newest 5000 rows in
 each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).
+**Numbers typed in by hand (task 162)**: `POST contacts/add` `{source, id, phone, name?, role? owner|agent|builder}` takes
+every source and contacts no site: the listing must pass `find_listing` (404), the phone must normalise to +91 and 10
+digits (400), the name is cut to 80 characters. It stores what a reveal stores (contact, `revealed` call record, kept
+listing) with `added` 1 and answers `{contact, undo_token}`; the undo takes the contact and its call record back
+together. 409 when the household already has a contact for the listing, unless this user typed that one in. A contact as
+shown carries `added` and `title` (society or area of the kept listing, else the stored `place`). Every listing and
+offer a page gets carries `contact_mode`: `reveal` for `connectors.REVEALS` (nobroker, magicbricks), else `manual`.
 **Type-ahead and the folded form**: `GET /api/flats/suggest?kind=area|place&q=&city=` (`flats/suggest.py`, any signed-in role, 40 per user per minute, then quietly `{items: []}`) asks Google Places Autocomplete (New) first (task 099; `POST places.googleapis.com/v1/places:autocomplete`, India only, areas limited to sublocality/neighborhood/locality, field mask text + placeId only) with the existing `google_routes_api_key` (needs Places API (New) enabled on that key's project; the key goes in the `X-Goog-Api-Key` header, never a URL), at most `flats_google_suggest_per_day` (default 100; 0 = Google off) Google requests per local calendar day, counted in `flat_google_usage` (see Google usage) over every user right before the request (cache hits do not count; the cap is logged once a day; no `sessionToken`). Each Google item is `{value, label, place_id}`; the office box should send that `place_id` back with the office (`Query.commute.offices[].place_id`) so the search asks Place Details for its position. When Google is off (empty key, cap reached, monthly limit, `flats_google_enabled` off) or fails, Photon answers instead (photon.komoot.io, OpenStreetMap, India only; Nominatim forbids type-ahead; items without `place_id`), keeping Indian localities for `area` and any place for `place` (office address). After a Photon failure (from the Mac Mini it times out on IPv4) Photon is skipped for 10 minutes, so each keystroke is not held up by its timeout. Answers are cached a day in memory; a failure of both is an empty list, uncached. Both get 4 s. Route and type-ahead requests are both billed Google calls, so their defaults are kept small; also set a per-day quota on the Routes API and Places API (New) in the Cloud Console (APIs & Services, Quotas) so a bug can never run up a bill. A failure logs only the exception type, never a body or header. Nominatim is never used for type-ahead, so keystrokes cannot get the geocoding IP banned. The page (stream-site, merged together with this route) has a `Suggest` box that suggests cities from `lib/flatPlaces.ts`, areas and office addresses from the hub, and stays a plain text box when nothing comes. The search form shows only rent/buy, city, areas (or offices and max travel time), BHK and price; everything else sits under "More filters" (a count shows what is set), and the import panel is folded behind a button (it opens by itself when the bookmarklet delivers a page). The radius applies to an areas search only (a commute search keeps the 3 km default around each locality); "Max difference" lives under More filters.
 **Browser setup (optional)**: `requirements-browser.txt` + `scripts/install_browser.sh` (pip install, `camoufox fetch`, a blank-page launch test; it says OK or why not, and the backend never installs anything itself). Camoufox needs macOS 13.5+ (Playwright's node), so the Catalina Mac Mini uses `scripts/install_browser.sh nodriver` (`requirements-nodriver.txt`; exits 1 unless Chrome is at `/Applications/Google Chrome.app` or `google-chrome` is on PATH, Catalina's newest being 128; then a headless blank-page test). `browser.status()` -> `{mode, installed}` (`installed` None while off; for nodriver it also needs `browser.chrome_found()`) rides on `GET /api/flats/admin/health` as `browser`; `GET /api/flats/options` lists `browser: ["acres99", "housing"]` only while `flats_browser` is set and installed (`browser.usable()`), and the page then offers those two as extra Sites checkboxes for the admin, off by default.
 `scripts/browser_probe.py <url> [--out DIR]` (venv python) opens one page with the hub's nodriver launch twice, headless then with a window, waits 8 s after load, and saves per run `summary.json` (final URL, title, document status, HTML length, first 300 characters of text, challenge check `browser._wall`, every XHR/fetch with status and size, `XHR_KEYS` matches starred), `page.html` and `screenshot.png`; it never reads cookies and always exits 0.

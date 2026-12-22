@@ -12,10 +12,10 @@ import time
 
 from core import db
 from flats import mem
-from flats.connectors import ten_digits
+from flats.connectors import REVEALS, ten_digits
 
 UNDO_SECONDS = 10
-_undo: dict[str, dict] = {}  # token -> {user, mid, until, table, where, params, rows}; in memory, 10 s
+_undo: dict[str, dict] = {}  # token -> {user, mid, until, parts: [(table, where, params, rows)]}; in memory, 10 s
 clock = time.monotonic
 LIKELY_BROKER_PLACES = 3
 ROWS_PER_MEM = 5000  # newest rows kept per household in each of flat_mem_marks, flat_mem_called, flat_mem_kept
@@ -65,15 +65,16 @@ def kept(mid: int, source: str, lid: str) -> dict | None:
 
 # --- undo --------------------------------------------------------------------------------------
 
-def _snapshot(user: str, mid: int, table: str, where: str, params: tuple) -> str:
-    """Remember the rows `where` selects now; undo puts exactly these back."""
-    rows = [dict(r) for r in mem.c().execute(f"SELECT * FROM {table} WHERE {where}", params).fetchall()]
+def _snapshot(user: str, mid: int, table: str, where: str, params: tuple, *more: tuple) -> str:
+    """Remember the rows `where` selects now (and those of any further (table, where, params)); undo puts exactly
+    these back."""
+    parts = [(tb, wh, ps, [dict(r) for r in mem.c().execute(f"SELECT * FROM {tb} WHERE {wh}", ps).fetchall()])
+             for tb, wh, ps in ((table, where, params), *more)]
     now = clock()
     for t in [t for t, u in _undo.items() if u["until"] < now]:
         del _undo[t]
     token = secrets.token_urlsafe(12)
-    _undo[token] = {"user": user, "mid": mid, "until": now + UNDO_SECONDS, "table": table, "where": where, "params": params,
-                    "rows": rows}
+    _undo[token] = {"user": user, "mid": mid, "until": now + UNDO_SECONDS, "parts": parts}
     return token
 
 
@@ -86,10 +87,11 @@ def undo(user: str, token) -> bool:
     if not m or m["id"] != u["mid"]:  # the household was deleted, merged away or left meanwhile
         return False
     with db.transaction() as t:
-        t.execute(f"DELETE FROM {u['table']} WHERE {u['where']}", u["params"])
-        for r in u["rows"]:
-            t.execute(f"INSERT INTO {u['table']} ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})",
-                      tuple(r.values()))
+        for table, where, params, rows in u["parts"]:
+            t.execute(f"DELETE FROM {table} WHERE {where}", params)
+            for r in rows:
+                t.execute(f"INSERT INTO {table} ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})",
+                          tuple(r.values()))
     return True
 
 
@@ -205,10 +207,14 @@ def lists(user: str, kind: str) -> list[dict]:
 
 
 def public(l: dict) -> dict:
-    """A listing as a page may see it: never the site's own ids."""
-    l = {k: v for k, v in l.items() if k != "site_ref"}
+    """A listing as a page may see it: never the site's own ids; contact_mode says whether the hub can fetch the
+    number (reveal) or the person reads it on the site and types it in (manual)."""
+    def one(d: dict) -> dict:
+        return {**{k: v for k, v in d.items() if k != "site_ref"},
+                "contact_mode": "reveal" if d.get("source") in REVEALS else "manual"}
+    l = one(l)
     if isinstance(l.get("offers"), list):
-        l["offers"] = [{k: v for k, v in o.items() if k != "site_ref"} for o in l["offers"] if isinstance(o, dict)]
+        l["offers"] = [one(o) for o in l["offers"] if isinstance(o, dict)]
     return l
 
 
@@ -220,11 +226,27 @@ def contact_get(mid: int, source: str, lid: str) -> dict | None:
     return dict(row) if row else None
 
 
-def contact_put(mid: int, source: str, lid: str, ct: dict, place: str | None, user: str) -> None:
-    mem.c().execute("INSERT OR REPLACE INTO flat_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+def place_of(l: dict) -> str | None:
+    return l.get("society_name") or l.get("area") or l.get("locality")
+
+
+def contact_put(mid: int, source: str, lid: str, ct: dict, place: str | None, user: str, added: bool = False) -> None:
+    mem.c().execute("INSERT OR REPLACE INTO flat_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
                     (mid, source, lid, ct.get("name"), norm_phone(ct["phone"]), phone_hash(ct["phone"]),
                      ct.get("said_role"), int(bool(ct.get("virtual"))), (place or "").strip().lower() or None,
-                     user, time.time()))
+                     user, time.time(), int(added)))
+
+
+def add_contact(user: str, mid: int, listing: dict, source: str, lid: str, ct: dict) -> str:
+    """A number a member read on the site and typed in, kept as a reveal is. Undo takes back the contact and its
+    "revealed" call record together, so the flat is not left hidden with no number."""
+    where, params = "mem_id=? AND source=? AND listing_id=?", (mid, source, lid)
+    token = _snapshot(user, mid, "flat_contacts", where, params,
+                      ("flat_mem_called", where + " AND how='revealed'", params))
+    contact_put(mid, source, lid, ct, place_of(listing), user, added=True)
+    record_called(mid, source, lid, "revealed", user)
+    keep(mid, listing)
+    return token
 
 
 def hide_contact(user: str, mid: int, source: str, lid: str, hide: bool = True) -> str:
@@ -254,7 +276,9 @@ def shown(row: dict, user: str) -> dict:
     t = tally(row["phone_hash"])
     mine = mem.c().execute("SELECT verdict FROM flat_votes WHERE phone_hash=? AND username=?",
                            (row["phone_hash"], user)).fetchone()
-    return {"source": row["source"], "listing_id": row["listing_id"], "name": row["name"], "phone": row["phone"],
+    title = place_of(kept(row["mem_id"], row["source"], row["listing_id"]) or {}) or row["place"]
+    return {"source": row["source"], "listing_id": row["listing_id"], "title": title, "added": bool(row["added"]),
+            "name": row["name"], "phone": row["phone"],
             "said_role": row["said_role"], "virtual": bool(row["virtual"]), "revealed_by": row["revealed_by"],
             "revealed_at": row["revealed_at"], "hidden": bool(row["hidden"]), "votes": t,
             "my_vote": mine["verdict"] if mine else None, "likely_broker": likely_broker(row["phone_hash"]),
@@ -279,7 +303,7 @@ def book(user: str, mid: int, show_hidden: bool = False) -> dict:
 
 
 def vote(user: str, mid: int, phone, verdict: str) -> dict:
-    """One vote per person per number (a new one replaces theirs); only on a number their household revealed."""
+    """One vote per person per number (a new one replaces theirs); only on a number in their household's book."""
     h = phone_hash(phone)
     if not mem.c().execute("SELECT 1 FROM flat_contacts WHERE mem_id=? AND phone_hash=?", (mid, h)).fetchone():
         raise mem.MemError("Your household has not seen this number", 404)

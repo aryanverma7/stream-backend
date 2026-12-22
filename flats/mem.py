@@ -54,8 +54,12 @@ class MemError(Exception):
 
 
 def c():
-    conn = db.get()
+    if _DDL in db._ensured:
+        return db.get()
     db.ensure(_DDL)
+    conn = db.get()
+    if "added" not in {r["name"] for r in conn.execute("PRAGMA table_info(flat_contacts)")}:
+        db.ensure("ALTER TABLE flat_contacts ADD COLUMN added INTEGER DEFAULT 0;")  # 1 = typed in by a member
     return conn
 
 

@@ -6,6 +6,7 @@ reset on success); once that passes the next real use tries once more, and the o
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections import deque
@@ -25,7 +26,8 @@ LOGINS_PER_HOUR = 5        # per household
 LOGINS_PER_USER = 5        # per person (admin exempt): a deleted and remade household starts no fresh count
 LOGINS_PER_PHONE = 3       # per number, across everyone: each start may text that phone an OTP
 _reveals: dict[str, deque] = {}  # username -> reveal times (in memory)
-WRITES_PER_HOUR = 300     # mark/viewed/called writes per person (admin exempt)
+NAME_MAX = 80             # characters of a typed-in contact name
+WRITES_PER_HOUR = 300     # mark/viewed/called/added-contact writes per person (admin exempt)
 _writes: dict[str, deque] = {}  # username -> mark/viewed/called times (in memory)
 _logins: dict[tuple, deque] = {}  # ("mem", id) | ("user", name) | ("phone", number) -> login start times
 _revealing: set[int] = set()     # mems with a reveal in flight: one at a time each
@@ -409,13 +411,39 @@ async def reveal(request, user):
         if not mem.update_site(mid, source, jar=jar, status="connected", detail=None):
             return _err(f"{source} was disconnected meanwhile; nothing was saved", 409)
         blocks.ok(_key(mid, source))
-        hh.contact_put(mid, source, lid, ct, found.get("society_name") or found.get("area") or found.get("locality"),
-                       user)
+        hh.contact_put(mid, source, lid, ct, hh.place_of(found), user)
         hh.record_called(mid, source, lid, "revealed", user)
         hh.keep(mid, found)
         return web.json_response({"contact": hh.shown(hh.contact_get(mid, source, lid), user)})
     finally:
         _revealing.discard(mid)
+
+
+@handles
+async def add_contact(request, user):
+    """A number the person read on the site in their own browser: stored like a reveal, no site is contacted."""
+    b = await _body(request)
+    source, lid = _ids(b)
+    raw, name, role = b.get("phone"), b.get("name"), b.get("role")
+    phone = hh.norm_phone(raw) if isinstance(raw, str) else ""
+    if not re.fullmatch(r"\+91[0-9]{10}", phone):
+        return _err("Give a 10-digit phone number", 400)
+    if name is not None and not isinstance(name, str):
+        return _err("name must be text", 400)
+    if role not in (None, "owner", "agent", "builder"):
+        return _err("role is owner, agent or builder", 400)
+    mid = _need_mem(user)
+    found = find_listing(user, mid, source, lid)
+    if found is None:
+        return _err("Search for this flat again first", 404)
+    row = hh.contact_get(mid, source, lid)
+    if row and not (row["added"] and row["revealed_by"] == user):
+        return _err("Your household already has a number for this flat", 409)
+    if r := _write_limited(request, user):
+        return r
+    token = hh.add_contact(user, mid, found, source, lid, {
+        "name": (name or "").strip()[:NAME_MAX].strip() or None, "phone": phone, "said_role": role})
+    return web.json_response({"contact": hh.shown(hh.contact_get(mid, source, lid), user), "undo_token": token})
 
 
 @handles
@@ -521,6 +549,7 @@ def register_routes(app: web.Application) -> None:
     r.add_post("/api/flats/mem/sites/{site}/retry", retry)
     r.add_delete("/api/flats/mem/sites/{site}", disconnect)
     r.add_post("/api/flats/contacts/reveal", reveal)
+    r.add_post("/api/flats/contacts/add", add_contact)
     r.add_post("/api/flats/contacts/hide", hide_contact)
     r.add_get("/api/flats/contacts", contacts)
     r.add_post("/api/flats/votes", votes)

@@ -162,3 +162,4 @@ def get(site: str):
 
 
 SITES = ("nobroker", "magicbricks", "acres99", "housing")
+REVEALS = ("nobroker", "magicbricks")  # the hub can fetch a contact here; elsewhere the person types it in
