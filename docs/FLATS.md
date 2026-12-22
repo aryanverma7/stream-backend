@@ -146,12 +146,15 @@ A **household** is one flat hunt shared by a few people (you and a roommate, say
 one and becomes its owner; the owner invites people by GitHub username (an invite holds a place
 until it is accepted, declined or cancelled), and removes them (anyone may also leave). The
 invited person sees the invite on the Flats page and joins only by accepting it; their own likes
-and views join the household then, not before. **Every member uses the owner's site sign-ins and
-paid plans** to see owner contacts. A person is in at most one household.
+and views join the household then, not before. **Each member signs in to the sites with their own
+account**; the contacts anyone reveals are shared in the household. A person is in at most one household.
 
-**Connecting a site** (owner only, Flats page > Household > Sites): type the phone number of
-your NoBroker or MagicBricks account. The site sends you a code by SMS; type it into the page.
-MagicBricks first shows a picture with characters (a captcha): the hub shows you the picture and
+**Connecting a site** (each person for themselves, Flats page > Household > Sites): type the phone number of
+your NoBroker or MagicBricks account, once. The site sends you a code by SMS; type it into the page.
+The hub remembers the number (pages only ever show its last 4 digits) and no password. When the site
+has ended your session, revealing a contact sends a new code to that number by itself: type the code
+and the same contact opens. **Disconnect** deletes the session and the number. Leaving or deleting a
+household keeps your own sign-ins; nobody else can use or see them. MagicBricks first shows a picture with characters (a captcha): the hub shows you the picture and
 you type what it says. The hub never reads, solves or skips a captcha or a code for you, and
 never fakes the browser checks these sites run. 99acres and Housing.com have no sign-in
 connector.
@@ -362,13 +365,13 @@ keeps the whole cookie jar (`{"cookies": [[name, value, domain, path]], "phone"}
 403/406/429, a challenge page or an unreadable reply; errors carry a status and a path only. Parsers keep reveal ids in
 `Listing.site_ref` (stripped by `household.public` before any page sees a listing; imports never keep one, so only
 the hub's own scrape steers a reveal). `flats/blocks.py`: refusal backoff
-per key (`source:<name>` for search sources, `mem:<id>:<site>` for sign-ins), 30 min doubling to 24 h (6 h to 48 h for a browser source), `ok()` resets,
-`clear_wait()` is the owner's retry. `flats/mem.py`: tables `flat_mems` (id AUTOINCREMENT, never reused; `personal=1` = an invisible mem of one made on
+per key (`source:<name>` for search sources, `login:<username>:<site>` for a person's sign-ins and reveals), 30 min doubling to 24 h (6 h to 48 h for a browser source), `ok()` resets,
+`clear_wait()` is the person's retry. `flats/mem.py`: tables `flat_mems` (id AUTOINCREMENT, never reused; `personal=1` = an invisible mem of one made on
 a first mark; it becomes real on create, or merges into a household when the person accepts its invite),
 `flat_mem_members` (username PRIMARY KEY), `flat_mem_invites` (pending; counted against the size limit),
-`flat_mem_sites` (jar JSON, status, `plan`; made only by a finished sign-in whose login row still exists, then only UPDATEd, so a reveal or sign-in
-finishing after Disconnect or a household delete writes nothing), `flat_mem_logins`
-(10 min; the only record of a sign-in in progress), `flat_contacts`
+`flat_mem_sites` (task 166: one row per (username, site), jar JSON, status, `phone` in full, `plan`; older per-household rows went to the household's owner; made only by a finished sign-in whose login row still exists, then only UPDATEd, so a reveal or sign-in
+finishing after Disconnect writes nothing; leaving or deleting a household leaves it alone), `flat_mem_logins`
+(per username, 10 min; the only record of a sign-in in progress), `flat_contacts`
 (phone as +91XXXXXXXXXX plus its sha256, `place` = society or area for the broker check, `hidden`, `added` = typed in by a member), `flat_votes`
 (phone sha256, username, `only_mem` = 0 when the vote counts for everyone, else the one household it counts in), `flat_mem_marks`, `flat_mem_called` (`revealed`|`called`), `flat_mem_kept` (per household: a
 listing snapshot taken on a mark or reveal, for the lists, since non-admin searches write no `flat_listings`; a twin's
@@ -381,9 +384,19 @@ listing in the user's jobs (offers included), `flat_listings`, their imports (no
 annotates on every poll (`household`, `contact`, `hidden`), drops hidden flats unless `Query.show_hidden`, and reports
 `result.hidden_count` (how many the household rules hid). A search source's backoff resets only when at least one of
 its area fetches succeeded. Limits
-(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per household per hour, 300 mark/viewed/called/added-contact
+(in memory): 10 reveals per user per hour (admin exempt), 5 login starts per user and 3 per phone number per hour, 300 mark/viewed/called/added-contact
 writes per user per hour (admin exempt, 429 with `retry_after`). Stored: each household keeps its newest 5000 rows in
 each of `flat_mem_marks`, `flat_mem_called` and `flat_mem_kept` (`household.ROWS_PER_MEM`; the oldest go on insert).
+**One sign-in per person per site (task 166)**: the `mem/sites` routes need no household and act on the caller's own rows
+only; `GET` shows `phone_last4`. `POST mem/sites/{site}/login` with no `phone` uses the remembered one. `DELETE mem/sites`
+deletes every session and phone the caller has. `contacts/reveal` uses the caller's session. When it has ended
+(`RevealError` `signed_out` or `needs_otp`, a 401 (`connectors.SignedOut`), or a row already signed out) the jar is
+dropped and the hub starts a sign-in with the remembered phone: 409 `{kind: "needs_otp", site, login_id, ask,
+captcha_image, message, phone_last4, error}` (`ask` is `otp`, or `captcha` first on MagicBricks, which sends no code
+before it). At most one such start per number per 60 s, inside the login caps: else 429 with `retry_after`. Answers go
+to `POST mem/sites/{site}/login/{login_id}` as in any sign-in; the login state carries the listing (`_reveal`), so the
+one that signs in goes on with the reveal and answers `{ask: null, contact}`, or `{ask: null, reveal_error: {error,
+kind?, retry_after?}}` when the sign-in worked and the reveal did not. That reveal never starts another sign-in.
 **Numbers typed in by hand (task 162)**: `POST contacts/add` `{source, id, phone, name?, role? owner|agent|builder}` takes
 every source and contacts no site: the listing must pass `find_listing` (404), the phone must normalise to +91 and 10
 digits (400), the name is cut to 80 characters. It stores what a reveal stores (contact, `revealed` call record, kept

@@ -192,7 +192,7 @@ async def join(client, owner, who):
 async def test_mem_create_invite_accept_roles_and_limits(client, monkeypatch):
     r = await client.post("/api/flats/mem", json={"name": "Flat hunt"}, headers=H("aryan"))
     body = await r.json()
-    assert r.status == 201 and body["mem"]["owner"] == "aryan" and "owner's site sign-ins" in body["mem"]["notice"]
+    assert r.status == 201 and body["mem"]["owner"] == "aryan" and "their own account" in body["mem"]["notice"]
     assert (await client.post("/api/flats/mem", json={"name": "Two"}, headers=H("aryan"))).status == 409
     r, body = await invite(client, "aryan", "Roomie")
     assert r.status == 201 and [i["username"] for i in body["mem"]["invites"]] == ["roomie"]
@@ -210,8 +210,6 @@ async def test_mem_create_invite_accept_roles_and_limits(client, monkeypatch):
     # a contributor cannot manage
     assert (await invite(client, "roomie", "x"))[0].status == 403
     assert (await client.delete("/api/flats/mem", headers=H("roomie"))).status == 403
-    assert (await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
-                              headers=H("roomie"))).status == 403
     assert (await invite(client, "aryan", "bad name!"))[0].status == 400
     monkeypatch.setitem(config._data, "flats_mem_max_members", 99)  # clamped to the hard ceiling of 6
     assert mem.max_members() == 6
@@ -247,13 +245,21 @@ async def test_decline_and_a_member_elsewhere_cannot_accept(client):
 
 
 @pytest.mark.asyncio
-async def test_delete_mem_removes_jars(client):
-    await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
-    mid = mem.real_mem("aryan")["id"]
-    seed_site(mid, "nobroker", jar={"cookies": [["s", SECRET, "nobroker.in", "/"]]}, status="connected")
+async def test_sign_ins_outlive_the_household_until_the_person_deletes_them(client):
+    connected("aryan", "nobroker", "roomie")
+    sign_in("roomie", phone="9000000001")
+    sign_in("roomie", "magicbricks", phone="9000000001")
+    await client.delete("/api/flats/mem/members/roomie", headers=H("roomie"))  # leaves
+    assert mem.jar("roomie", "nobroker") and mem.site_row("roomie", "nobroker")["phone"] == "9000000001"
     await invite(client, "aryan", "roomie")
     assert (await client.delete("/api/flats/mem", headers=H("aryan"))).status == 200
-    assert db.get().execute("SELECT count(*) FROM flat_mem_sites").fetchone()[0] == 0
+    assert mem.jar("aryan", "nobroker") and mem.jar("roomie", "nobroker")
+    # deleting the person's data takes every site's session and phone, a sign-in in progress too; nobody else's
+    mem.login_put("L1", "roomie", "nobroker", {"jar": {}, "_phone": "9000000001"})
+    assert (await client.delete("/api/flats/mem/sites", headers=H("roomie"))).status == 200
+    left = db.get().execute("SELECT username FROM flat_mem_sites").fetchall()
+    assert [r["username"] for r in left] == ["aryan"]
+    assert db.get().execute("SELECT count(*) FROM flat_mem_logins").fetchone()[0] == 0
     assert mem.membership("aryan") is None and mem.invites_for("roomie") == []
 
 
@@ -285,11 +291,10 @@ async def test_login_flow_over_the_api_never_shows_the_jar(client, caplog):
         step = await r.json()
         seen.append(json.dumps(step))
         assert r.status == 200 and step["ask"] == "otp" and "state" not in step
-        mid = mem.real_mem("aryan")["id"]
         # the session cookie the site would have set (aioresponses does not fill jars)
-        st = mem.login_get(step["login_id"], mid, "nobroker")
+        st = mem.login_get(step["login_id"], "aryan", "nobroker")
         st["jar"]["cookies"] = [["nbsession", SECRET, "nobroker.in", "/"]]
-        mem.login_put(step["login_id"], mid, "nobroker", st)
+        mem.login_put(step["login_id"], "aryan", "nobroker", st)
         m.post(f"{NB}/api/v3/account/otp/validate", payload={"data": {"statusCode": 10003}})
         m.get(f"{NB}/api/v3/user/info", payload={"data": {"isLoggedIn": True, "isActivePlan": True}})
         r = await client.post(f"/api/flats/mem/sites/nobroker/login/{step['login_id']}", json={"answer": "1234"},
@@ -302,8 +307,9 @@ async def test_login_flow_over_the_api_never_shows_the_jar(client, caplog):
     assert nb == {"site": "nobroker", "status": "connected", "detail": None, "phone_last4": "3210",
                   "plan": "active plan", "retry_after": None}
     seen.append(await (await client.get("/api/flats/mem", headers=H("aryan"))).text())
-    assert SECRET in mem.site_row(mid, "nobroker")["jar"]
-    assert not any(SECRET in s for s in seen) and SECRET not in caplog.text
+    row = mem.site_row("aryan", "nobroker")
+    assert SECRET in row["jar"] and row["phone"] == "9876543210"
+    assert not any(s in t for s in (SECRET, "9876543210") for t in (*seen, caplog.text))
     assert (await client.post(f"/api/flats/mem/sites/nobroker/login/{step['login_id']}", json={"answer": "1"},
                               headers=H("aryan"))).status == 404  # a finished login is gone
 
@@ -328,7 +334,7 @@ async def test_login_refusal_pauses_the_site_and_owner_retry_clears_it(client):
 
 
 @pytest.mark.asyncio
-async def test_five_login_starts_per_mem_per_hour(client, monkeypatch):
+async def test_five_login_starts_per_person_per_hour(client, monkeypatch):
     await client.post("/api/flats/mem", json={"name": "Hunt"}, headers=H("aryan"))
 
     async def start_login(phone):
@@ -394,7 +400,7 @@ async def test_rate_limit_memory_forgets_people_after_an_hour(client, monkeypatc
     mem_api._reveals.update({f"visitor{i}": deque([1000.0]) for i in range(50)})
     mem_api._logins.update({("phone", str(i)): deque([1000.0]) for i in range(50)})
     t[0] += 3600
-    mid = connected()
+    connected()
     job_with("aryan", L(site_ref={"propertyId": "p1"}))
     monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789",
                                                                   "said_role": "owner"}))
@@ -405,12 +411,12 @@ async def test_rate_limit_memory_forgets_people_after_an_hour(client, monkeypatc
     monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(
         start_login=lambda phone: asyncio.sleep(0, connectors.step("otp", "code", {}))))
     await client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"}, headers=H("aryan"))
-    assert set(mem_api._logins) == {("user", "bob"), ("mem", mid), ("phone", "9876543210")}
+    assert set(mem_api._logins) == {("user", "bob"), ("user", "aryan"), ("phone", "9876543210")}
 
 
 @pytest.mark.asyncio
 async def test_two_posts_of_one_code_submit_it_once(client, monkeypatch):
-    mid = connected()
+    connected()
     gate, calls = asyncio.Event(), []
 
     async def continue_login(state, answer):
@@ -418,7 +424,7 @@ async def test_two_posts_of_one_code_submit_it_once(client, monkeypatch):
         await gate.wait()
         return connectors.step("otp", "wrong code, try again", {"jar": {}})
     monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(continue_login=continue_login))
-    mem.login_put("L1", mid, "nobroker", {"jar": {}, "_last4": "3210"})
+    mem.login_put("L1", "aryan", "nobroker", {"jar": {}, "_phone": "9876543210"})
     url = "/api/flats/mem/sites/nobroker/login/L1"
     first = asyncio.create_task(client.post(url, json={"answer": "1234"}, headers=H("aryan")))
     while not calls:
@@ -430,22 +436,22 @@ async def test_two_posts_of_one_code_submit_it_once(client, monkeypatch):
     assert r.status == 409 and (await r.json())["error"] == "Already checking this code"
     gate.set()
     assert (await first).status == 200 and calls == ["1234"]
-    assert "_busy" not in mem.login_get("L1", mid, "nobroker")  # the next code may be sent
+    assert "_busy" not in mem.login_get("L1", "aryan", "nobroker")  # the next code may be sent
 
     async def unreachable(state, answer):
         raise aiohttp.ClientError()
     monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(continue_login=unreachable))
     assert (await client.post(url, json={"answer": "1"}, headers=H("aryan"))).status == 502
-    assert "_busy" not in mem.login_get("L1", mid, "nobroker")  # a failed try leaves it ready for another
+    assert "_busy" not in mem.login_get("L1", "aryan", "nobroker")  # a failed try leaves it ready for another
     assert (await client.post(url, json={"answer": ""}, headers=H("aryan"))).status == 400
-    assert "_busy" not in mem.login_get("L1", mid, "nobroker")
+    assert "_busy" not in mem.login_get("L1", "aryan", "nobroker")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fail", ["client_error", "timeout", "wrong_code", "abandoned"])
 async def test_a_failed_sign_in_leaves_a_working_connection_alone(client, monkeypatch, fail):
-    mid = connected()
-    before = mem.site_row(mid, "nobroker")
+    connected()
+    before =mem.site_row("aryan","nobroker")
 
     async def start_login(phone):
         if fail == "client_error":
@@ -455,7 +461,7 @@ async def test_a_failed_sign_in_leaves_a_working_connection_alone(client, monkey
         return connectors.step("otp", "code", {"jar": {"phone": phone}})
 
     async def continue_login(state, answer):
-        assert "_last4" not in state  # hub bookkeeping never reaches the connector
+        assert not {"_phone", "_reveal"} & set(state)  # hub bookkeeping never reaches the connector
         raise LoginError("Wrong code")
     monkeypatch.setattr(connectors, "get", lambda site: SimpleNamespace(start_login=start_login,
                                                                         continue_login=continue_login))
@@ -469,10 +475,10 @@ async def test_a_failed_sign_in_leaves_a_working_connection_alone(client, monkey
                                   headers=H("aryan"))
             assert r.status == 400
         else:  # the person never types the code: the login row expires on its own
-            assert mem.login_get(lid, mid, "nobroker", now=time.time() + mem.LOGIN_SECONDS + 1) is None
-    after = mem.site_row(mid, "nobroker")
-    assert {k: after[k] for k in ("status", "jar", "phone_last4")} == \
-        {k: before[k] for k in ("status", "jar", "phone_last4")} and after["status"] == "connected"
+            assert mem.login_get(lid, "aryan", "nobroker", now=time.time() + mem.LOGIN_SECONDS + 1) is None
+    after = mem.site_row("aryan","nobroker")
+    assert {k: after[k] for k in ("status", "jar", "phone")} == \
+        {k: before[k] for k in ("status", "jar", "phone")} and after["status"] == "connected"
     job_with("aryan", L(site_ref={"propertyId": "p1"}))
     monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789"}))
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
@@ -526,18 +532,18 @@ class FakeSite:
         return self.result
 
 
-def seed_site(mid, site, **fields):
+def sign_in(user, site="nobroker", phone="9876543210", secret=SECRET):
     """A site row as a finished sign-in leaves it (finish_login is the only thing that makes one)."""
-    mem.login_put("seed", mid, site, {})
-    assert mem.finish_login("seed", mid, site, **fields)
+    mem.login_put("seed", user, site, {})
+    assert mem.finish_login("seed", user, site, status="connected", phone=phone,
+                            jar={"cookies": [["s", secret, "nobroker.in", "/"]], "phone": phone})
 
 
 def connected(owner="aryan", site="nobroker", *members):
     mid = mem.real_mem(owner)["id"] if mem.real_mem(owner) else mem.create(owner, "Hunt")
     for u in members:
         mem.accept(u, mem.invite(owner, u))
-    seed_site(mid, site, jar={"cookies": [["s", SECRET, "nobroker.in", "/"]], "phone": "9876543210"},
-              status="connected")
+    sign_in(owner, site)
     return mid
 
 
@@ -566,7 +572,7 @@ async def test_reveal_once_per_mem_and_one_at_a_time(client, monkeypatch):
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("roomie"))
     assert r.status == 200 and fake.calls == 1
     assert not hh._undo  # a reveal leaves no undo
-    assert json.loads(mem.site_row(mid, "nobroker")["jar"])["cookies"][0][1] == "fresh"  # refreshed cookies kept
+    assert json.loads(mem.site_row("aryan","nobroker")["jar"])["cookies"][0][1] == "fresh"  # refreshed cookies kept
     book = await (await client.get("/api/flats/contacts", headers=H("roomie"))).json()
     assert [c["listing_id"] for c in book["contacts"]] == ["p1"]
     assert book["pending_votes"] == []  # roomie did not reveal it
@@ -579,7 +585,7 @@ async def test_reveal_once_per_mem_and_one_at_a_time(client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_reveal_errors_and_refusal(client, monkeypatch):
-    mid = connected()
+    connected()
     job_with("aryan", L(site_ref={"propertyId": "p1"}))
     monkeypatch.setattr(connectors, "get", lambda site: FakeSite(RevealError("paywall", "Buy a plan")))
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
@@ -587,27 +593,27 @@ async def test_reveal_errors_and_refusal(client, monkeypatch):
     monkeypatch.setattr(connectors, "get", lambda site: FakeSite(Refused("403 from /api/v3/activity/contact/p1")))
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
     assert r.status == 409 and (await r.json())["retry_after"] > 0
-    assert mem.site_row(mid, "nobroker")["status"] == "blocked"
+    assert mem.site_row("aryan","nobroker")["status"] == "blocked"
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
     assert r.status == 429  # paused until retry_after
-    blocks.clear_wait(f"mem:{mid}:nobroker")
+    blocks.clear_wait("login:aryan:nobroker")
     monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789",
                                                                   "said_role": "owner"}))
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("aryan"))
-    assert r.status == 200 and mem.site_row(mid, "nobroker")["status"] == "connected"
-    assert blocks.wait(f"mem:{mid}:nobroker") is None  # success resets the doubling
+    assert r.status == 200 and mem.site_row("aryan","nobroker")["status"] == "connected"
+    assert blocks.wait("login:aryan:nobroker") is None  # success resets the doubling
 
 
 @pytest.mark.asyncio
 async def test_a_magicbricks_flat_without_its_site_ids_is_never_sent_to_the_site(client, monkeypatch):
-    mid = connected("aryan", "magicbricks")
+    connected("aryan", "magicbricks")
     job_with("aryan", L("magicbricks", "m1", site_ref={"encId": "E"}))  # an import or old row: no oid
     fake = FakeSite({"name": "Seema", "phone": "9123456789", "said_role": "owner"})
     monkeypatch.setattr(connectors, "get", lambda site: fake)
     r = await client.post("/api/flats/contacts/reveal", json={"source": "magicbricks", "id": "m1"}, headers=H("aryan"))
     assert r.status == 409 and (await r.json())["error"] == "Search for this flat again"
-    assert fake.calls == 0 and blocks.wait(f"mem:{mid}:magicbricks") is None
-    assert mem.site_row(mid, "magicbricks")["status"] == "connected"
+    assert fake.calls == 0 and blocks.wait("login:aryan:magicbricks") is None
+    assert mem.site_row("aryan","magicbricks")["status"] == "connected"
 
 
 @pytest.mark.asyncio
@@ -624,11 +630,186 @@ async def test_marks_viewed_called_refuse_unknown_sources_and_huge_ids(client, b
 async def test_ten_reveals_an_hour_admin_exempt(client, monkeypatch):
     connected("boss")
     mem.accept("roomie", mem.invite("boss", "roomie"))
+    sign_in("roomie")
     job_with("roomie", *[L(id=f"p{i}", site_ref={"propertyId": f"p{i}"}) for i in range(11)])
     monkeypatch.setattr(connectors, "get", lambda site: FakeSite({"name": None, "phone": "9123456789"}))
     codes = [(await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": f"p{i}"},
                                 headers=H("roomie"))).status for i in range(11)]
     assert codes == [200] * 10 + [429]
+
+
+# --- one sign-in per person (task 166) ---------------------------------------------------------
+
+class OtpSite:
+    """A connector whose session "old" has ended; the code 1234 gives the session "new"."""
+
+    def __init__(self, ended=RevealError("signed_out", "Signed out")):
+        self.otps, self.jars, self.ended = [], [], ended
+
+    async def start_login(self, phone):
+        self.otps.append(phone)
+        return connectors.step("otp", "Code sent", {"jar": {"phone": phone}})
+
+    async def continue_login(self, state, answer):
+        if answer != "1234":
+            return connectors.step("otp", "Wrong code", {"jar": state["jar"]})
+        return connectors.step(None, "Signed in", {"jar": {**state["jar"], "cookies": [["s", "new", "x", "/"]]}})
+
+    async def check(self, jar):
+        return {"plan": None}
+
+    async def reveal(self, jar, listing):
+        self.jars.append(jar["cookies"][0][1])
+        if self.jars[-1] != "new":
+            raise self.ended
+        return {"name": "Ravi", "phone": "9123456789", "said_role": "owner"}
+
+
+def ask(client, who, lid="p1"):
+    return client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": lid}, headers=H(who))
+
+
+def answer(client, who, login_id, code="1234"):
+    return client.post(f"/api/flats/mem/sites/nobroker/login/{login_id}", json={"answer": code}, headers=H(who))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ended", [RevealError("signed_out", "Signed out"), RevealError("needs_otp", "Verify"),
+                                   connectors.SignedOut("401 from /x")])
+async def test_an_ended_session_asks_for_one_otp_and_the_code_finishes_the_reveal(client, monkeypatch, caplog, ended):
+    caplog.set_level(logging.DEBUG)
+    mid = connected("boss", "nobroker", "roomie")
+    sign_in("roomie", phone="9000000001", secret="old")
+    job_with("roomie", L(site_ref={"propertyId": "p1"}))
+    site = OtpSite(ended)
+    monkeypatch.setattr(connectors, "get", lambda _: site)
+    r = await ask(client, "roomie")
+    first = await r.text()
+    body = json.loads(first)
+    assert r.status == 409 and body["kind"] == "needs_otp" and body["ask"] == "otp" and body["phone_last4"] == "0001"
+    assert site.otps == ["9000000001"] and mem.jar("roomie", "nobroker") is None
+    assert blocks.wait("login:roomie:nobroker") is None  # an ended session is not a refusal
+    r = await ask(client, "roomie")  # again at once: no second text message
+    assert r.status == 429 and 0 < (await r.json())["retry_after"] <= 60 and len(site.otps) == 1
+    # nobody else can answer it
+    assert (await answer(client, "boss", body["login_id"])).status == 404
+    r = await answer(client, "roomie", body["login_id"], "0000")
+    assert r.status == 200 and (await r.json())["ask"] == "otp"
+    r = await answer(client, "roomie", body["login_id"])
+    last = await r.text()
+    assert r.status == 200 and json.loads(last)["contact"]["phone"] == "+919123456789"
+    assert hh.contact_get(mid, "nobroker", "p1")["revealed_by"] == "roomie" and site.jars == ["old", "new"]
+    assert len(mem_api._reveals["roomie"]) == 1  # one contact, counted once
+    assert (await ask(client, "boss")).status == 200 and len(site.jars) == 2  # shared, no second unlock
+    assert not any("9000000001" in t for t in (first, last, caplog.text))
+
+
+@pytest.mark.asyncio
+async def test_the_reveal_after_the_code_never_asks_for_another(client, monkeypatch):
+    connected()
+    job_with("aryan", L(site_ref={"propertyId": "p1"}))
+    site = OtpSite()
+
+    async def reveal(jar, listing):
+        raise connectors.SignedOut("401 from /x")
+    site.reveal = reveal
+    monkeypatch.setattr(connectors, "get", lambda _: site)
+    lid = (await (await ask(client, "aryan")).json())["login_id"]
+    r = await answer(client, "aryan", lid)
+    body = await r.json()
+    assert r.status == 200 and body["ask"] is None and body["reveal_error"]["retry_after"] > 0  # now a refusal
+    assert len(site.otps) == 1
+
+
+@pytest.mark.asyncio
+async def test_otps_for_reveals_keep_the_login_cap(client, monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(mem_api, "clock", lambda: t[0])
+    connected()
+    job_with("aryan", L(site_ref={"propertyId": "p1"}))
+    site = OtpSite()
+    monkeypatch.setattr(connectors, "get", lambda _: site)
+    codes = []
+    for _ in range(4):
+        codes.append((await ask(client, "aryan")).status)
+        t[0] += 60
+    assert codes == [409] * 3 + [429] and len(site.otps) == mem_api.LOGINS_PER_PHONE
+
+
+@pytest.mark.asyncio
+async def test_one_person_never_uses_or_sees_anothers_session_or_phone(client, monkeypatch):
+    connected("boss", "nobroker", "roomie")
+    job_with("roomie", L(site_ref={"propertyId": "p1"}))
+    site = OtpSite()
+    monkeypatch.setattr(connectors, "get", lambda _: site)
+    r = await ask(client, "roomie")  # the owner's sign-in is not theirs to use
+    assert r.status == 409 and (await r.json())["error"] == "Connect nobroker first"
+    assert site.jars == [] and site.otps == []
+    sites = (await (await client.get("/api/flats/mem/sites", headers=H("roomie"))).json())["sites"]
+    assert all(s["status"] == "signed_out" and s["phone_last4"] is None for s in sites)
+    # with no number of their own, the login route does not fall back to anyone's
+    assert (await client.post("/api/flats/mem/sites/nobroker/login", json={}, headers=H("roomie"))).status == 400
+    assert (await client.delete("/api/flats/mem/sites/nobroker", headers=H("roomie"))).status == 200
+    assert mem.site_row("boss", "nobroker")["phone"] == "9876543210"  # untouched by the other's Disconnect
+    sign_in("roomie", phone="9000000001", secret="new")
+    assert (await ask(client, "roomie")).status == 200 and site.jars == ["new"]
+
+
+@pytest.mark.asyncio
+async def test_signing_in_again_needs_no_number_and_disconnect_forgets_it(client, monkeypatch):
+    connected()
+    site = OtpSite()
+    monkeypatch.setattr(connectors, "get", lambda _: site)
+    url = "/api/flats/mem/sites/nobroker"
+    assert (await client.post(f"{url}/login", json={}, headers=H("aryan"))).status == 200
+    assert site.otps == ["9876543210"]
+    await client.delete(url, headers=H("aryan"))
+    assert mem.site_row("aryan", "nobroker") is None
+    assert (await client.post(f"{url}/login", json={}, headers=H("aryan"))).status == 400
+
+
+@pytest.mark.asyncio
+async def test_a_reveal_finishing_after_leaving_is_not_put_in_the_old_household(client, monkeypatch):
+    mid = connected("boss", "nobroker", "roomie")
+    sign_in("roomie")
+    job_with("roomie", L(site_ref={"propertyId": "p1"}))
+
+    class Leaves(FakeSite):
+        async def reveal(self, jar, listing):
+            mem.remove_member("roomie", "roomie")
+            return await super().reveal(jar, listing)
+    monkeypatch.setattr(connectors, "get", lambda _: Leaves({"name": None, "phone": "9123456789"}))
+    assert (await ask(client, "roomie")).status == 409
+    assert hh.contact_get(mid, "nobroker", "p1") is None
+
+
+def test_household_sign_ins_become_the_owners_own():
+    a, b = mem.create("Aryan", "A"), mem.create("other", "B")
+    mem.accept("roomie", mem.invite("aryan", "roomie"))
+    conn = db.get()
+    conn.execute("DROP TABLE flat_mem_sites")
+    conn.execute("DROP TABLE flat_mem_logins")
+    conn.execute("""CREATE TABLE flat_mem_sites (mem_id INTEGER, site TEXT, jar TEXT, status TEXT, detail TEXT,
+        phone_last4 TEXT, plan TEXT, updated_at REAL, PRIMARY KEY (mem_id, site))""")
+    conn.execute("""CREATE TABLE flat_mem_logins (id TEXT PRIMARY KEY, mem_id INTEGER, site TEXT, state TEXT,
+        expires_at REAL)""")
+    jar = {"cookies": [["s", SECRET, "nobroker.in", "/"]], "phone": "9876543210"}
+    for mid, site, j in ((a, "nobroker", json.dumps(jar)), (a, "magicbricks", None), (b, "nobroker", "not json"),
+                         (999, "nobroker", json.dumps(jar))):  # 999: no such household
+        conn.execute("INSERT INTO flat_mem_sites VALUES (?, ?, ?, 'connected', NULL, '3210', 'plan', 5)",
+                     (mid, site, j))
+    blocks.refused(f"mem:{a}:nobroker", "403")
+    db._ensured.discard(mem._DDL)  # as on the first start of the new version
+    row = mem.site_row("aryan", "nobroker")
+    assert mem.jar("aryan", "nobroker") == jar and row["phone"] == "9876543210"
+    assert (row["status"], row["plan"], row["updated_at"]) == ("connected", "plan", 5)
+    assert mem.site_row("aryan", "magicbricks")["phone"] is None and mem.jar("other", "nobroker") is None
+    assert mem.site_row("roomie", "nobroker") is None
+    assert conn.execute("SELECT count(*) FROM flat_mem_sites").fetchone()[0] == 3
+    assert blocks.wait("login:aryan:nobroker") and blocks.wait(f"mem:{a}:nobroker") is None
+    mem.login_put("L1", "aryan", "nobroker", {})  # the sign-ins table has its new shape too
+    db._ensured.discard(mem._DDL)
+    assert mem.jar("aryan", "nobroker") == jar  # a second start changes nothing
 
 
 # --- numbers typed in by hand ------------------------------------------------------------------
@@ -928,12 +1109,12 @@ async def test_a_reveal_finishing_after_disconnect_saves_nothing(client, monkeyp
     assert (await client.delete("/api/flats/mem/sites/nobroker", headers=H("aryan"))).status == 200
     gate.set()
     assert (await pending).status == 409
-    assert mem.site_row(mid, "nobroker") is None and hh.contact_get(mid, "nobroker", "p1") is None
+    assert mem.site_row("aryan","nobroker") is None and hh.contact_get(mid, "nobroker", "p1") is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["signed_in", "refused"])
-async def test_a_login_finishing_after_the_household_is_deleted_saves_nothing(client, monkeypatch, outcome):
+async def test_a_login_finishing_after_disconnect_saves_nothing(client, monkeypatch, outcome):
     mid = mem.create("aryan", "Hunt")
     gate, started = asyncio.Event(), asyncio.Event()
 
@@ -950,11 +1131,12 @@ async def test_a_login_finishing_after_the_household_is_deleted_saves_nothing(cl
     pending = asyncio.create_task(client.post("/api/flats/mem/sites/nobroker/login", json={"phone": "9876543210"},
                                               headers=H("aryan")))
     await started.wait()
+    assert (await client.delete("/api/flats/mem/sites/nobroker", headers=H("aryan"))).status == 200
     assert (await client.delete("/api/flats/mem", headers=H("aryan"))).status == 200
     gate.set()
     assert (await pending).status == 409
     assert db.get().execute("SELECT count(*) FROM flat_mem_sites").fetchone()[0] == 0
-    assert blocks.wait(f"mem:{mid}:nobroker") is None
+    assert blocks.wait("login:aryan:nobroker") is None
     assert mem.create("aryan", "Again") != mid  # a deleted household's id is never handed out again
 
 

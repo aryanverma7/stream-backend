@@ -1,4 +1,4 @@
-"""Refusal backoff, one row per thing a site refused (a listing source, or one mem's sign-in to a site).
+"""Refusal backoff, one row per thing a site refused (a listing source, or one person's sign-in to a site).
 
 A refusal waits 30 min, then doubles up to 24 h (a browser source: 6 h up to 48 h); success resets it. Nothing retries on its own: once the wait
 has passed, the next real use (a search, a reveal, a login start) tries once more."""
@@ -49,7 +49,3 @@ def clear_wait(key: str) -> None:
 
 def ok(key: str) -> None:
     _c().execute("DELETE FROM flat_blocks WHERE key=?", (key,))
-
-
-def forget_prefix(prefix: str) -> None:
-    _c().execute("DELETE FROM flat_blocks WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
