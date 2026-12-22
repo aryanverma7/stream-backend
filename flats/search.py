@@ -424,7 +424,8 @@ async def run(q: Query, progress=lambda msg: None, user: str = "", route_limit: 
                 except browser.BrowserUnavailable as e:  # no browser here: this source is off, the rest go on
                     errors[name] = str(e)
                     alerts.add(name, "browser_unavailable", str(e))
-                    source_status(name, state="failed", error="no browser on this machine")
+                    source_status(name, state="failed", error=str(e) if isinstance(e, browser.ScreenLocked)
+                                  else "no browser on this machine")
                     return got
                 except aiohttp.ClientResponseError as e:
                     if e.status != 404:

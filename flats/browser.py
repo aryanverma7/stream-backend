@@ -95,6 +95,13 @@ class BrowserUnavailable(Exception):
     """flats_browser names a backend whose package is not installed (or cannot do what is asked)."""
 
 
+class ScreenLocked(BrowserUnavailable):
+    """Chrome runs but draws nothing. Stops the source for this search: no backoff, no failed-lookup count."""
+
+    def __init__(self, text="The Mac's screen is locked or off, so the browser cannot draw pages"):
+        super().__init__(text)
+
+
 def _parse(proxy: str):
     """urlsplit of a well-formed proxy, else None. An unencoded #, / or ? in the credentials moves part of
     them into host, port, path, query or fragment, where they would be logged."""
