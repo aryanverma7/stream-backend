@@ -240,6 +240,7 @@ area. Failure only logs (a wrong or missing URL falls back to the hub's guess) a
     fails = getattr(http, "lookup_failures", None)  # one per search: a lookup can take RESOLVE_TIMEOUT per area
     if fails is not None and fails.get(source, 0) >= LOOKUP_FAILS_MAX:
         return
+    from flats.browser import ScreenLocked
     try:
         from flats.resolve import url_names
         # other names only for a fetcher that can look up (a camoufox one cannot: no request for nothing)
@@ -252,7 +253,7 @@ area. Failure only logs (a wrong or missing URL falls back to the hub's guess) a
         if why:
             path = urlsplit(url).path if isinstance(url, str) else repr(url)[:40]
             raise LookupError(f"the site led somewhere that is not this area ({why} failed on {path})")
-    except (Blocked, PageLimit):
+    except (Blocked, PageLimit, ScreenLocked):  # not this area's failure: never counted against it
         raise
     except Exception as e:
         _resolve_failed[key] = now

@@ -25,6 +25,10 @@ PREFIX_MIN = 5
 LOOSE_MIN = 6
 
 
+class NoInput(LookupError):
+    """The page shows no text input to type into."""
+
+
 def _visible_attr(a: dict) -> bool:
     style = (a.get("style") or "").replace(" ", "").lower()
     return a.get("type", "").lower() != "hidden" and "hidden" not in a and "display:none" not in style
@@ -195,18 +199,26 @@ INPUTS_JS = """JSON.stringify(Array.from(document.querySelectorAll('input')).map
           visible: r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'};
 }))"""
 
+# The suggestion box: the first typeahead-like element naming the word, when options inside it name it too. Housing's
+# only such element is one <li> itself, so then the list around it, else the list of the first visible option on the
+# page naming the word, else the element as it is.
 BOX_JS = """(() => {
   document.querySelectorAll('[data-hub-probe-box]').forEach(e => e.removeAttribute('data-hub-probe-box'));
-  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const word = %s;
-  const sel = ['[role=listbox]', '[class*=suggest i],[id*=suggest i],[class*=autocomplete i],[id*=autocomplete i],'
-               + '[class*=typeahead i],[class*=dropdown i]'];
-  for (const s of sel) {
-    const c = Array.from(document.querySelectorAll(s)).filter(vis)
-      .find(e => (e.innerText || '').toLowerCase().includes(word));
-    if (c) { c.setAttribute('data-hub-probe-box', '1'); return c.outerHTML; }
+  const word = %s, opt = 'li,[role=option]', list = 'ul,ol,[role=listbox]';
+  const names = e => { const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && (e.innerText || '').toLowerCase().includes(word); };
+  const first = (root, s) => Array.from(root.querySelectorAll(s)).find(names);
+  const near = first(document, '[role=listbox]')
+    || first(document, '[class*=suggest i],[id*=suggest i],[class*=autocomplete i],[id*=autocomplete i],'
+                       + '[class*=typeahead i],[class*=dropdown i]');
+  let c = near;
+  if (!near || !first(near, opt)) {
+    const o = first(document, opt);
+    c = (near && near.closest(list)) || (o && o.closest(list)) || near;
+    if (c && !first(c, opt)) c = near;
   }
-  return '';
+  if (!c) return '';
+  c.setAttribute('data-hub-probe-box', '1'); return c.outerHTML;
 })()"""
 
 MARK_OPTION_JS = """(() => {
@@ -289,7 +301,7 @@ async def _pick_input(tab):
         inputs = json.loads(await tab.evaluate(INPUTS_JS))
         i, why = pick_input(inputs)
         if i is None:
-            raise LookupError(why)
+            raise NoInput(why)
         el = (await tab.select_all("input"))[i]
         if attempt or STRONG.search(why):
             return el, why, inputs[i]
@@ -364,26 +376,46 @@ async def _wait_input(tab, seconds: int = 12):
             await tab.sleep(1)
 
 
+async def _check_drawn(tab) -> None:
+    """Raise ScreenLocked when Chrome draws nothing (a locked or sleeping screen: the front tab stays "hidden")."""
+    from flats.browser import ScreenLocked
+    for wait in (1, 0):  # a new tab may need a moment to come to the front
+        if await tab.evaluate("document.visibilityState") != "hidden":
+            return
+        await tab.sleep(wait)
+    raise ScreenLocked()
+
+
+async def _open_home(tab, site: str, mode: str):
+    """Load the site's home page, choose Rent/Buy and return the search box."""
+    from flats.browser import check
+    await tab.get(HOME[site])
+    await tab.sleep(4)
+    check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
+    # Housing lands on its buy pages (/in/buy/...) unless Rent is chosen, so its rent lookup needs the tab
+    if not await _choose_tab(tab, mode) and mode == "rent" and site == "housing":
+        raise LookupError("the Rent tab could not be clicked")
+    return (await _wait_input(tab))[0]
+
+
 async def resolve(browser, site: str, area: str, mode: str, city: str = "", names=()) -> str:
     """Open the site's home page in a new tab, choose Rent/Buy, type the area (then a prefix of it, then its other
-    `names`, at most QUERIES_MAX in all, in the same page), click the suggestion that names it and return the URL the site moves to (the city must show in that suggestion or URL). Raises LookupError when a step finds nothing; cookies are never read."""
+    `names`, at most QUERIES_MAX in all, in the same page), click the suggestion that names it and return the URL the site moves to (the city must show in that suggestion or URL). Raises LookupError when a step finds nothing, ScreenLocked when Chrome draws nothing; cookies are never read."""
     from nodriver import cdp
-    from flats.browser import TIMEZONE, check
+    from flats.browser import TIMEZONE
 
     tab = await browser.get("about:blank", new_tab=True)
     try:
         await tab.send(cdp.emulation.set_timezone_override(TIMEZONE))
-        await tab.get(HOME[site])
         try:
             await tab.bring_to_front()  # a background tab is throttled and may draw nothing
         except Exception:
             pass
-        await tab.sleep(4)
-        check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
-        # Housing lands on its buy pages (/in/buy/...) unless Rent is chosen, so its rent lookup needs the tab
-        if not await _choose_tab(tab, mode) and mode == "rent" and site == "housing":
-            raise LookupError("the Rent tab could not be clicked")
-        el, _, _ = await _wait_input(tab)
+        await _check_drawn(tab)  # before the site is asked for anything
+        try:
+            el = await _open_home(tab, site, mode)
+        except NoInput:  # the first page after a launch may never draw its box: load it once more, then give up
+            el = await _open_home(tab, site, mode)
         i, texts = await _suggest(tab, el, area, city, names)
         start = await tab.evaluate("location.href")
         known = await _tab_ids(browser)  # anything opened after this is the site's doing
