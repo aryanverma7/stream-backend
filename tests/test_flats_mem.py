@@ -565,7 +565,7 @@ async def test_reveal_once_per_mem_and_one_at_a_time(client, monkeypatch):
     # the contributor sees it, and it costs no second unlock
     r = await client.post("/api/flats/contacts/reveal", json={"source": "nobroker", "id": "p1"}, headers=H("roomie"))
     assert r.status == 200 and fake.calls == 1
-    assert not any(u["table"] == "flat_mem_called" for u in hh._undo.values())  # a reveal leaves no undo
+    assert not hh._undo  # a reveal leaves no undo
     assert json.loads(mem.site_row(mid, "nobroker")["jar"])["cookies"][0][1] == "fresh"  # refreshed cookies kept
     book = await (await client.get("/api/flats/contacts", headers=H("roomie"))).json()
     assert [c["listing_id"] for c in book["contacts"]] == ["p1"]
@@ -631,10 +631,151 @@ async def test_ten_reveals_an_hour_admin_exempt(client, monkeypatch):
     assert codes == [200] * 10 + [429]
 
 
+# --- numbers typed in by hand ------------------------------------------------------------------
+
+def add(client, who="aryan", **b):
+    return client.post("/api/flats/contacts/add", headers=H(who),
+                       json={"source": "acres99", "id": "a1", "phone": "+91 91234-56789", **b})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["acres99", "housing", "squareyards", "nobroker", "magicbricks"])
+async def test_add_contact_stores_it_like_a_reveal_without_touching_a_site(client, monkeypatch, source):
+    mid = mem.create("aryan", "Hunt")
+    mem.accept("roomie", mem.invite("aryan", "roomie"))
+    monkeypatch.setattr(connectors, "get", lambda site: pytest.fail("a site was contacted"))
+    job_with("aryan", L(source, "a1", society_name="Green Acres"))
+    r = await add(client, source=source, name="  Ravi " + "x" * 200, role="agent")
+    ct = (await r.json())["contact"]
+    assert r.status == 200 and ct["phone"] == "+919123456789" and ct["said_role"] == "agent"
+    assert ct["added"] is True and ct["title"] == "Green Acres" and ct["revealed_by"] == "aryan"
+    assert ct["name"].startswith("Ravi x") and len(ct["name"]) == mem_api.NAME_MAX
+    assert hh.household(mid, "aryan", [(source, "a1")])["called"] and hh.kept(mid, source, "a1")
+    book = await (await client.get("/api/flats/contacts", headers=H("roomie"))).json()
+    assert [(c["listing_id"], c["added"], c["title"]) for c in book["contacts"]] == [("a1", True, "Green Acres")]
+
+
+@pytest.mark.asyncio
+async def test_add_contact_refuses_bad_input_strangers_and_unknown_flats(client):
+    job_with("aryan", L("acres99", "a1"))
+    assert (await add(client)).status == 403  # no household
+    mem.create("aryan", "Hunt")
+    for bad in ({"phone": ""}, {"phone": "12345"}, {"phone": "call me"}, {"phone": None}, {"phone": 9123456789},
+                {"phone": "²" * 10}, {"name": 5}, {"name": "Ravi \ud800"}, {"role": "broker"}, {"role": []},
+                {"source": "evil"}):
+        assert (await add(client, **bad)).status == 400, bad
+    assert (await add(client, id="never-seen")).status == 404
+    assert mem.c().execute("SELECT count(*) FROM flat_contacts").fetchone()[0] == 0
+    assert (await add(client)).status == 200  # name and role are optional
+
+
+@pytest.mark.asyncio
+async def test_add_contact_only_replaces_your_own_typed_number(client):
+    mid = mem.create("aryan", "Hunt")
+    mem.accept("roomie", mem.invite("aryan", "roomie"))
+    for who in ("aryan", "roomie"):
+        job_with(who, L("acres99", "a1"), L("nobroker", "p1"))
+    assert (await add(client)).status == 200
+    assert (await add(client, "roomie", phone="9000000000")).status == 409
+    r = await add(client, phone="09111111111")
+    assert r.status == 200 and (await r.json())["contact"]["phone"] == "+919111111111"
+    reveal_row(mid, "p1", "9123456789", "x")
+    assert (await add(client, source="nobroker", id="p1", phone="9000000000")).status == 409  # a real reveal
+    ct = hh.shown(hh.contact_get(mid, "nobroker", "p1"), "aryan")
+    assert ct["added"] is False and ct["phone"] == "+919123456789"
+
+
+@pytest.mark.asyncio
+async def test_undoing_an_added_contact_brings_the_flat_back(client):
+    mem.create("aryan", "Hunt")
+    job_with("aryan", L("acres99", "a1"))
+    token = (await (await add(client)).json())["undo_token"]
+    assert await results(client) == []
+    r = await client.post("/api/flats/undo", json={"undo_token": token}, headers=H("aryan"))
+    assert r.status == 200
+    l, = await results(client)
+    assert l["contact"] is None and l["household"]["called"] is False
+
+
+@pytest.mark.asyncio
+async def test_adding_contacts_counts_against_the_write_limit(client, monkeypatch):
+    monkeypatch.setattr(mem_api, "WRITES_PER_HOUR", 1)
+    mem.create("solo", "Hunt")
+    job_with("solo", L("acres99", "a1"))
+    assert [(await add(client, "solo")).status for _ in range(2)] == [200, 429]
+
+
+@pytest.mark.asyncio
+async def test_listings_and_offers_say_how_their_contact_is_got(client):
+    l = twin()
+    l.offers.append({"source": "housing", "id": "h1", "price": 1})
+    job_with("aryan", l, L("squareyards", "s1"), L("acres99", "a1"))
+    got = {x["id"]: x for x in await results(client)}
+    assert {i: x["contact_mode"] for i, x in got.items()} == {"p1": "reveal", "s1": "manual", "a1": "manual"}
+    assert [o["contact_mode"] for o in got["p1"]["offers"]] == ["reveal", "reveal", "manual"]
+
+
+@pytest.mark.asyncio
+async def test_add_contact_waits_for_a_reveal_in_flight(client):
+    mid = mem.create("aryan", "Hunt")
+    job_with("aryan", L("acres99", "a1"))
+    mem_api._revealing.add(mid)
+    try:
+        assert (await add(client)).status == 409
+        assert hh.contact_get(mid, "acres99", "a1") is None and not hh._undo
+    finally:
+        mem_api._revealing.discard(mid)
+    assert (await add(client)).status == 200
+
+
+def test_old_votes_get_the_only_mem_column_and_count_for_everyone():
+    db.get().execute("""CREATE TABLE flat_votes (phone_hash TEXT, username TEXT, verdict TEXT, at REAL,
+        PRIMARY KEY (phone_hash, username))""")
+    db.get().execute("INSERT INTO flat_votes VALUES ('h', 'a', 'broker', 1)")
+    assert hh.tally("h", 7)["broker"] == 1
+
+
+def test_a_contacts_table_from_before_added_gets_the_column():
+    db.get().execute("""CREATE TABLE flat_contacts (mem_id INTEGER, source TEXT, listing_id TEXT, name TEXT,
+        phone TEXT, phone_hash TEXT, said_role TEXT, virtual INTEGER, place TEXT, revealed_by TEXT, revealed_at REAL,
+        hidden INTEGER DEFAULT 0, PRIMARY KEY (mem_id, source, listing_id))""")
+    db.get().execute("INSERT INTO flat_contacts VALUES (1,'nobroker','p1','X','+919123456789','h','owner',0,'y','a',1,0)")
+    c = hh.shown(hh.contact_get(1, "nobroker", "p1"), "a")
+    assert c["added"] is False and c["title"] == "y"  # no kept copy: the stored place
+
+
 # --- votes -------------------------------------------------------------------------------------
 
-def reveal_row(mid, lid, phone, place, by="aryan", said="owner"):
-    hh.contact_put(mid, "nobroker", lid, {"name": "X", "phone": phone, "said_role": said}, place, by)
+def reveal_row(mid, lid, phone, place, by="aryan", said="owner", added=False):
+    hh.contact_put(mid, "nobroker", lid, {"name": "X", "phone": phone, "said_role": said}, place, by, added)
+
+
+def test_typed_numbers_make_a_likely_broker_only_in_their_own_household():
+    a, b = mem.create("aryan", "A"), mem.create("other", "B")
+    h = hh.phone_hash("9123456789")
+    for i in range(3):
+        reveal_row(a, f"t{i}", "9123456789", f"place {i}", added=True)
+    assert hh.likely_broker(h, a) and not hh.likely_broker(h, b)
+    reveal_row(b, "r1", "9123456789", "Palm Court", by="other")
+    reveal_row(b, "r2", "9123456789", "Lake View", by="other")
+    assert not hh.likely_broker(h, b)  # two real places; A's typed ones are not added to them
+    reveal_row(b, "r3", "9123456789", "Hill Top", by="other")
+    assert hh.likely_broker(h, b) and hh.likely_broker(h, mem.create("third", "C"))  # real reveals: for everyone
+
+
+def test_a_vote_on_a_typed_number_counts_only_in_that_household():
+    a, b = mem.create("aryan", "A"), mem.create("other", "B")
+    h = hh.phone_hash("9123456789")
+    reveal_row(a, "t1", "9123456789", "x", added=True)
+    reveal_row(b, "r1", "9123456789", "x", by="other")
+    assert hh.vote("aryan", a, "9123456789", "broker")["votes"]["broker"] == 1
+    seen = hh.shown(hh.contact_get(b, "nobroker", "r1"), "other")
+    assert seen["votes"]["broker"] == 0 and seen["mismatch"] is False
+    hh.vote("other", b, "9123456789", "owner")  # B revealed it: counts for everyone
+    assert hh.tally(h, a) == {"owner": 1, "broker": 1, "unsure": 0}
+    reveal_row(a, "r2", "9123456789", "x")  # A now holds a real reveal too, so voting again counts everywhere
+    hh.vote("aryan", a, "9123456789", "broker")
+    assert hh.tally(h, b) == {"owner": 1, "broker": 1, "unsure": 0}
 
 
 @pytest.mark.asyncio
@@ -657,7 +798,7 @@ async def test_votes_replace_tally_pending_broker_and_mismatch(client):
     # seen by other households on three different societies
     reveal_row(b, "q1", "9123456789", "Palm Court", by="other")
     reveal_row(b, "q2", "9123456789", "Lake View", by="other")
-    assert hh.likely_broker(hh.phone_hash("9123456789"))
+    assert hh.likely_broker(hh.phone_hash("9123456789"), a)
     other_book = await (await client.get("/api/flats/contacts", headers=H("other"))).json()
     assert {c["listing_id"] for c in other_book["contacts"]} == {"q1", "q2"}  # never p1
     assert len(other_book["pending_votes"]) == 2

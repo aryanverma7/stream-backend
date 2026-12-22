@@ -54,8 +54,14 @@ class MemError(Exception):
 
 
 def c():
-    conn = db.get()
+    if _DDL in db._ensured:
+        return db.get()
     db.ensure(_DDL)
+    conn = db.get()
+    for table, col in (("flat_contacts", "added"),    # 1 = typed in by a member
+                       ("flat_votes", "only_mem")):   # 0 = counts for everyone, else for this household alone
+        if col not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            db.ensure(f"ALTER TABLE {table} ADD COLUMN {col} INTEGER DEFAULT 0;")
     return conn
 
 
