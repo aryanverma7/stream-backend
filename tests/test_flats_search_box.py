@@ -139,6 +139,33 @@ async def test_a_page_without_its_box_is_loaded_once_more_only(nodriver):  # noq
     assert p.loads == 2
 
 
+class NoTab(Home):
+    """Home whose blank loads have no Rent tab either."""
+
+    async def evaluate(self, js):
+        self.tab = self.loads > self.blank
+        return await super().evaluate(js)
+
+
+@pytest.mark.asyncio
+async def test_a_page_with_neither_rent_tab_nor_box_is_loaded_once_more_only(nodriver):  # noqa: F811
+    p = NoTab(blank=1)
+    assert await lookup(p) == URL and p.loads == 2 and p.tab_clicked
+    p = NoTab(blank=9)
+    with pytest.raises(resolve.NoInput):
+        await lookup(p)
+    assert p.loads == 2
+
+
+@pytest.mark.asyncio
+async def test_a_page_with_its_box_but_no_rent_tab_is_not_reloaded(nodriver):  # noqa: F811
+    p = Home()
+    p.tab = False
+    with pytest.raises(LookupError, match="Rent tab could not be clicked"):
+        await lookup(p)
+    assert p.loads == 1
+
+
 @pytest.mark.asyncio
 async def test_a_block_page_is_never_reloaded(nodriver):  # noqa: F811
     p = Home(blank=9)

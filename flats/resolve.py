@@ -394,6 +394,7 @@ async def _open_home(tab, site: str, mode: str):
     check(None, await tab.get_content(), HOME[site])  # a wall or captcha is Blocked, as for any page
     # Housing lands on its buy pages (/in/buy/...) unless Rent is chosen, so its rent lookup needs the tab
     if not await _choose_tab(tab, mode) and mode == "rent" and site == "housing":
+        await _wait_input(tab)  # no text input either: the page was not drawn (NoInput, loaded once more)
         raise LookupError("the Rent tab could not be clicked")
     return (await _wait_input(tab))[0]
 
