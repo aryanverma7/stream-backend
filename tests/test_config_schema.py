@@ -82,7 +82,7 @@ def test_sections_are_in_reading_order():
     assert schema_for({})["sections"] == [
         "Login & site", "Twitch, YouTube & Kick", "Streamer.bot", "Points (Cloudbot)", "Roulette", "Credit OCR",
         "Rank (!rank)", "Spotify", "Greeter", "Follower goal", "Break screen", "Bets & dares", "Desk panel",
-        "Discord go-live", "Discord notifications", "Editor app", "Flat finder", "Other"]
+        "Discord go-live", "Discord notifications", "Editor app", "Flat finder", "Reel ratings", "Other"]
     assert FIELDS["break_default_minutes"]["section"] == "Break screen"
     assert FIELDS["desk_control_key"]["section"] == "Desk panel"
     assert [k for k, f in FIELDS.items() if f["section"] == "Discord notifications"] == [

@@ -48,11 +48,14 @@ SESSION_COOKIE_NAME = "dashboard_session"
 
 SESSION_MAX_AGE_SECONDS = 2592000  # 30 days
 
+# The GitHub name of someone who signed in on /reels but has no access: not a session, only a name for the page to show.
+REELS_GUEST_COOKIE = "reels_guest"
+
 _SESSIONS_DDL = """
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     username TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin','editor','flats')),
+    role TEXT NOT NULL CHECK (role IN ('admin','editor','reviewer','flats')),
     created_at REAL NOT NULL,
     expires_at REAL NOT NULL
 );
@@ -66,16 +69,16 @@ def _hash(token: str) -> str:
 def _sessions() -> None:
     """Create the table and, once, hash rows written before tokens were hashed (nobody is logged out)."""
     db.ensure(_SESSIONS_DDL)
-    if db.meta_get("sessions_flats_role") != "1":
-        # A table made before the flats role has the old CHECK; SQLite cannot alter one, so copy the rows over.
+    if db.meta_get("sessions_reviewer_role") != "1":
+        # A table made before the newest role has the old CHECK; SQLite cannot alter one, so copy the rows over.
         sql = db.get().execute("SELECT sql FROM sqlite_master WHERE name='sessions'").fetchone()[0]
         with db.transaction() as conn:
-            if "'flats'" not in sql:
+            if "'reviewer'" not in sql:
                 conn.execute("ALTER TABLE sessions RENAME TO sessions_old")
                 conn.execute(_SESSIONS_DDL.replace("IF NOT EXISTS ", ""))
                 conn.execute("INSERT INTO sessions SELECT token, username, role, created_at, expires_at FROM sessions_old")
                 conn.execute("DROP TABLE sessions_old")
-            db.meta_set("sessions_flats_role", "1")
+            db.meta_set("sessions_reviewer_role", "1")
     if db.meta_get("sessions_hashed") == "1":
         return
     with db.transaction() as conn:
@@ -177,6 +180,9 @@ async def handle_login(request: web.Request) -> web.Response:
 async def handle_callback(request: web.Request) -> web.Response:
     code = request.query.get("code")
     if not code:
+        # Someone who pressed Cancel at GitHub goes back to the ratings page, not to a dead end.
+        if _on_reels(oauth_state.check(request, "login") or ""):
+            raise web.HTTPFound("/reels")
         return web.Response(status=400, text="Missing code parameter")
 
     next_path = oauth_state.check(request, "login")
@@ -221,6 +227,10 @@ async def _finish_login(code: str, next_path: str) -> web.Response:
             github_username = user_data.get("login", "")
 
     role = role_for_username(github_username)
+    if role is None and github_username and _on_reels(next_path):
+        response = web.HTTPFound(next_path)
+        response.set_cookie(REELS_GUEST_COOKIE, github_username, httponly=True, samesite="Lax", secure=True, max_age=86400)
+        return response
     if role is None:
         if not config.get("authorized_github_usernames", []) and not config.get("editor_github_username", "") \
                 and not flats_open():
@@ -231,7 +241,9 @@ async def _finish_login(code: str, next_path: str) -> web.Response:
     # Query and fragment both go: the editor app keeps its place in the hash
     # ("/editor#/p/12/t/5"), and that deep link has to survive the login.
     allowed = allowed_paths(role)
-    if allowed is not None and not any(path_matches(re.split(r"[?#]", next_path)[0], p) for p in allowed):
+    # /reels opens for anyone and itself tells an account that is not listed so.
+    if allowed is not None and not _on_reels(next_path) \
+            and not any(path_matches(re.split(r"[?#]", next_path)[0], p) for p in allowed):
         next_path = home_path(role)
 
     session_token = create_session(github_username, role)
@@ -245,6 +257,7 @@ async def _finish_login(code: str, next_path: str) -> web.Response:
         SESSION_COOKIE_NAME, session_token, httponly=True, samesite="Lax",
         secure=True, max_age=SESSION_MAX_AGE_SECONDS,
     )
+    response.del_cookie(REELS_GUEST_COOKIE)
     return response
 
 
@@ -269,6 +282,8 @@ def role_for_username(username: str) -> str | None:
     editor = config.get("editor_github_username", "")
     if editor and name == editor.lower():
         return "editor"
+    if name and name in [u.lower() for u in config.get("reel_reviewer_usernames", [])]:
+        return "reviewer"
     if name and flats_open():
         return "flats"  # any other GitHub account, only while the flat finder is opened up
     return None
@@ -282,12 +297,16 @@ def allowed_paths(role: str) -> tuple | None:
     """Path prefixes a role may reach; None = everything (admin)."""
     if role == "admin":
         return None
-    own = EDITOR_PATHS if role == "editor" else ()
+    own = {"editor": EDITOR_PATHS, "reviewer": REELS_PATHS}.get(role, ())
     return own + FLATS_PATHS if flats_open() else own
 
 
 def home_path(role: str) -> str:
-    return "/editor" if role == "editor" else "/flats"
+    return {"editor": "/editor", "reviewer": "/reels"}.get(role, "/flats")
+
+
+def _on_reels(next_path: str) -> bool:
+    return path_matches(re.split(r"[?#]", next_path)[0], "/reels")
 
 
 def path_matches(path: str, prefix: str) -> bool:
@@ -319,6 +338,8 @@ OPEN_PATHS = (
     "/api/transcriber",  # the gaming-PC transcriber, same X-Agent-Secret check, same reason
     "/privacy", "/terms",  # Google's OAuth consent screen links these; they must open logged out
     "/prep", "/api/prep",  # the prep page is public and read-only for visitors; prep_api.put_state is admin only
+    "/reels", "/api/reels/me",  # the reel ratings page explains itself and offers the sign-in; its data needs a session
+    "/api/reels-agent",  # clip-pipeline: X-Reels-Secret checked in the handlers
     "/s",          # a share link's guest page; its token is in the URL fragment, never sent here
     "/api/commands",  # the chat command list for the OBS screens: names and descriptions only
     "/api/desk",   # the desk panel's bet/dare buttons: X-Desk-Key checked in minigames_api, same reason as /desk
@@ -328,6 +349,7 @@ OPEN_PATHS = (
 )
 
 EDITOR_PATHS = ("/editor", "/api/editor", "/auth/logout")
+REELS_PATHS = ("/reels", "/api/reels", "/auth/logout")
 FLATS_PATHS = ("/flats", "/api/flats", "/auth/logout")
 # While flats_open_login is on, the page shell and its option lists open without a session (the page
 # then offers "Sign in with GitHub"); every other /api/flats route still needs one.
@@ -378,6 +400,8 @@ async def auth_middleware(request: web.Request, handler):
         # completely different fixes behind one indistinguishable message.
         # Saying it in JSON costs nothing and puts the real reason on
         # screen.
+        if path_matches(request.path, "/api/reels"):  # read by friends, not by the streamer
+            return web.json_response({"error": "Please sign in again"}, status=401)
         if request.path.startswith("/api/"):
             return web.json_response(
                 {"error": "Not authenticated - open /auth/login in a browser tab, then retry."},
@@ -389,9 +413,9 @@ async def auth_middleware(request: web.Request, handler):
     if allowed is None or any(path_matches(request.path, p) for p in allowed):
         return await handler(request)
 
-    # An editor or flats user anywhere else: JSON for code, a bounce to their own pages
+    # An editor, reviewer or flats user anywhere else: JSON for code, a bounce to their own pages
     # for a browser.
     if request.path.startswith("/api/"):
-        what = "the editor pages" if session["role"] == "editor" else "the flat finder"
+        what = {"editor": "the editor pages", "reviewer": "the reel ratings page"}.get(session["role"], "the flat finder")
         return web.json_response({"error": f"This account can only use {what}."}, status=403)
     raise web.HTTPFound(home_path(session["role"]))
