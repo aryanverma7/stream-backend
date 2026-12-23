@@ -138,7 +138,7 @@ async def _body(request) -> dict:
         body = await request.json()
     except web.HTTPRequestEntityTooLarge:
         raise too_big from None
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, LookupError):  # LookupError: an unknown charset in Content-Type
         body = None
     if not isinstance(body, dict):
         raise _Fail(400, "Something went wrong sending that. Please try again")

@@ -265,6 +265,14 @@ async def test_bad_ratings_are_refused_in_plain_words(client, body):
 
 
 @pytest.mark.asyncio
+async def test_an_unknown_charset_is_a_json_400(client):
+    await upload(client)
+    r = await client.put(RATING, data=json.dumps(rating()),
+                         headers={**H("asha"), "Content-Type": "application/json; charset=bogus"})
+    assert r.status == 400 and (await r.json())["error"]
+
+
+@pytest.mark.asyncio
 async def test_odd_bodies_and_unknown_reels(client):
     await upload(client)
     h = H("asha")

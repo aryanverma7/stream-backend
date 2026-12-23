@@ -222,7 +222,7 @@ filter shows "strict" = society only, "likely" = society or likely, "any" = ever
 https:`). **Access** (`core/auth.py`): admin always. Config `flats_open_login` (bool, default false) adds a third role
 `flats`, given by `role_for_username` to any other non-empty GitHub login while it is on (re-derived per request, so
 switching it off ends those sessions; the `sessions` CHECK was widened by a one-time table copy, meta
-`sessions_flats_role`). `allowed_paths(role)`: admin None (everything), editor `EDITOR_PATHS` (+ `FLATS_PATHS` while
+`sessions_reviewer_role`, which also covers the later `reviewer` role of docs/REELS.md). `allowed_paths(role)`: admin None (everything), editor `EDITOR_PATHS` (+ `FLATS_PATHS` while
 open), flats `FLATS_PATHS` (`/flats`, `/api/flats`, `/auth/logout`); outside them APIs get 403 JSON and pages a 302 to
 `home_path(role)`, and the callback clamps `next` the same way. While open, `FLATS_OPEN_PATHS` (`/flats`,
 `/api/flats/options`) need no session; with it off `/flats` still redirects to login. `GET /api/flats/me` ->

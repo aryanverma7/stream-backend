@@ -171,6 +171,8 @@ async def handle_login(request: web.Request) -> web.Response:
         "scope": "read:user",
         "state": state,
     }
+    if request.query.get("switch") == "1":
+        params["prompt"] = "select_account"  # GitHub's account picker, not a silent reuse of the signed-in account
     # urlencode, not manual joining: redirect_uri and next_path both contain
     # characters ("/", ":") that have to be escaped to survive the round trip.
     raise oauth_state.attach(web.HTTPFound(f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}"),

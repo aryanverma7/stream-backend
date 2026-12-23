@@ -41,6 +41,8 @@ more keys. Times are Unix seconds. Session cookie, same origin.
 
 Sign-in link: `/auth/login?next=/reels`. A deep link works too, percent-encoded: `?next=%2Freels%23%2Fr%2Fabc_3`. Sign-in
 from `/reels` always comes back to `/reels`: listed, not listed, or cancelled at GitHub. Sign out: `POST /auth/logout`.
+"Use a different account": `/auth/login?next=/reels&switch=1`, which makes GitHub show its account picker. Someone not
+listed has no session, so for them sign-out answers 401; use this link instead.
 
 ### `GET /api/reels/me` (no session needed)
 
