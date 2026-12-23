@@ -115,6 +115,15 @@ class TestLogin:
         assert remembered(caught.value) == "/admin"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("extra, picker", [("", False), ("&switch=0", False), ("&switch=1", True)])
+    async def test_only_switch_asks_github_for_its_account_picker(self, extra, picker):
+        with pytest.raises(web.HTTPFound) as caught:
+            await auth.handle_login(request_for("/auth/login?next=/reels" + extra))
+        assert ("prompt=select_account" in caught.value.location) is picker
+        assert ("prompt" in caught.value.location) is picker
+        assert remembered(caught.value) == "/reels"
+
+    @pytest.mark.asyncio
     async def test_will_not_carry_an_offsite_next_across_the_round_trip(self, monkeypatch):
         monkeypatch.setitem(config._data, "github_client_id", "abc123")
         monkeypatch.setitem(config._data, "public_base_url", "https://example.test")

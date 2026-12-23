@@ -203,5 +203,7 @@
   "flats_page_ttl_hours": 6,
   "flats_proxies": "",
   "flats_proxy_mode": "sticky",
-  "flats_area_urls": {}
+  "flats_area_urls": {},
+  "reel_reviewer_usernames": [],
+  "reels_secret": ""
 }

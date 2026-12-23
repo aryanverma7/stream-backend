@@ -13,11 +13,11 @@ from pathlib import Path
 
 SECRET_MASK = "•" * 8
 FIELD_TYPES = ("number", "text", "bool", "list", "table", "json", "secret")
-_LS, _TY, _SB, _PT, _RL, _OC, _RK, _SP, _GR, _FG, _BR, _MG, _DP, _DL, _DN, _ED, _FF = (
+_LS, _TY, _SB, _PT, _RL, _OC, _RK, _SP, _GR, _FG, _BR, _MG, _DP, _DL, _DN, _ED, _FF, _RR = (
     "Login & site", "Twitch, YouTube & Kick", "Streamer.bot", "Points (Cloudbot)", "Roulette", "Credit OCR",
     "Rank (!rank)", "Spotify", "Greeter", "Follower goal", "Break screen", "Bets & dares", "Desk panel",
-    "Discord go-live", "Discord notifications", "Editor app", "Flat finder")
-SECTIONS = [_LS, _TY, _SB, _PT, _RL, _OC, _RK, _SP, _GR, _FG, _BR, _MG, _DP, _DL, _DN, _ED, _FF, "Other"]
+    "Discord go-live", "Discord notifications", "Editor app", "Flat finder", "Reel ratings")
+SECTIONS = [_LS, _TY, _SB, _PT, _RL, _OC, _RK, _SP, _GR, _FG, _BR, _MG, _DP, _DL, _DN, _ED, _FF, _RR, "Other"]
 
 _SECRET_RE = re.compile(r"secret|token|password|api_key|webhook", re.I)
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -207,6 +207,8 @@ _ROWS = {
     "google_free_geocode_per_month": (_FF, "number", "Free locality lookups per month", "Geocoding requests per month Google does not charge for, for the spend estimate; check Google's pricing page.", {"min": 0}),
     "flats_others_routes_per_day": (_FF, "number", "Route requests per day for others", "Route requests everyone but you may spend on commute searches in one day, shared between them. 0 = only you can search by commute.", {"min": 0}),
     "flats_others_geocode_per_day": (_FF, "number", "Locality lookups per day for others", "Google locality lookups everyone but you may spend finding areas between two offices in one day, shared between them. 0 = their commute searches use typed areas only.", {"min": 0}),
+    "reel_reviewer_usernames": (_RR, "list", "People who rate reels", "GitHub usernames of the friends who may open /reels and rate reels. Removing a name ends their access at once; the ratings they gave stay."),
+    "reels_secret": (_RR, "secret", "Pipeline secret", "Secret clip-pipeline sends (X-Reels-Secret) to upload reels and collect the feedback. Empty: uploads are off."),
 }
 
 # What the code reading each key needs, checked on save (an empty value always passes):
@@ -286,6 +288,8 @@ _RULES = {
     "youtube_channel_id": _text(_YT_ID, "Must be the channel ID: UC followed by 22 characters, not a link or @handle"),
     "editor_github_username": _text(_GITHUB, "Must be a GitHub username, not a link or an email"),
     "authorized_github_usernames": _items(_GITHUB, "each entry must be a GitHub username, not a link or an email"),
+    "reel_reviewer_usernames": _items(_GITHUB, "each entry must be a GitHub username, not a link or an email"),
+    "reels_secret": {"min_length": 12, **_text(r"[!-~]+", "Use letters and digits, no spaces")},
     "editor_google_email": _text(r"[^\s@]+@[^\s@]+\.[^\s@.]+", "Must be an email address"),
     "cloudbot_reply_usernames": _items(
         rf"(?:twitch:)?@?{_LOGIN}|id:{_YT_ID}|kick:@?[A-Za-z0-9_-]+",

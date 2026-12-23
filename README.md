@@ -15,6 +15,7 @@ stream/          the stream itself: Streamer.bot client, overlay sockets, roulet
                  Discord go-live, Twitch, Streamlabs
 editor/          the editor app: projects/tapes/versions, comments, Google Drive, deletes,
                  upload recovery, backups, the gaming-PC uploader API, Discord DMs and reminders
+reel_review/     friends rate reels on /reels (docs/REELS.md); the videos live in reels/, never committed
 tests/           pytest suite (one file per module)
 docs/            setup guides: Streamer.bot, Google Drive, Discord bot
 deploy/          the launchd LaunchAgent file

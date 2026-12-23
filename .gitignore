@@ -28,6 +28,9 @@ logs/
 # User-uploaded clip video files - large binary content, not source code
 clips/
 
+# Reel ratings: the uploaded reels (docs/REELS.md)
+/reels/
+
 # macOS
 .DS_Store
 
