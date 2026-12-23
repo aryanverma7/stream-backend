@@ -351,6 +351,45 @@ async def test_upload_is_repeatable_and_leaves_no_temp_files(client, tmp_path, m
     assert (await client.get("/api/reels/other_1", headers=H("asha"))).status == 404
 
 
+def raw_form(*first):
+    """A multipart body as bytes, the file last: each item is (headers after the name, name, value)."""
+    parts = [*first, ("", "title", b"Clutch"), ("", "type", b"valorant"), ("", "duration_s", b"30.5"),
+             ('; filename="a.mp4"\r\nContent-Type: video/mp4', "file", mp4())]
+    return b"".join(b'--XX\r\nContent-Disposition: form-data; name="%s"%s\r\n\r\n%s\r\n' % (n.encode(), h.encode(), v)
+                    for h, n, v in parts) + b"--XX--\r\n"
+
+
+async def send_raw(client, body, **headers):
+    return await client.post(f"/api/reels-agent/reels/{KEY}/versions", data=body,
+                             headers={**AGENT, "Content-Type": "multipart/form-data; boundary=XX", **headers})
+
+
+async def assert_refused(r, tmp_path, what):
+    assert r.status == 400 and (await r.json())["error"], what
+    assert not list((tmp_path / "reels").iterdir()), what
+    assert db.get().execute("SELECT COUNT(*) FROM reel_versions").fetchone()[0] == 0, what
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_upload_is_a_json_400_and_stores_nothing(client, tmp_path):
+    body = raw_form()
+    assert (await client.get("/api/reels-agent/feedback", headers=AGENT)).status == 200  # makes the tables
+    for cut in range(len(body) - len(b"--XX--\r\n") + 1):  # every place before the closing boundary
+        await assert_refused(await send_raw(client, body[:cut]), tmp_path, cut)
+    assert (await send_raw(client, body)).status == 201
+
+
+@pytest.mark.asyncio
+async def test_other_malformed_uploads_are_a_json_400(client, tmp_path):
+    assert (await client.get("/api/reels-agent/feedback", headers=AGENT)).status == 200  # makes the tables
+    await assert_refused(await send_raw(client, raw_form(("", "_charset_", b"x" * 40))), tmp_path, "_charset_")
+    gzip = {"Content-Encoding": "gzip", "Connection": "close"}  # aiohttp drops the connection after this 400
+    await assert_refused(await send_raw(client, b"not gzip", **gzip), tmp_path, "gzip")
+    r = await client.post(f"/api/reels-agent/reels/{KEY}/state", data=b"not gzip",
+                          headers={**AGENT, "Content-Type": "application/json", **gzip})
+    assert r.status == 400 and (await r.json())["error"]
+
+
 @pytest.mark.asyncio
 async def test_feedback_and_overview_show_everything(client):
     await upload(client)

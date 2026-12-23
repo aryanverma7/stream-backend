@@ -130,6 +130,12 @@ def _text(value, most: int, missing: str, too_long: str) -> str:
     return value
 
 
+# Everything reading a malformed body can raise. aiohttp has no single class for it: a multipart body cut off before its
+# closing boundary is an AssertionError, a bad _charset_ part a RuntimeError, an unknown charset a LookupError, broken
+# gzip or chunked data a RequestPayloadError. OSError stays out: a full disk is our fault, not the sender's.
+_BAD_BODY = (ValueError, LookupError, AssertionError, RuntimeError, EOFError, HttpProcessingError, web.RequestPayloadError)
+
+
 async def _body(request) -> dict:
     too_big = _Fail(413, "That is too much text. Please shorten it")
     if (request.content_length or 0) > MAX_BODY_BYTES:
@@ -138,7 +144,7 @@ async def _body(request) -> dict:
         body = await request.json()
     except web.HTTPRequestEntityTooLarge:
         raise too_big from None
-    except (ValueError, RecursionError, LookupError):  # LookupError: an unknown charset in Content-Type
+    except _BAD_BODY:  # RecursionError (deeply nested JSON) is a RuntimeError
         body = None
     if not isinstance(body, dict):
         raise _Fail(400, "Something went wrong sending that. Please try again")
@@ -373,7 +379,7 @@ async def _read_form(request, tmp: Path) -> tuple[dict, str, int]:
                 if len(raw) > 16 * 1024:
                     raise _Fail(400, f"{part.name} is too long")
             fields[part.name] = raw.decode("utf-8")
-    except (ValueError, HttpProcessingError):
+    except _BAD_BODY:
         raise _Fail(400, "Body must be multipart/form-data in UTF-8") from None
     if saved is None:
         raise _Fail(400, "file is missing")
