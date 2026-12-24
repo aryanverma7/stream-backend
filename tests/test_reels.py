@@ -1,5 +1,7 @@
 """Reel ratings: who gets in, blind ratings, the video route and the pipeline's side."""
+import asyncio
 import json
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -261,7 +263,8 @@ async def test_a_closed_reel_can_be_watched_but_not_rated(client):
     await upload(client)
     await rate(client, "asha")
     state = f"/api/reels-agent/reels/{KEY}/state"
-    assert await (await client.post(state, json={"open": False}, headers=AGENT)).json() == {"key": KEY, "open": False}
+    assert await (await client.post(state, json={"open": False}, headers=AGENT)).json() == {
+        "key": KEY, "open": False, "game": ""}
     r = await rate(client, "bela")
     assert r.status == 409 and (await r.json())["kind"] == "closed"
     assert (await rate(client, "asha")).status == 200  # unchanged
@@ -347,6 +350,7 @@ async def test_the_secret_guards_every_pipeline_route(client, monkeypatch):
     async def statuses(headers):
         return {(await upload(client, headers=headers)).status,
                 (await client.post(f"/api/reels-agent/reels/{KEY}/state", json={"open": True}, headers=headers)).status,
+                (await client.delete(f"/api/reels-agent/reels/{KEY}", headers=headers)).status,
                 (await answer(client, 1, headers, reply="x")).status,
                 (await client.get("/api/reels-agent/feedback", headers=headers)).status}
     assert await statuses({}) == {401} and await statuses({"X-Reels-Secret": "wrong"}) == {401}
@@ -371,6 +375,101 @@ async def test_upload_is_repeatable_and_leaves_no_temp_files(client, tmp_path, m
     assert (await upload(client, key="other_1")).status == 413
     assert len(list((tmp_path / "reels").iterdir())) == 1
     assert (await client.get("/api/reels/other_1", headers=H("asha"))).status == 404
+
+
+async def delete(client, key=KEY):
+    return await client.delete(f"/api/reels-agent/reels/{key}", headers=AGENT)
+
+
+@pytest.mark.asyncio
+async def test_delete_takes_everything_of_one_reel_and_the_key_starts_again(client, tmp_path):
+    assert (await delete(client)).status == 404
+    other = KEY + "_v1"  # its file name starts like the deleted reel's
+    for key in (KEY, other):
+        await upload(client, key=key)
+        await rate(client, "asha", f"/api/reels/{key}/versions/1/rating", notes=[{"start_s": 1, "text": "n"}])
+        await own(client, "POST", f"{key}/versions/1/comments", {"client_id": key, "text": "x"})
+    await upload(client, mp4(b"two"), what_changed="x")
+    old_url = (await (await client.get(f"/api/reels/{KEY}", headers=H("asha"))).json())["versions"][1]["video_url"]
+    next((tmp_path / "reels").glob(f"{KEY}_v2_*")).unlink()  # a lost file is no error
+
+    r = await delete(client)
+    assert r.status == 200 and await r.json() == {"key": KEY, "deleted": True}
+    assert (await delete(client)).status == 404
+    for table in ("reels", "reel_versions", "reel_ratings", "reel_notes", "reel_comments"):
+        assert db.get().execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 1, table
+    assert [p.name.startswith(other) for p in (tmp_path / "reels").iterdir()] == [True]
+    data = await (await own(client, "GET", "home")).json()
+    assert [r["key"] for r in data["reels"]] == [r["key"] for r in data["new_ratings"]] == [other]
+    assert (await client.get(old_url, headers=H("asha"))).status == 404 and (await rate(client, "asha")).status == 404
+
+    assert (await (await upload(client, mp4(b"new"))).json())["version"] == 1
+    v = (await (await own(client, "GET", KEY)).json())["versions"][0]
+    assert (v["rated"], v["ratings"], v["owner_comments"]) == (0, [], []) and v["video_url"] != old_url
+    assert await (await client.get(v["video_url"], headers=H("asha"))).read() == mp4(b"new")
+
+    await delete(client)
+    await delete(client, other)
+    data = await (await own(client, "GET", "home")).json()
+    assert data["reels"] == data["new_ratings"] == data["waiting_review"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_cannot_be_removed_does_not_fail_the_delete(client, tmp_path, monkeypatch):
+    await upload(client)
+    real = Path.unlink
+
+    def locked(self, *a, **kw):
+        if self.suffix == ".mp4":
+            raise PermissionError("locked")
+        return real(self, *a, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", locked)
+        assert (await delete(client)).status == 200
+    assert (await client.get(f"/api/reels/{KEY}", headers=H("asha"))).status == 404
+    assert (await upload(client)).status == 201  # over the file left behind
+    assert len(list((tmp_path / "reels").iterdir())) == 1
+
+
+@pytest.mark.asyncio
+async def test_delete_while_a_new_version_is_uploading(client, tmp_path, monkeypatch):
+    await upload(client)
+    read, waiting, go = reels_api._read_form, asyncio.Event(), asyncio.Event()
+
+    async def slow(*args):
+        out = await read(*args)
+        waiting.set()
+        await go.wait()
+        return out
+    monkeypatch.setattr(reels_api, "_read_form", slow)
+    sending = asyncio.create_task(upload(client, mp4(b"two"), show=False, what_changed="x"))
+    await waiting.wait()
+    assert (await delete(client)).status == 200
+    go.set()
+    r = await sending
+    assert r.status == 201 and (await r.json())["version"] == 1
+    assert [p.name for p in (tmp_path / "reels").iterdir()] == [
+        r["file"] for r in db.get().execute("SELECT file FROM reel_versions")]
+
+
+@pytest.mark.asyncio
+async def test_delete_while_the_video_is_playing(client, monkeypatch):
+    big = mp4(b"x" * 80_000)  # 8 MB: more than the socket buffers hold
+    await upload(client, big)
+    url = f"/api/reels/{KEY}/versions/1/video"
+    playing = await client.get(url, headers=H("asha"))
+    start = await playing.content.readexactly(1000)
+    assert (await delete(client)).status == 200
+    assert start + await playing.read() == big
+
+    await upload(client)
+    real = web.FileResponse.prepare
+
+    async def deleted_first(self, request):  # between the handler's check and the file being opened
+        assert (await delete(client)).status == 200
+        return await real(self, request)
+    monkeypatch.setattr(web.FileResponse, "prepare", deleted_first)
+    assert (await client.get(url, headers=H("asha"))).status == 404
 
 
 def raw_form(*first):
@@ -578,6 +677,49 @@ async def test_show_and_hide(client):
     assert r.status == 409 and ((await r.json())["kind"], (await r.json())["version"]) == ("new_version", 3)
     assert (await release(client, 9)).status == 404
     assert (await own(client, "POST", f"{KEY}/versions/3/release", {})).status == 400
+
+
+@pytest.mark.asyncio
+async def test_game_is_kept_per_version_and_state_sets_it_on_all(client):
+    async def games():
+        """A reviewer's list and reel, then the admin's list, reel and home, then the pipeline's feedback."""
+        paths = [("", H("bela")), (f"/{KEY}", H("bela")), ("", H("aryan", "admin")), (f"/{KEY}", H("aryan", "admin")),
+                 ("/home", H("aryan", "admin")), ("-agent/feedback", AGENT)]
+        got = [await (await client.get(f"/api/reels{p}", headers=h)).json() for p, h in paths]
+        return [(d["reels"][0] if "reels" in d else d)["game"] for d in got]
+
+    async def state(**body):
+        r = await client.post(f"/api/reels-agent/reels/{KEY}/state", json=body, headers=AGENT)
+        return r.status, await r.json()
+    await upload(client)
+    assert await games() == [""] * 6
+    await upload(client, mp4(b"two"), show=False, what_changed="x", game=" GTA V ")
+    assert await games() == ["", "", *["GTA V"] * 4]
+    await upload(client, mp4(b"three"), show=False, what_changed="x")  # left out: the reel keeps its game
+    assert await games() == ["", "", *["GTA V"] * 4]
+    assert (await upload(client, mp4(b"four"), what_changed="x", game="x" * 41)).status == 400
+
+    await upload(client, key="b_1", game="Other")
+    assert await state(game="Valorant") == (200, {"key": KEY, "open": True, "game": "Valorant"})
+    assert await games() == ["Valorant"] * 6
+    home = await (await own(client, "GET", "home")).json()
+    assert home["waiting_review"][0]["game"] == "Valorant" and home["reels"][1]["game"] == "Other"
+    await own(client, "PUT", f"{KEY}/versions/3/verdict", {"verdict": "approved"})
+    assert (await (await own(client, "GET", "home")).json())["approved_not_shown"][0]["game"] == "Valorant"
+
+    for bad in ({}, {"game": None}, {"game": 5}, {"open": False, "game": "x" * 41}, {"open": None, "game": "x"}):
+        assert (await state(**bad))[0] == 400, bad
+    assert await state(open=False) == (200, {"key": KEY, "open": False, "game": "Valorant"})
+    assert await state(open=True, game="") == (200, {"key": KEY, "open": True, "game": ""})
+
+
+def test_a_database_from_just_before_games_only_gets_the_column():
+    db.get().executescript(OLD_DDL)
+    reels_api._c().execute("UPDATE reel_versions SET released_at=NULL WHERE version=2")
+    db.get().execute("ALTER TABLE reel_versions DROP COLUMN game")
+    db._ensured.clear()
+    assert [tuple(r) for r in reels_api._c().execute("SELECT version, released_at, title, game FROM reel_versions")] == [
+        (1, 100, "Clutch", ""), (2, None, "Clutch", "")]
 
 
 # --- the owner's review ------------------------------------------------------------------------
