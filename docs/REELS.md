@@ -88,11 +88,11 @@ have `released_at` (`null` = in testing); the admin's home is better served by `
 {"key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "open": true, "created_at": 1798000000.0,
  "versions": [{
    "version": 2, "duration_s": 30.5, "size": 8123456, "what_changed": "Shorter intro", "uploaded_at": 1798090000.0,
-   "video_url": "/api/reels/2026-12-20-vod_3/versions/2/video",
+   "video_url": "/api/reels/2026-12-20-vod_3/versions/2/video?v=cd34ef56ab78",
    "rated": 3, "total": 5, "mine": null, "revealed": false, "average": null, "ratings": null
  }, {
    "version": 1, "duration_s": 34.0, "size": 9123456, "what_changed": "", "uploaded_at": 1798000000.0,
-   "video_url": "/api/reels/2026-12-20-vod_3/versions/1/video",
+   "video_url": "/api/reels/2026-12-20-vod_3/versions/1/video?v=ab12cd34ef56",
    "rated": 2, "total": 5, "revealed": true, "average": 6.5,
    "mine": {"name": "Asha", "owner": false, "score": 7, "reason": "Good hook", "would_share": true,
             "notes": [{"start_s": 22.5, "text": "Too long here"}], "updated_at": 1798001000.0},
@@ -146,7 +146,8 @@ a whole rating again, where `reason` and `would_share` may be left out.
 
 ### `GET /api/reels/{key}/versions/{version}/video`
 
-The mp4, with `Range` support (206, 416). A version's file never changes, so `video_url` can go straight into `<video src>`.
+The mp4, with `Range` support (206, 416). Put `video_url` into `<video src>` as it is: its `?v=` changes with the
+file, so a browser never plays a deleted reel from its cache after the same key is uploaded again.
 
 ### `GET /api/reels/overview` (admin only)
 
@@ -243,6 +244,13 @@ site**; the pipeline cannot release. The same file again (same sha256 on this re
 
 `{"open": false}` closes, `{"open": true}` reopens. Answers `{"key": "...", "open": false}`.
 
+### `DELETE /api/reels-agent/reels/{key}`
+
+Deletes the reel **for good**, with no undo: every version, rating, note and owner comment, and the video files. No body.
+Answers `{"key": "...", "deleted": true}`; 404 when there is no such reel, so also when a retry finds it already gone. A
+video file that is missing or cannot be removed is only logged. The same key uploaded later starts again at version 1 with
+nothing from before; so does an upload that was still running during the delete.
+
 ### `GET /api/reels-agent/feedback`
 
 ```json
@@ -251,7 +259,7 @@ site**; the pipeline cannot release. The same file again (same sha256 on this re
   "not_rated": ["chen"],
   "versions": [{
     "version": 1, "sha256": "ab12...", "duration_s": 34.0, "size": 9123456, "what_changed": "", "uploaded_at": 1798000000.0,
-    "video_url": "/api/reels/2026-12-20-vod_3/versions/1/video", "rated": 1, "total": 2, "average": 7.0,
+    "video_url": "/api/reels/2026-12-20-vod_3/versions/1/video?v=ab12cd34ef56", "rated": 1, "total": 2, "average": 7.0,
     "ratings": [{"name": "Asha", "owner": false, "score": 7, "reason": "Good hook", "would_share": true,
                  "notes": [{"start_s": 22.5, "text": "Too long here"}], "updated_at": 1798001000.0}],
     "released_at": 1798000500.0, "verdict": "changes", "owner_score": 6,

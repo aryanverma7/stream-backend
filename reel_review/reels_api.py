@@ -307,7 +307,9 @@ def _version(v, username: str, sees_all: bool) -> dict:
     revealed = sees_all or mine is not None
     out = {
         "version": v["version"], "duration_s": v["duration_s"], "size": v["size"], "what_changed": v["what_changed"],
-        "uploaded_at": v["uploaded_at"], "video_url": f"/api/reels/{v['reel_key']}/versions/{v['version']}/video",
+        "uploaded_at": v["uploaded_at"],
+        # ?v= is for the browser's cache: after a delete, the same key and version number can be another video.
+        "video_url": f"/api/reels/{v['reel_key']}/versions/{v['version']}/video?v={v['sha256'][:12]}",
         "rated": len(friends), "total": total,
         "mine": _rating_view(mine) if mine else None, "revealed": revealed,
         "average": round(sum(r["score"] for r in friends) / len(friends), 1) if revealed and friends else None,
@@ -496,7 +498,7 @@ async def video(request, s):
     path = folder() / v["file"]  # the name comes from the table, never from the request
     if not path.is_file():
         raise _Fail(404, "This video is missing")
-    # FileResponse answers Range itself (206, 416), which iOS needs. A version's file never changes.
+    # FileResponse answers Range itself (206, 416), which iOS needs. The file behind a video_url never changes.
     return web.FileResponse(path, headers={"Content-Type": "video/mp4", "Cache-Control": "private, max-age=86400"})
 
 
@@ -725,6 +727,26 @@ async def set_state(request):
 
 
 @_agent
+async def delete_reel(request):
+    """No await in here: an upload of the same key ends wholly before it (and goes too) or after it (a new version 1)."""
+    key = request.match_info["key"]
+    _reel(key)
+    files, of_reel = [v["file"] for v in _versions(key)], "version_id IN (SELECT id FROM reel_versions WHERE reel_key=?)"
+    with db.transaction() as conn:
+        for table in ("reel_notes", "reel_ratings", "reel_comments"):
+            conn.execute(f"DELETE FROM {table} WHERE {of_reel}", (key,))
+        conn.execute("DELETE FROM reel_versions WHERE reel_key=?", (key,))
+        conn.execute("DELETE FROM reels WHERE key=?", (key,))
+    for name in files:
+        try:
+            (folder() / name).unlink()
+        except OSError as e:
+            log.warning("Reel %s is deleted, but its file %s could not be removed: %s", key, name, type(e).__name__)
+    log.info("Reel %s deleted (%s versions)", key, len(files))
+    return _json({"key": key, "deleted": True})
+
+
+@_agent
 async def feedback(request):
     return _json(_everything())
 
@@ -765,5 +787,6 @@ def register_routes(app: web.Application) -> None:
     r.add_get(f"/api/reels{reel}{version}/video", video)
     r.add_post(f"/api/reels-agent/reels{reel}/versions", upload)
     r.add_post(f"/api/reels-agent/reels{reel}/state", set_state)
+    r.add_delete(f"/api/reels-agent/reels{reel}", delete_reel)
     r.add_get("/api/reels-agent/feedback", feedback)
     r.add_post(f"/api/reels-agent{comment}", answer_comment)
