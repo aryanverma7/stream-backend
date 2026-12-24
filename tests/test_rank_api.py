@@ -33,6 +33,10 @@ def match(red, blue):
         "teams": [{"team_id": "Red", "won": red}, {"team_id": "Blue", "won": blue}]}}
 
 
+def public(*match_ids):
+    return [valorant_rank._public_id(i) for i in match_ids]
+
+
 def calls(mock, part):
     return sum(len(v) for (_, url), v in mock.requests.items() if part in str(url))
 
@@ -82,7 +86,7 @@ async def test_win_loss_draw_and_one_lookup_per_match(client, upstream, now):
     body = await ask(client)
     assert {k: body[k] for k in ("tier_id", "tier", "rr")} == {"tier_id": 18, "tier": "Diamond 1", "rr": 84}
     assert [(m["id"], m["result"], m["rr_change"]) for m in body["matches"]] == [
-        ("w", "win", 20), ("l", "loss", -15), ("d", "draw", 0)]
+        (*public("w"), "win", 20), (*public("l"), "loss", -15), (*public("d"), "draw", 0)]
     assert body["matches"][0]["started_at"] == rows[0]["date"]
     now[0] += 61
     assert await ask(client) == body
@@ -107,11 +111,11 @@ async def test_many_callers_share_one_refresh_per_minute(client, upstream, now):
 async def test_three_lookups_per_refresh_newest_first(client, upstream, now):
     upstream.get(HISTORY, payload=history(*(entry(f"m{i}") for i in range(12))), repeat=True)
     upstream.get(ANY_MATCH, payload=match(True, False), repeat=True)
-    assert [m["id"] for m in (await ask(client))["matches"]] == ["m0", "m1", "m2"]
+    assert [m["id"] for m in (await ask(client))["matches"]] == public("m0", "m1", "m2")
     for _ in range(4):
         now[0] += 61
         body = await ask(client)
-    assert [m["id"] for m in body["matches"]] == [f"m{i}" for i in range(10)]
+    assert [m["id"] for m in body["matches"]] == public(*(f"m{i}" for i in range(10)))
 
 
 @pytest.mark.asyncio
@@ -122,7 +126,7 @@ async def test_an_unreadable_match_is_left_out_until_known(client, upstream, now
     assert (await ask(client))["matches"] == []
     upstream.get(ANY_MATCH, payload=match(True, False), repeat=True)
     now[0] += 61
-    assert [m["id"] for m in (await ask(client))["matches"]] == ["a", "b"]
+    assert [m["id"] for m in (await ask(client))["matches"]] == public("a", "b")
 
 
 @pytest.mark.asyncio
@@ -156,3 +160,31 @@ async def test_not_configured_is_503_without_a_call(client, upstream):
     config._data["henrik_api_key"] = ""
     await ask(client, 503)
     assert not upstream.requests
+
+
+@pytest.mark.asyncio
+async def test_the_real_match_id_never_leaves_and_the_opaque_one_is_stable(client, upstream):
+    real = "5f3c1b7e-9a42-4d0e-8c11-2b6f0e7d9a35"
+    upstream.get(HISTORY, payload=history(entry(real)), repeat=True)
+    upstream.get(MATCH + real, payload=match(True, False), repeat=True)
+    first = await ask(client)
+    assert real not in str(first)
+    assert re.fullmatch("[0-9a-f]{16}", first["matches"][0]["id"])
+    valorant_rank.forget_overlay()  # as after a restart
+    assert await ask(client) == first
+    assert calls(upstream, "mmr-history") == 2
+
+
+@pytest.mark.asyncio
+async def test_another_riot_id_drops_the_old_answer_and_results(client, upstream):
+    upstream.get(HISTORY, payload=history(entry("shared")))
+    upstream.get(MATCH + "shared", payload=match(True, False))
+    assert [m["result"] for m in (await ask(client))["matches"]] == ["win"]
+
+    config._data["riot_name"] = "Other"
+    config._data["riot_tag"] = "x"
+    upstream.get(HISTORY.replace("SecretName/tagx", "Other/x"), payload=history(entry("shared", -20)))
+    upstream.get(MATCH + "shared", payload=match(True, False))
+    # Same minute, same match: asked again, and this player was on the losing team.
+    assert [(m["result"], m["rr_change"]) for m in (await ask(client))["matches"]] == [("loss", -20)]
+    assert calls(upstream, "/match/") == 2

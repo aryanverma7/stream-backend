@@ -23,6 +23,8 @@ missing key and a mistyped Riot ID are three different fixes, and a
 command that silently does nothing looks identical to a bot that is down.
 """
 import asyncio
+import hashlib
+import hmac
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -212,6 +214,12 @@ def _result(match: dict, name: str, tag: str) -> str:
     return "loss" if any(won.values()) else "draw"
 
 
+def _public_id(match_id: str) -> str:
+    """Stable and opaque: anyone can look a real match id up and read the Riot ID in it."""
+    key = str(config.get("henrik_api_key", ""))
+    return hmac.new(key.encode(), match_id.encode(), hashlib.sha256).hexdigest()[:16]
+
+
 def _is_recent(match: dict) -> bool:
     try:
         started = datetime.fromisoformat(match["date"])
@@ -248,7 +256,7 @@ async def _refresh(account: tuple) -> dict:
     for match_id in known.keys() - {m["match_id"] for m in history}:
         del known[match_id]
     answer["matches"] = [
-        {"id": m["match_id"], "started_at": m.get("date"), "result": known[m["match_id"]],
+        {"id": _public_id(m["match_id"]), "started_at": m.get("date"), "result": known[m["match_id"]],
          "rr_change": m.get("last_change")}
         for m in history if m["match_id"] in known
     ]
