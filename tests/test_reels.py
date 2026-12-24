@@ -48,14 +48,35 @@ def mp4(tag=b"one"):
     return b"\0\0\0\x18ftypisom" + tag * 100
 
 
-async def upload(client, data=None, headers=AGENT, key=KEY, **fields):
+async def upload(client, data=None, headers=AGENT, key=KEY, show=True, **fields):
+    """Uploads a version and shows it to the friends, unless show=False leaves it in testing."""
     form = FormData()
     for k, v in {"title": "Clutch", "type": "valorant", "duration_s": "30.5", **fields}.items():
         if v is not None:
             form.add_field(k, v)
     if data is not False:
         form.add_field("file", data or mp4(), filename="a.mp4", content_type="video/mp4")
-    return await client.post(f"/api/reels-agent/reels/{key}/versions", data=form, headers=headers)
+    r = await client.post(f"/api/reels-agent/reels/{key}/versions", data=form, headers=headers)
+    if show and r.status == 201:
+        assert (await release(client, (await r.json())["version"], key=key)).status == 200
+    return r
+
+
+async def own(client, method, path, body=None, user="aryan", role="admin"):
+    return await client.request(method, f"/api/reels/{path}", json=body, headers=H(user, role))
+
+
+async def release(client, n, on=True, key=KEY):
+    return await own(client, "POST", f"{key}/versions/{n}/release", {"released": on})
+
+
+async def comment(client, n=1, client_id="c1", text="Cut this", start_s=2, **kw):
+    return await own(client, "POST", f"{KEY}/versions/{n}/comments",
+                     {"client_id": client_id, "text": text, "start_s": start_s}, **kw)
+
+
+async def answer(client, id_, headers=AGENT, **body):
+    return await client.post(f"/api/reels-agent/comments/{id_}", json=body, headers=headers)
 
 
 def rating(score=7, reason="good hook", share=True, **more):
@@ -326,6 +347,7 @@ async def test_the_secret_guards_every_pipeline_route(client, monkeypatch):
     async def statuses(headers):
         return {(await upload(client, headers=headers)).status,
                 (await client.post(f"/api/reels-agent/reels/{KEY}/state", json={"open": True}, headers=headers)).status,
+                (await answer(client, 1, headers, reply="x")).status,
                 (await client.get("/api/reels-agent/feedback", headers=headers)).status}
     assert await statuses({}) == {401} and await statuses({"X-Reels-Secret": "wrong"}) == {401}
     assert await statuses(H("aryan", "admin")) == {401}
@@ -412,3 +434,269 @@ async def test_the_owner_sees_ratings_without_rating(client):
     await rate(client, "asha", score=9)
     v = (await (await client.get(f"/api/reels/{KEY}", headers=H("aryan", "admin"))).json())["versions"][0]
     assert v["revealed"] and v["mine"] is None and v["ratings"][0]["score"] == 9
+
+
+# --- the testing stage -------------------------------------------------------------------------
+
+OLD_DDL = """
+CREATE TABLE reels (
+    key TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT NOT NULL,
+    open INTEGER NOT NULL DEFAULT 1, created_at REAL NOT NULL
+);
+CREATE TABLE reel_versions (
+    id INTEGER PRIMARY KEY, reel_key TEXT NOT NULL REFERENCES reels(key), version INTEGER NOT NULL,
+    sha256 TEXT NOT NULL, file TEXT NOT NULL, duration_s REAL NOT NULL, size INTEGER NOT NULL,
+    what_changed TEXT NOT NULL, uploaded_at REAL NOT NULL,
+    UNIQUE (reel_key, version), UNIQUE (reel_key, sha256)
+);
+CREATE TABLE reel_ratings (
+    version_id INTEGER NOT NULL REFERENCES reel_versions(id), username TEXT NOT NULL, name TEXT NOT NULL,
+    score INTEGER NOT NULL, reason TEXT NOT NULL, would_share INTEGER NOT NULL,
+    created_at REAL NOT NULL, updated_at REAL NOT NULL, PRIMARY KEY (version_id, username)
+);
+CREATE TABLE reel_notes (
+    id INTEGER PRIMARY KEY, version_id INTEGER NOT NULL, username TEXT NOT NULL, start_s REAL NOT NULL, text TEXT NOT NULL,
+    FOREIGN KEY (version_id, username) REFERENCES reel_ratings(version_id, username)
+);
+INSERT INTO reels VALUES ('2026-12-20-vod_3', 'Clutch', 'valorant', 1, 100);
+INSERT INTO reel_versions VALUES (1, '2026-12-20-vod_3', 1, 'aa', 'a.mp4', 30, 9, '', 100),
+                                 (2, '2026-12-20-vod_3', 2, 'bb', 'b.mp4', 30, 9, 'Shorter', 200);
+INSERT INTO reel_ratings VALUES (2, 'asha', 'Asha', 7, 'good', 1, 210, 220), (2, 'aryan', 'aryan', 4, 'meh', 0, 211, 221);
+INSERT INTO reel_notes VALUES (1, 2, 'asha', 3.5, 'here');
+"""
+
+
+def _old_rows():
+    return [[tuple(r) for r in db.get().execute(f"SELECT * FROM {t}")] for t in ("reels", "reel_ratings", "reel_notes")]
+
+
+@pytest.mark.asyncio
+async def test_migration_releases_what_friends_already_had_once(client, tmp_path):
+    db.get().executescript(OLD_DDL)
+    before = _old_rows()
+    row = await status_of(client, "asha")
+    assert (row["version"], row["status"], row["title"], row["created_at"], row["rated"]) == (2, "done", "Clutch", 100, 1)
+    assert _old_rows() == before
+    assert [tuple(r) for r in db.get().execute("SELECT version, released_at, verdict, title, type FROM reel_versions")] == [
+        (1, 100, "none", "Clutch", "valorant"), (2, 200, "none", "Clutch", "valorant")]
+    await upload(client, mp4(b"three"), show=False, what_changed="More")
+    db.use_path_for_tests(tmp_path / "reels.db")  # a restart must not release what is in testing
+    assert (await status_of(client, "asha"))["version"] == 2
+    assert (await release(client, 1, on=False)).status == 200  # nobody rated v1
+
+
+def test_a_migration_cut_short_leaves_the_old_database_and_runs_again(monkeypatch):
+    db.get().executescript(OLD_DDL.replace("INSERT INTO reel_ratings", "ALTER TABLE reel_versions ADD COLUMN type TEXT;"
+                                           "INSERT INTO reel_ratings"))  # makes the last ALTER fail
+    with pytest.raises(Exception, match="duplicate column"):
+        reels_api._c()
+    assert "released_at" not in {r["name"] for r in db.get().execute("PRAGMA table_info(reel_versions)")}
+    db.get().execute("ALTER TABLE reel_versions DROP COLUMN type")
+    assert reels_api._c().execute("SELECT COUNT(*) FROM reel_versions WHERE released_at=uploaded_at").fetchone()[0] == 2
+
+
+async def _all_replies(client, key, n):
+    """Everything a reviewer can ask about one version: (status, body) with the key and number blanked."""
+    asks = [("GET", key, None), ("GET", f"{key}/versions/{n}/video", None),
+            ("PUT", f"{key}/versions/{n}/rating", rating()), ("PUT", f"{key}/versions/{n}/rating", {"score": 99}),
+            ("POST", f"{key}/versions/{n}/release", {"released": True}),
+            ("PUT", f"{key}/versions/{n}/verdict", {"verdict": "approved"}),
+            ("POST", f"{key}/versions/{n}/comments", {"client_id": "x", "text": "x"})]
+    out = []
+    for method, path, body in asks:
+        r = await own(client, method, path, body, "bela", "reviewer")
+        out.append((r.status, await r.text()))
+    return out
+
+
+@pytest.mark.asyncio
+async def test_a_reel_in_testing_does_not_exist_for_a_reviewer(client):
+    await upload(client, show=False, title="SENTINEL-TITLE")
+    await own(client, "PUT", f"{KEY}/versions/1/rating", {"score": 9})
+    assert await (await client.get("/api/reels", headers=H("bela"))).json() == {"reels": []}
+    for state in (True, False):  # closing it changes nothing either
+        await client.post(f"/api/reels-agent/reels/{KEY}/state", json={"open": state}, headers=AGENT)
+        assert await _all_replies(client, KEY, 1) == await _all_replies(client, "no_1", 1)
+    assert [s for s, _ in await _all_replies(client, KEY, 1)] == [404, 404, 404, 404, 403, 403, 403]
+
+
+@pytest.mark.asyncio
+async def test_a_newer_version_in_testing_changes_nothing_a_reviewer_sees(client):
+    await upload(client)
+    await rate(client, "asha", score=9)
+    await rate(client, "bela", score=6)
+
+    async def seen():
+        replies = [await client.get(p, headers=H(u)) for u in ("bela", "chen") for p in ("/api/reels", f"/api/reels/{KEY}")]
+        return [(r.status, await r.text()) for r in replies]
+    before = await seen()
+    assert (await upload(client, mp4(b"two"), show=False, title="SENTINEL", type="SENTINEL",
+                         what_changed="SENTINEL")).status == 201
+    id_ = (await (await comment(client, text="SENTINEL")).json())["id"]
+    await comment(client, 2, "c2", text="SENTINEL")
+    await answer(client, id_, reply="SENTINEL", done_in=2)
+    for n in (1, 2):
+        await own(client, "PUT", f"{KEY}/versions/{n}/verdict", {"verdict": "changes"})
+    await own(client, "PUT", f"{KEY}/versions/2/rating", {"score": 3})
+    assert await seen() == before
+
+    missing = [(s, t) for s, t in (await _all_replies(client, KEY, 9))[1:]]
+    assert (await _all_replies(client, KEY, 2))[1:] == missing and missing[0][0] == missing[1][0] == 404
+    for method, path in (("PATCH", ""), ("DELETE", ""), ("POST", "/reopen")):
+        replies = [await own(client, method, f"comments/{i}{path}", {"text": "x"}, "bela", "reviewer") for i in (id_, 999)]
+        assert [r.status for r in replies] == [403, 403] and await replies[0].text() == await replies[1].text()
+    for method, path in (("GET", "home"), ("POST", "home/seen"), ("GET", "overview")):
+        assert (await own(client, method, path, None, "bela", "reviewer")).status == 403
+
+    r = await rate(client, "bela", score=5)  # v1 is still the one to rate
+    assert r.status == 200 and "SENTINEL" not in await r.text()
+    assert not {"released_at", "verdict", "owner_comments", "owner_score"} & (await r.json()).keys()
+    await release(client, 2)
+    assert (await status_of(client, "bela"))["title"] == "SENTINEL"
+    r = await rate(client, "bela", score=4)
+    assert r.status == 409 and (await r.json())["version"] == 2
+
+
+@pytest.mark.asyncio
+async def test_show_and_hide(client):
+    await upload(client, show=False)
+    first = await (await release(client, 1)).json()
+    assert first["released_at"] and (await (await release(client, 1)).json())["released_at"] == first["released_at"]
+    assert first["total"] == 3
+    await own(client, "PUT", f"{KEY}/versions/1/rating", {"score": 9})  # the owner's own does not count
+    for _ in range(2):
+        hidden = await (await release(client, 1, on=False)).json()
+        assert hidden["released_at"] is None and hidden["total"] == 0
+    assert (await rate(client, "asha")).status == 404
+    await release(client, 1)
+    await rate(client, "asha")
+    r = await release(client, 1, on=False)
+    assert r.status == 409 and (await r.json())["kind"] == "rated"
+    await upload(client, mp4(b"two"), show=False, what_changed="a")
+    await upload(client, mp4(b"three"), show=False, what_changed="b")
+    r = await release(client, 2)
+    assert r.status == 409 and ((await r.json())["kind"], (await r.json())["version"]) == ("new_version", 3)
+    assert (await release(client, 9)).status == 404
+    assert (await own(client, "POST", f"{KEY}/versions/3/release", {})).status == 400
+
+
+# --- the owner's review ------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_the_owner_can_save_a_score_alone_anywhere_any_time(client, monkeypatch):
+    monkeypatch.setattr(reels_api, "WRITES_PER_HOUR", 0)  # not for the owner
+    await upload(client)
+    await upload(client, mp4(b"two"), show=False, what_changed="a")
+    await client.post(f"/api/reels-agent/reels/{KEY}/state", json={"open": False}, headers=AGENT)
+    for n in (1, 2):
+        mine = (await (await own(client, "PUT", f"{KEY}/versions/{n}/rating", {"score": 4})).json())["mine"]
+        assert (mine["score"], mine["reason"], mine["would_share"], mine["notes"]) == (4, "", None, [])
+    full = rating(score=5, notes=[{"start_s": 1, "text": "n"}])
+    await own(client, "PUT", f"{KEY}/versions/1/rating", full)
+    v = await (await own(client, "PUT", f"{KEY}/versions/1/rating", {"score": 8})).json()
+    assert (v["owner_score"], v["mine"]["reason"], v["mine"]["would_share"]) == (8, "good hook", True)
+    assert v["mine"]["notes"] == full["notes"]
+    v = await (await own(client, "PUT", f"{KEY}/versions/1/rating", rating(score=8))).json()
+    assert v["mine"]["notes"] == []  # a whole rating still replaces everything, as an older page expects
+    assert (await own(client, "PUT", f"{KEY}/versions/1/rating", {"reason": "x"})).status == 400
+
+
+@pytest.mark.asyncio
+async def test_comments_are_saved_once_and_can_be_changed(client):
+    await upload(client, show=False)
+    first, again = await comment(client, start_s=30.9), await comment(client, start_s=30.9)
+    assert (first.status, again.status) == (201, 200) and await first.json() == await again.json()
+    c = await first.json()
+    assert (c["version"], c["start_s"], c["text"], c["reply"], c["done_in"]) == (1, 30.5, "Cut this", None, None)
+    assert (await (await comment(client, client_id="c2", start_s=None)).json())["start_s"] is None
+    c = await (await own(client, "PATCH", f"comments/{c['id']}", {"text": "Cut that", "start_s": None})).json()
+    assert (c["text"], c["start_s"]) == ("Cut that", None)
+    for bad in ({}, {"text": " "}, {"text": "x" * 2001}, {"start_s": 40}, {"start_s": True}):
+        assert (await own(client, "PATCH", f"comments/{c['id']}", bad)).status == 400, bad
+    for bad in (dict(client_id=""), dict(client_id=None), dict(client_id="x" * 65), dict(text=None), dict(start_s=-1)):
+        assert (await comment(client, **{"client_id": "c3", **bad})).status == 400, bad
+    assert (await own(client, "DELETE", f"comments/{c['id']}")).status == 200
+    assert (await own(client, "DELETE", f"comments/{c['id']}")).status == 404
+    assert (await (await comment(client, client_id="c4")).json())["id"] > c["id"]
+    await upload(client, mp4(b"two"), show=False, what_changed="a")
+    assert (await comment(client, 2, "c4")).status == 400
+
+
+@pytest.mark.asyncio
+async def test_open_comments_carry_over_and_the_pipeline_answers(client):
+    await upload(client)
+    a, b = [(await (await comment(client, client_id=i)).json())["id"] for i in ("a", "b")]
+    for bad in ({}, {"done_in": 1}, {"done_in": 2}, {"done_in": True}, {"reply": ""}, {"reply": "x" * 2001}):
+        assert (await answer(client, a, **bad)).status == 400, bad
+    assert (await answer(client, 999, reply="x")).status == 404
+    for n in (2, 3):
+        await upload(client, mp4(b"%d" % n), show=False, what_changed="x")
+    c = await (await answer(client, a, reply="Cut 2 s", done_in=2)).json()
+    assert (c["reply"], c["done_in"], c["text"]) == ("Cut 2 s", 2, "Cut this")
+
+    async def carried():
+        d = await (await own(client, "GET", KEY)).json()
+        assert d["reviewers"] == ["Asha", "bela", "chen"] and [len(v["owner_comments"]) for v in d["versions"]] == [0, 0, 2]
+        return [(c["id"], c["version"]) for c in d["carried_comments"]]
+    assert await carried() == [(b, 1)]
+    await answer(client, b, done_in=3)
+    assert await carried() == [(b, 1)]  # done in the newest one: still shown, to check it
+    c = await (await own(client, "POST", f"comments/{a}/reopen")).json()
+    assert c["done_in"] is None and c["reply"] == "Cut 2 s" and await carried() == [(a, 1), (b, 1)]
+
+    await own(client, "PUT", f"{KEY}/versions/3/verdict", {"verdict": "approved"})
+    assert (await own(client, "PUT", f"{KEY}/versions/3/verdict", {"verdict": "great"})).status == 400
+    await own(client, "PUT", f"{KEY}/versions/3/rating", {"score": 9})
+    reel = (await (await client.get("/api/reels-agent/feedback", headers=AGENT)).json())["reels"][0]
+    v3, _, v1 = reel["versions"]
+    assert (v3["verdict"], v3["owner_score"], v3["released_at"], v3["total"]) == ("approved", 9, None, 0)
+    assert reel["not_rated"] == ["Asha", "bela", "chen"] and v1["released_at"] and v1["owner_score"] is None
+    assert [c["id"] for c in v1["owner_comments"]] == [a, b]
+
+
+@pytest.mark.asyncio
+async def test_home(client, monkeypatch):
+    async def get():
+        return await (await own(client, "GET", "home")).json()
+    assert (await get())["reels"] == [] and (await get())["seen_up_to"] == 0
+    await upload(client)
+    await rate(client, "asha", score=9)
+    await rate(client, "bela", score=6)
+    await upload(client, mp4(b"two"), show=False, what_changed="x")
+    await comment(client, 2)
+    await upload(client, key="b_1")
+    data = await get()
+    row, other = data["reels"]
+    assert (row["stage"], row["version"], row["my_score"], row["open_comments"]) == ("testing", 2, None, 1)
+    assert row["friends"] == {"version": 1, "average": 7.5, "rated": 2, "total": 3, "not_rated": ["chen"],
+                              "votes": [{"name": "asha", "score": 9}, {"name": "bela", "score": 6}]}
+    assert other["stage"] == "with_friends" and [w["key"] for w in data["waiting_review"]] == [KEY]
+    assert data["people"] == [{"name": "Asha", "listed": True, "given": 1, "average": 9, "to_rate": 1},
+                              {"name": "bela", "listed": True, "given": 1, "average": 6, "to_rate": 1},
+                              {"name": "chen", "listed": True, "given": 0, "average": None, "to_rate": 2}]
+    assert [(r["name"], r["score"]) for r in data["new_ratings"]] == [("bela", 6), ("asha", 9)]
+
+    # Seen: only what was on the page, and never further than the newest rating.
+    await rate(client, "chen", score=2)
+    await own(client, "POST", "home/seen", {"up_to": data["seen_up_to"]})
+    assert [r["name"] for r in (await get())["new_ratings"]] == ["chen"]
+    await own(client, "POST", "home/seen", {"up_to": 9e12})
+    assert (await get())["new_ratings"] == []
+    await rate(client, "chen", score=3)
+    assert [r["score"] for r in (await get())["new_ratings"]] == [3]
+    await own(client, "POST", "home/seen", {"up_to": 0})  # never backwards
+    assert len((await get())["new_ratings"]) == 1
+    for bad in (None, True, "1", -1):
+        assert (await own(client, "POST", "home/seen", {"up_to": bad})).status == 400
+
+    for verdict in ("changes", "approved"):
+        await own(client, "PUT", f"{KEY}/versions/2/verdict", {"verdict": verdict})
+        data = await get()
+        assert data["reels"][0]["stage"] == verdict and data["waiting_review"] == []
+    assert [w["version"] for w in data["approved_not_shown"]] == [2]
+    await client.post(f"/api/reels-agent/reels/{KEY}/state", json={"open": False}, headers=AGENT)
+    monkeypatch.setitem(config._data, "reel_reviewer_usernames", ["chen"])
+    data = await get()
+    assert data["reels"][0]["stage"] == "closed" and data["approved_not_shown"] == []
+    assert {p["name"]: (p["listed"], p["to_rate"]) for p in data["people"]} == {
+        "chen": (True, 1), "asha": (False, 0), "bela": (False, 0)}
