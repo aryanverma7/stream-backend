@@ -263,7 +263,8 @@ async def test_a_closed_reel_can_be_watched_but_not_rated(client):
     await upload(client)
     await rate(client, "asha")
     state = f"/api/reels-agent/reels/{KEY}/state"
-    assert await (await client.post(state, json={"open": False}, headers=AGENT)).json() == {"key": KEY, "open": False}
+    assert await (await client.post(state, json={"open": False}, headers=AGENT)).json() == {
+        "key": KEY, "open": False, "game": ""}
     r = await rate(client, "bela")
     assert r.status == 409 and (await r.json())["kind"] == "closed"
     assert (await rate(client, "asha")).status == 200  # unchanged
@@ -676,6 +677,49 @@ async def test_show_and_hide(client):
     assert r.status == 409 and ((await r.json())["kind"], (await r.json())["version"]) == ("new_version", 3)
     assert (await release(client, 9)).status == 404
     assert (await own(client, "POST", f"{KEY}/versions/3/release", {})).status == 400
+
+
+@pytest.mark.asyncio
+async def test_game_is_kept_per_version_and_state_sets_it_on_all(client):
+    async def games():
+        """A reviewer's list and reel, then the admin's list, reel and home, then the pipeline's feedback."""
+        paths = [("", H("bela")), (f"/{KEY}", H("bela")), ("", H("aryan", "admin")), (f"/{KEY}", H("aryan", "admin")),
+                 ("/home", H("aryan", "admin")), ("-agent/feedback", AGENT)]
+        got = [await (await client.get(f"/api/reels{p}", headers=h)).json() for p, h in paths]
+        return [(d["reels"][0] if "reels" in d else d)["game"] for d in got]
+
+    async def state(**body):
+        r = await client.post(f"/api/reels-agent/reels/{KEY}/state", json=body, headers=AGENT)
+        return r.status, await r.json()
+    await upload(client)
+    assert await games() == [""] * 6
+    await upload(client, mp4(b"two"), show=False, what_changed="x", game=" GTA V ")
+    assert await games() == ["", "", *["GTA V"] * 4]
+    await upload(client, mp4(b"three"), show=False, what_changed="x")  # left out: the reel keeps its game
+    assert await games() == ["", "", *["GTA V"] * 4]
+    assert (await upload(client, mp4(b"four"), what_changed="x", game="x" * 41)).status == 400
+
+    await upload(client, key="b_1", game="Other")
+    assert await state(game="Valorant") == (200, {"key": KEY, "open": True, "game": "Valorant"})
+    assert await games() == ["Valorant"] * 6
+    home = await (await own(client, "GET", "home")).json()
+    assert home["waiting_review"][0]["game"] == "Valorant" and home["reels"][1]["game"] == "Other"
+    await own(client, "PUT", f"{KEY}/versions/3/verdict", {"verdict": "approved"})
+    assert (await (await own(client, "GET", "home")).json())["approved_not_shown"][0]["game"] == "Valorant"
+
+    for bad in ({}, {"game": None}, {"game": 5}, {"open": False, "game": "x" * 41}, {"open": None, "game": "x"}):
+        assert (await state(**bad))[0] == 400, bad
+    assert await state(open=False) == (200, {"key": KEY, "open": False, "game": "Valorant"})
+    assert await state(open=True, game="") == (200, {"key": KEY, "open": True, "game": ""})
+
+
+def test_a_database_from_just_before_games_only_gets_the_column():
+    db.get().executescript(OLD_DDL)
+    reels_api._c().execute("UPDATE reel_versions SET released_at=NULL WHERE version=2")
+    db.get().execute("ALTER TABLE reel_versions DROP COLUMN game")
+    db._ensured.clear()
+    assert [tuple(r) for r in reels_api._c().execute("SELECT version, released_at, title, game FROM reel_versions")] == [
+        (1, 100, "Clutch", ""), (2, None, "Clutch", "")]
 
 
 # --- the owner's review ------------------------------------------------------------------------

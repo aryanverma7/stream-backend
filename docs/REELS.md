@@ -23,7 +23,7 @@ flat finder while `flats_open_login` is on. The editor and flat-finder accounts 
 **Every upload starts in testing**: only the admin and the pipeline see it, until the admin releases it ("Show to friends").
 For a reviewer an unreleased version does not exist. It is in no list, count or error, its routes answer the same 404 as
 a made-up version, and a reel without a released version is a 404. Their "newest version" is the newest *released* one, so
-friends go on rating v2 while v3 is in testing. Title and type also come from the newest released version, and `created_at`
+friends go on rating v2 while v3 is in testing. Title, type and game also come from the newest released version, and `created_at`
 is the upload time of the oldest released one. The one visible trace is the number: a first release can be version 3.
 (Versions uploaded before this stage existed were all marked released, once, when the database was upgraded.)
 
@@ -66,11 +66,12 @@ Someone who is added after being told `not_listed` may get `signed_out` next: th
 
 ### `GET /api/reels`
 
-Oldest reel first. The fields describe the newest version the caller can see, the one to rate.
+Oldest reel first. The fields describe the newest version the caller can see, the one to rate. `game` is `""` when unknown,
+here and everywhere else.
 
 ```json
 {"reels": [{
-  "key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "open": true, "created_at": 1798000000.0,
+  "key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "game": "Valorant", "open": true, "created_at": 1798000000.0,
   "version": 2, "duration_s": 30.5, "what_changed": "Shorter intro", "uploaded_at": 1798090000.0,
   "rated": 3, "total": 5, "average": null, "my_score": null, "status": "new_version"
 }]}
@@ -85,7 +86,7 @@ have `released_at` (`null` = in testing); the admin's home is better served by `
 `versions` is newest first; the first one is the one to rate.
 
 ```json
-{"key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "open": true, "created_at": 1798000000.0,
+{"key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "game": "Valorant", "open": true, "created_at": 1798000000.0,
  "versions": [{
    "version": 2, "duration_s": 30.5, "size": 8123456, "what_changed": "Shorter intro", "uploaded_at": 1798090000.0,
    "video_url": "/api/reels/2026-12-20-vod_3/versions/2/video?v=cd34ef56ab78",
@@ -158,13 +159,13 @@ The same JSON as `feedback` below: the full feedback of every reel.
 ### `GET /api/reels/home`
 
 ```json
-{"waiting_review": [{"key": "2026-12-20-vod_3", "title": "Clutch", "version": 2, "uploaded_at": 1798090000.0}],
+{"waiting_review": [{"key": "2026-12-20-vod_3", "title": "Clutch", "game": "Valorant", "version": 2, "uploaded_at": 1798090000.0}],
  "approved_not_shown": [],
  "new_ratings": [{"key": "2026-12-20-vod_3", "title": "Clutch", "version": 1, "name": "bela", "score": 6,
                   "updated_at": 1798002000.0}],
  "seen_up_to": 1798002000.0,
  "reels": [{
-   "key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "open": true, "created_at": 1798000000.0,
+   "key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "game": "Valorant", "open": true, "created_at": 1798000000.0,
    "version": 2, "uploaded_at": 1798090000.0, "stage": "testing", "verdict": "none", "released_at": null,
    "my_score": null, "open_comments": 1,
    "friends": {"version": 1, "average": 7.5, "rated": 2, "total": 3,
@@ -223,11 +224,11 @@ Header `X-Reels-Secret`. Without the right one every route answers 401.
 ### `POST /api/reels-agent/reels/{key}/versions`
 
 `key` is `<vod>_<row>` (letters, digits, `-`, `_`, with a `_` between non-empty parts of up to 60). Multipart form:
-`title` (200 characters), `type` (40), `duration_s` (seconds, up to 600), `what_changed` (2000; required from version 2 on),
+`title` (200 characters), `type` (40), `game` (40, optional), `duration_s` (seconds, up to 600), `what_changed` (2000; required from version 2 on),
 `file` (mp4, up to 40 MB; a QuickTime `.mov` is refused).
 
 ```bash
-curl -H "X-Reels-Secret: $REELS_SECRET" -F title="Clutch" -F type=valorant -F duration_s=30.5 \
+curl -H "X-Reels-Secret: $REELS_SECRET" -F title="Clutch" -F type=valorant -F game=Valorant -F duration_s=30.5 \
   -F what_changed="Shorter intro" -F file=@reel.mp4 "https://<hub>/api/reels-agent/reels/2026-12-20-vod_3/versions"
 ```
 
@@ -235,14 +236,16 @@ curl -H "X-Reels-Secret: $REELS_SECRET" -F title="Clutch" -F type=valorant -F du
 {"key": "2026-12-20-vod_3", "version": 2, "sha256": "ab12...", "created": true, "open": true}
 ```
 
-201 for a new version, which also updates the reel's title and type. **It is in testing until the admin releases it on the
+201 for a new version, which also updates the reel's title, type and game (no `game` field = the previous version's). **It is in testing until the admin releases it on the
 site**; the pipeline cannot release. The same file again (same sha256 on this reel, any version) is a 200 with
 `created: false` and changes nothing, so a retry is safe. Uploading does not reopen a closed reel. Friends read
 `what_changed` once the version is released. Export with `+faststart` so playback starts at once.
 
 ### `POST /api/reels-agent/reels/{key}/state`
 
-`{"open": false}` closes, `{"open": true}` reopens. Answers `{"key": "...", "open": false}`.
+`{"open": false}` closes, `{"open": true}` reopens. `{"game": "Valorant"}` (up to 40 characters, `""` = unknown) sets the
+game on every version of the reel, released or not. Send either key or both; one left out stays as it is. Answers
+`{"key": "...", "open": false, "game": "Valorant"}`.
 
 ### `DELETE /api/reels-agent/reels/{key}`
 
@@ -255,7 +258,7 @@ nothing from before; so does an upload that was still running during the delete.
 
 ```json
 {"reels": [{
-  "key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "open": true, "created_at": 1798000000.0,
+  "key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "game": "Valorant", "open": true, "created_at": 1798000000.0,
   "not_rated": ["chen"],
   "versions": [{
     "version": 1, "sha256": "ab12...", "duration_s": 34.0, "size": 9123456, "what_changed": "", "uploaded_at": 1798000000.0,
