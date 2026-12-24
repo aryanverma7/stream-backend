@@ -138,9 +138,10 @@ async def site_config(request: web.Request) -> web.Response:
 
 
 def register_public_routes(app: web.Application):
-    from stream import commands
+    from stream import commands, valorant_rank
 
     app.router.add_get("/api/commands", commands.list_commands)
+    app.router.add_get("/api/rank", valorant_rank.get_rank)
     app.router.add_get("/api/public/clips", list_clips)
     app.router.add_get("/api/public/live-status", live_status)
     app.router.add_get("/api/public/videos", list_videos)
