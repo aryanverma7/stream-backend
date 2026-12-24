@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS reel_versions (
     id INTEGER PRIMARY KEY, reel_key TEXT NOT NULL REFERENCES reels(key), version INTEGER NOT NULL,
     sha256 TEXT NOT NULL, file TEXT NOT NULL, duration_s REAL NOT NULL, size INTEGER NOT NULL,
     what_changed TEXT NOT NULL, uploaded_at REAL NOT NULL, released_at REAL, verdict TEXT NOT NULL DEFAULT 'none',
-    title TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '', game TEXT NOT NULL DEFAULT '',
     UNIQUE (reel_key, version), UNIQUE (reel_key, sha256)
 );
 CREATE TABLE IF NOT EXISTS reel_ratings (
@@ -78,18 +78,20 @@ class _Fail(Exception):
 
 
 def _migrate() -> None:
-    """A database from before the testing stage: every version in it was already with the friends."""
+    """Adds the columns an older database lacks."""
     have = {r["name"] for r in db.get().execute("PRAGMA table_info(reel_versions)")}
-    if not have or "released_at" in have:
+    if not have or "game" in have:
         return
     # The new columns are the mark that this ran, and SQLite rolls ALTER back too: a power cut leaves all or nothing.
     with db.transaction() as conn:
-        conn.execute("ALTER TABLE reel_versions ADD COLUMN released_at REAL")
-        conn.execute("ALTER TABLE reel_versions ADD COLUMN verdict TEXT NOT NULL DEFAULT 'none'")
-        conn.execute("ALTER TABLE reel_versions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
-        conn.execute("ALTER TABLE reel_versions ADD COLUMN type TEXT NOT NULL DEFAULT ''")
-        conn.execute("UPDATE reel_versions SET released_at=uploaded_at, "
-                     "title=(SELECT title FROM reels WHERE key=reel_key), type=(SELECT type FROM reels WHERE key=reel_key)")
+        if "released_at" not in have:  # from before the testing stage: every version was already with the friends
+            conn.execute("ALTER TABLE reel_versions ADD COLUMN released_at REAL")
+            conn.execute("ALTER TABLE reel_versions ADD COLUMN verdict TEXT NOT NULL DEFAULT 'none'")
+            conn.execute("ALTER TABLE reel_versions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE reel_versions ADD COLUMN type TEXT NOT NULL DEFAULT ''")
+            conn.execute("UPDATE reel_versions SET released_at=uploaded_at, title=(SELECT title FROM reels WHERE "
+                         "key=reel_key), type=(SELECT type FROM reels WHERE key=reel_key)")
+        conn.execute("ALTER TABLE reel_versions ADD COLUMN game TEXT NOT NULL DEFAULT ''")
 
 
 def _c():
@@ -156,6 +158,13 @@ def _text(value, most: int, missing: str, too_long: str) -> str:
     if len(value) > most:
         raise _Fail(400, too_long)
     return value
+
+
+def _game(value) -> str:
+    """Empty means unknown."""
+    if isinstance(value, str) and not value.strip():
+        return ""
+    return _text(value, 40, "game must be text", "game is over 40 characters")
 
 
 # Everything reading a malformed body can raise. aiohttp has no single class for it: a multipart body cut off before its
@@ -250,13 +259,14 @@ def _versions(key: str) -> list:
 
 def _visible(reel, admin: bool) -> tuple[dict, list] | None:
     """The reel and its versions, newest first, as this person may know them; None when there is nothing to see.
-    A reviewer's title, type and date come from released versions too: an upload in testing changes the reel's own."""
-    rows, view = _versions(reel["key"]), _reel_view(reel)
+    A reviewer's title, type, game and date come from released versions too: an upload in testing changes the reel's."""
+    rows = [v for v in _versions(reel["key"]) if admin or v["released_at"] is not None]
+    if not rows:
+        return None
+    view = _reel_view(reel, rows[0])
     if not admin:
-        rows = [v for v in rows if v["released_at"] is not None]
-        if rows:
-            view |= {"title": rows[0]["title"], "type": rows[0]["type"], "created_at": rows[-1]["uploaded_at"]}
-    return (view, rows) if rows else None
+        view |= {"title": rows[0]["title"], "type": rows[0]["type"], "created_at": rows[-1]["uploaded_at"]}
+    return view, rows
 
 
 def _asked_reel(request, s) -> tuple[dict, list]:
@@ -307,7 +317,9 @@ def _version(v, username: str, sees_all: bool) -> dict:
     revealed = sees_all or mine is not None
     out = {
         "version": v["version"], "duration_s": v["duration_s"], "size": v["size"], "what_changed": v["what_changed"],
-        "uploaded_at": v["uploaded_at"], "video_url": f"/api/reels/{v['reel_key']}/versions/{v['version']}/video",
+        "uploaded_at": v["uploaded_at"],
+        # ?v= is for the browser's cache: after a delete, the same key and version number can be another video.
+        "video_url": f"/api/reels/{v['reel_key']}/versions/{v['version']}/video?v={v['sha256'][:12]}",
         "rated": len(friends), "total": total,
         "mine": _rating_view(mine) if mine else None, "revealed": revealed,
         "average": round(sum(r["score"] for r in friends) / len(friends), 1) if revealed and friends else None,
@@ -320,9 +332,10 @@ def _version(v, username: str, sees_all: bool) -> dict:
     return out
 
 
-def _reel_view(reel) -> dict:
-    return {"key": reel["key"], "title": reel["title"], "type": reel["type"], "open": bool(reel["open"]),
-            "created_at": reel["created_at"]}
+def _reel_view(reel, newest) -> dict:
+    """`newest` is the newest version the caller may see; the game is kept only on versions."""
+    return {"key": reel["key"], "title": reel["title"], "type": reel["type"], "game": newest["game"],
+            "open": bool(reel["open"]), "created_at": reel["created_at"]}
 
 
 def _newest_released(rows: list):
@@ -344,7 +357,7 @@ def _everything() -> dict:
         versions = [{**_version(v, "", True), "sha256": v["sha256"]} for v in rows]
         for v in versions:
             del v["mine"], v["revealed"]
-        out.append({**_reel_view(reel), "not_rated": _not_rated(_newest_released(rows)), "versions": versions})
+        out.append({**_reel_view(reel, rows[0]), "not_rated": _not_rated(_newest_released(rows)), "versions": versions})
     return {"reels": out}
 
 
@@ -381,12 +394,13 @@ def _home(username: str) -> dict:
             stage = "with_friends"
         else:
             stage = "testing" if v["verdict"] == "none" else v["verdict"]
-        short = {"key": reel["key"], "title": reel["title"], "version": v["version"], "uploaded_at": v["uploaded_at"]}
+        short = {"key": reel["key"], "title": reel["title"], "game": v["game"], "version": v["version"],
+                 "uploaded_at": v["uploaded_at"]}
         if stage == "testing":
             waiting.append(short)
         elif stage == "approved":
             approved.append(short)
-        out.append({**_reel_view(reel), "version": v["version"], "uploaded_at": v["uploaded_at"], "stage": stage,
+        out.append({**_reel_view(reel, v), "version": v["version"], "uploaded_at": v["uploaded_at"], "stage": stage,
                     "verdict": v["verdict"], "released_at": v["released_at"], "my_score": mine["score"] if mine else None,
                     "open_comments": sum(c["done_in"] is None for row in rows for c in _comments(row)),
                     "friends": friends})
@@ -496,7 +510,7 @@ async def video(request, s):
     path = folder() / v["file"]  # the name comes from the table, never from the request
     if not path.is_file():
         raise _Fail(404, "This video is missing")
-    # FileResponse answers Range itself (206, 416), which iOS needs. A version's file never changes.
+    # FileResponse answers Range itself (206, 416), which iOS needs. The file behind a video_url never changes.
     return web.FileResponse(path, headers={"Content-Type": "video/mp4", "Cache-Control": "private, max-age=86400"})
 
 
@@ -672,6 +686,8 @@ def _add_version(key: str, fields: dict, sha: str, size: int, tmp: Path) -> tupl
     if not 0 < duration <= MAX_DURATION_S:
         raise _Fail(400, f"duration_s must be seconds, more than 0 and at most {MAX_DURATION_S}")
     rows = _versions(key)
+    # Left out on a new version: the reel keeps the game it has.
+    game = _game(fields["game"]) if "game" in fields else rows[0]["game"] if rows else ""
     for v in rows:
         if v["sha256"] == sha:
             if not (tmp.parent / v["file"]).is_file():
@@ -686,8 +702,8 @@ def _add_version(key: str, fields: dict, sha: str, size: int, tmp: Path) -> tupl
         conn.execute("INSERT INTO reels (key, title, type, created_at) VALUES (?,?,?,?) "
                      "ON CONFLICT(key) DO UPDATE SET title=excluded.title, type=excluded.type", (key, title, kind, now))
         conn.execute("INSERT INTO reel_versions (reel_key, version, sha256, file, duration_s, size, what_changed, "
-                     "uploaded_at, title, type) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                     (key, version, sha, name, duration, size, changed, now, title, kind))
+                     "uploaded_at, title, type, game) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (key, version, sha, name, duration, size, changed, now, title, kind, game))
     log.info("Reel %s version %s uploaded (%s bytes)", key, version, size)
     return version, True
 
@@ -716,12 +732,39 @@ async def upload(request):
 
 @_agent
 async def set_state(request):
-    key, is_open = request.match_info["key"], (await _body(request)).get("open")
-    if not isinstance(is_open, bool):
+    key, body = request.match_info["key"], await _body(request)
+    if not body.keys() & {"open", "game"}:
+        raise _Fail(400, "Send open, game or both")
+    if "open" in body and not isinstance(body["open"], bool):
         raise _Fail(400, "open must be true or false")
+    game = _game(body["game"]) if "game" in body else None
     _reel(key)
-    _c().execute("UPDATE reels SET open=? WHERE key=?", (int(is_open), key))
-    return _json({"key": key, "open": is_open})
+    with db.transaction() as conn:
+        if "open" in body:
+            conn.execute("UPDATE reels SET open=? WHERE key=?", (int(body["open"]), key))
+        if game is not None:
+            conn.execute("UPDATE reel_versions SET game=? WHERE reel_key=?", (game, key))
+    return _json({"key": key, "open": bool(_reel(key)["open"]), "game": _versions(key)[0]["game"]})
+
+
+@_agent
+async def delete_reel(request):
+    """No await in here: an upload of the same key ends wholly before it (and goes too) or after it (a new version 1)."""
+    key = request.match_info["key"]
+    _reel(key)
+    files, of_reel = [v["file"] for v in _versions(key)], "version_id IN (SELECT id FROM reel_versions WHERE reel_key=?)"
+    with db.transaction() as conn:
+        for table in ("reel_notes", "reel_ratings", "reel_comments"):
+            conn.execute(f"DELETE FROM {table} WHERE {of_reel}", (key,))
+        conn.execute("DELETE FROM reel_versions WHERE reel_key=?", (key,))
+        conn.execute("DELETE FROM reels WHERE key=?", (key,))
+    for name in files:
+        try:
+            (folder() / name).unlink()
+        except OSError as e:
+            log.warning("Reel %s is deleted, but its file %s could not be removed: %s", key, name, type(e).__name__)
+    log.info("Reel %s deleted (%s versions)", key, len(files))
+    return _json({"key": key, "deleted": True})
 
 
 @_agent
@@ -765,5 +808,6 @@ def register_routes(app: web.Application) -> None:
     r.add_get(f"/api/reels{reel}{version}/video", video)
     r.add_post(f"/api/reels-agent/reels{reel}/versions", upload)
     r.add_post(f"/api/reels-agent/reels{reel}/state", set_state)
+    r.add_delete(f"/api/reels-agent/reels{reel}", delete_reel)
     r.add_get("/api/reels-agent/feedback", feedback)
     r.add_post(f"/api/reels-agent{comment}", answer_comment)
