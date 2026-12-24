@@ -22,9 +22,13 @@ under a match anyway, so nothing is lost.
 missing key and a mistyped Riot ID are three different fixes, and a
 command that silently does nothing looks identical to a bot that is down.
 """
+import asyncio
 import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import aiohttp
+from aiohttp import web
 
 from core.config import config
 from core.logger import get_logger
@@ -153,3 +157,131 @@ async def handle_chat_command(event: dict) -> None:
 
     if config.get("roulette_chat_replies_enabled", True):
         await streamerbot.send_chat_message(reply, platform=chat["platform"] or "twitch")
+
+
+# --- GET /api/rank, for the rank overlay ---
+
+OVERLAY_CACHE_SECONDS = 60
+OVERLAY_FAILURE_CACHE_SECONDS = 20
+OVERLAY_STALE_SECONDS = 600
+OVERLAY_TIMEOUT_SECONDS = 15
+OVERLAY_MATCHES = 10
+LOOKUPS_PER_REFRESH = 3
+RESULT_WINDOW = timedelta(hours=24)
+
+_clock = time.monotonic  # tests replace it
+_lock = asyncio.Lock()
+_overlay: dict = {}
+
+
+def forget_overlay() -> None:
+    _overlay.clear()
+    _overlay.update(account=None, answer=None, answered_at=0.0, next_try=0.0, results={})
+
+
+forget_overlay()
+
+
+def _account() -> tuple:
+    return tuple(str(config.get(key, default) or default) for key, default in (
+        ("riot_region", "ap"), ("riot_platform", "pc"), ("riot_name", ""), ("riot_tag", "")))
+
+
+async def _get_data(session: aiohttp.ClientSession, *path: str):
+    """The `data` of one HenrikDev answer. Errors carry no URL: it holds the Riot ID."""
+    url = "/".join([API_BASE, *(quote(part, safe="") for part in path)])
+    try:
+        async with session.get(url, headers={"Authorization": config.get("henrik_api_key", "")}) as resp:
+            if resp.status != 200:
+                raise RankUnavailable(f"{path[1]} answered {resp.status}")
+            return (await resp.json())["data"]
+    except RankUnavailable:
+        raise
+    except Exception as e:
+        raise RankUnavailable(f"{path[1]} failed ({type(e).__name__})") from None
+
+
+def _result(match: dict, name: str, tag: str) -> str:
+    """win/loss/draw from a v4 match; last_change alone cannot tell a draw from a loss."""
+    me = (name.casefold(), tag.casefold())
+    team = next(p["team_id"] for p in match["players"]
+                if (str(p.get("name")).casefold(), str(p.get("tag")).casefold()) == me)
+    won = {t["team_id"]: t["won"] for t in match["teams"]}
+    if won[team]:
+        return "win"
+    return "loss" if any(won.values()) else "draw"
+
+
+def _is_recent(match: dict) -> bool:
+    try:
+        started = datetime.fromisoformat(match["date"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - started < RESULT_WINDOW
+
+
+async def _refresh(account: tuple) -> dict:
+    region, platform, name, tag = account
+    known = _overlay["results"]
+
+    async def look_up(session, match_id):
+        try:
+            known[match_id] = _result(await _get_data(session, "v4", "match", region, match_id), name, tag)
+        except RankUnavailable as e:
+            log.warning(f"Rank overlay: match result not read: {e}")
+        except Exception as e:  # an unexpected shape; the match stays out until it can be read
+            log.warning(f"Rank overlay: match result not understood ({type(e).__name__})")
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=OVERLAY_TIMEOUT_SECONDS)) as session:
+        data = await _get_data(session, "v2", "mmr-history", region, platform, name, tag)
+        try:
+            history = data["history"][:OVERLAY_MATCHES]
+            current = history[0]
+            answer = {"tier_id": current["tier"]["id"], "tier": current["tier"]["name"], "rr": current["rr"]}
+            wanted = [m["match_id"] for m in history if m["match_id"] not in known and _is_recent(m)]
+        except (KeyError, IndexError, TypeError) as e:
+            raise RankUnavailable(f"mmr-history had no rank in it ({type(e).__name__})") from None
+        await asyncio.gather(*(look_up(session, i) for i in wanted[:LOOKUPS_PER_REFRESH]))
+
+    for match_id in known.keys() - {m["match_id"] for m in history}:
+        del known[match_id]
+    answer["matches"] = [
+        {"id": m["match_id"], "started_at": m.get("date"), "result": known[m["match_id"]],
+         "rr_change": m.get("last_change")}
+        for m in history if m["match_id"] in known
+    ]
+    return answer
+
+
+async def overlay_rank() -> "dict | None":
+    """The overlay's answer, or None. One refresh at a time and per minute, however many callers."""
+    async with _lock:
+        account = _account()
+        if _overlay["account"] != account:  # another Riot ID: the old results are not its results
+            forget_overlay()
+            _overlay["account"] = account
+        if _clock() >= _overlay["next_try"]:
+            try:
+                answer = await _refresh(account)
+                _overlay.update(answer=answer, answered_at=_clock(), next_try=_clock() + OVERLAY_CACHE_SECONDS)
+            except RankUnavailable as e:
+                log.warning(f"Rank overlay refresh failed: {e}")
+                _overlay["next_try"] = _clock() + OVERLAY_FAILURE_CACHE_SECONDS
+        if _overlay["answer"] is not None and _clock() - _overlay["answered_at"] < OVERLAY_STALE_SECONDS:
+            return _overlay["answer"]
+        return None
+
+
+async def get_rank(request: web.Request) -> web.Response:
+    """GET /api/rank. Public (OPEN_PATHS), so a failure says nothing about the key or the account."""
+    # OBS loads the overlay as a local file (origin "null").
+    headers = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
+    if not is_configured():
+        log.warning("Rank overlay: henrik_api_key, riot_name or riot_tag is not set")
+        return web.json_response({"error": "rank is not set up"}, status=503, headers=headers)
+    answer = await overlay_rank()
+    if answer is None:
+        return web.json_response({"error": "rank is unavailable right now"}, status=503, headers=headers)
+    return web.json_response(answer, headers=headers)
