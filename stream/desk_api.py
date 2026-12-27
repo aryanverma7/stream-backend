@@ -123,11 +123,26 @@ def _gemini(value) -> None:
         _time_or_null(g[key], f"gemini.{key}")
 
 
+def _whole(value, top: int, name: str) -> None:
+    if type(value) is not int or not 0 <= value <= top:
+        raise BadUsage(f"{name} must be a whole number from 0 to {top}")
+
+
+def _gemini_chat(value) -> None:
+    c = _obj(value, ("checks_5h", "checks_week", "used_5h_pct", "used_week_pct", "set_at"), "gemini_chat")
+    for key in ("checks_5h", "checks_week"):
+        _whole(c[key], MAX_REQUESTS, f"gemini_chat.{key}")
+    for key in ("used_5h_pct", "used_week_pct"):  # null until the owner types it in, and again once it is too old
+        if c[key] is not None:
+            _whole(c[key], 100, f"gemini_chat.{key}")
+    _time_or_null(c["set_at"], "gemini_chat.set_at")
+
+
 def validate_usage(body) -> dict:
     """The body, checked field by field. A window or forecast may be null (not known, e.g. signed out)."""
     keys = ("sent_at", "roles", "mode")
-    if isinstance(body, dict) and "gemini" in body:  # optional: an older sender leaves it out
-        keys += ("gemini",)
+    if isinstance(body, dict):  # optional: an older sender leaves them out
+        keys += tuple(k for k in ("gemini", "gemini_chat") if k in body)
     body = _obj(body, keys, "body")
     if body["mode"] not in ("solo", "team"):
         raise BadUsage("mode must be solo or team")
@@ -149,6 +164,8 @@ def validate_usage(body) -> dict:
         _bool(r["signed_out"], f"{role}.signed_out")
     if body.get("gemini") is not None:
         _gemini(body["gemini"])
+    if body.get("gemini_chat") is not None:
+        _gemini_chat(body["gemini_chat"])
     return body
 
 

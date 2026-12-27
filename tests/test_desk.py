@@ -372,6 +372,19 @@ def test_the_gemini_card_shows_the_balance_or_says_it_is_not_set():
       assert.ok(!say(null).includes("Gemini")); assert.ok(!say(undefined).includes("Gemini"));""")
 
 
+def test_the_gemini_card_shows_the_chat_checks_and_the_typed_in_percentages():
+    _page("""const all = e => [e.textContent].concat((e.children || []).map(all)).filter(Boolean).join(" ");
+      const role = {five_hour: null, seven_day: null, forecast: null, signed_out: true};
+      const say = gemini_chat => { win.desk.claude({type: "claude_usage", mode: "solo", roles: {primary: role}, gemini: null, gemini_chat}); return all($("roles")); };
+      const at = new Date().setHours(9, 5, 0, 0) / 1000, c = {checks_5h: 2, checks_week: 9, used_5h_pct: 35, used_week_pct: 60, set_at: at};
+      let t = say(c);
+      for (const s of ["Gemini", "Chat", "2 checks in 5 h, 9 this week", "5 hours 35%", "Week 60%", "typed in 09:05"]) assert.ok(t.includes(s), t);
+      t = say(Object.assign({}, c, {used_5h_pct: null})); assert.ok(!t.includes("5 hours") && t.includes("Week 60%"), t);
+      t = say(Object.assign({}, c, {checks_5h: 1, used_5h_pct: null, used_week_pct: null, set_at: null}));
+      assert.ok(t.includes("1 check in 5 h, 9 this week") && !t.includes("%") && !t.includes("typed"), t);
+      assert.ok(!say(null).includes("Chat")); assert.ok(!say(undefined).includes("Gemini"));""")
+
+
 def test_follower_change_says_today_or_since():
     _page("""const box = el(), parts = {}; box.querySelector = s => parts[s] || (parts[s] = el(s)); els["p-twitch"] = box;
       const mid = new Date().setHours(0, 0, 0, 0) / 1000;
