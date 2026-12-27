@@ -80,12 +80,15 @@ once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an op
   requests today and when that count resets (midnight in Los Angeles, shown in the iPad's time), and what was spent
   this month. Google has no way to ask for these, so the PC counts its own calls: every figure is an estimate. An amber
   "Google refused the last call (limit reached)" stays until a later call works. No Gemini card means the PC's duo does
-  not send it yet.
+  not send it yet. Its **Chat** part is the Gemini app, which has limits (every 5 hours, and weekly) but no way to ask for
+  them: it counts the PC's own chat checks, and shows the two percentages only after you type them in on the PC
+  (`duo gemini-chat <5h %> --week <%>`), with the time you did. The 5-hour one goes away after 5 hours, the weekly one
+  after 7 days. No Chat part means the chat was never used.
 
 ### For the PC's duo: sending AI usage
 
 `POST /api/desk/claude-usage` with header `X-Desk-Key`, JSON, at most 8192 bytes. Every key below must be there and no
-others, except `gemini`, which may be left out or `null`; `five_hour`, `seven_day`, `forecast` and the times may be `null`; `secondary` may be left out. Times are Unix
+others, except `gemini` and `gemini_chat`, which may be left out or `null`; `five_hour`, `seven_day`, `forecast` and the times may be `null`; `secondary` may be left out. Times are Unix
 seconds. A wrong body gets 400 with the reason, an oversize one 413, a wrong key 403.
 
 ```json
@@ -93,11 +96,15 @@ seconds. A wrong body gets 400 with the reason, an oversize one 413, a wrong key
   "five_hour": {"used": 42, "resets_at": 1796310000}, "seven_day": {"used": 71, "resets_at": 1796600000},
   "forecast": {"runs_out_at": 1796500000, "lasts": false}, "signed_out": false}},
  "gemini": {"requests_today": 12, "day_resets_at": 1798012800, "today_usd": 0.04, "month_usd": 0.31,
-  "left_usd": 9.69, "credit_usd": 10, "refresh_at": 1800000000, "blocked_at": null}}
+  "left_usd": 9.69, "credit_usd": 10, "refresh_at": 1800000000, "blocked_at": null},
+ "gemini_chat": {"checks_5h": 2, "checks_week": 9, "used_5h_pct": 35, "used_week_pct": 60, "set_at": 1798000000}}
 ```
 
 In `gemini`, dollars run from 0 to 100000 and requests from 0 to 1000000. `left_usd`, `credit_usd` and `refresh_at` are
 `null` until a balance is entered; `blocked_at` is the time of the newest refusal, `null` once a later call works.
+
+In `gemini_chat` everything but `set_at` is a whole number: checks from 0 to 1000000, percentages from 0 to 100 or `null`
+when not known. `set_at` is when the percentages were typed in, `null` when neither is known.
 
 ## Reading it
 

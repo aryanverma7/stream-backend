@@ -186,6 +186,29 @@ def test_bad_gemini_is_refused(gemini):
         desk_api.validate_usage({**USAGE, "gemini": gemini})
 
 
+CHAT = {"checks_5h": 2, "checks_week": 9, "used_5h_pct": 35, "used_week_pct": 60, "set_at": 1798000000}
+
+
+@pytest.mark.asyncio
+async def test_gemini_chat_is_optional_and_comes_back(client):
+    for chat in (CHAT, None, {**CHAT, "used_5h_pct": None, "used_week_pct": None, "set_at": None}):
+        body = {**USAGE, "gemini": GEMINI, "gemini_chat": chat}
+        assert (await client.post("/api/desk/claude-usage", json=body, headers=H)).status == 200
+        assert (await (await client.get("/api/desk/claude-usage", headers=H)).json())["usage"]["gemini_chat"] == chat
+    assert desk_api.validate_usage({**USAGE, "gemini_chat": CHAT})  # without the API numbers
+
+
+@pytest.mark.parametrize("chat", [
+    [], 5, {}, {**CHAT, "extra": 1}, {k: v for k, v in CHAT.items() if k != "set_at"},
+    {**CHAT, "checks_5h": None}, {**CHAT, "checks_5h": -1}, {**CHAT, "checks_week": 1000001}, {**CHAT, "checks_week": True},
+    {**CHAT, "used_5h_pct": 101}, {**CHAT, "used_5h_pct": 35.5}, {**CHAT, "used_week_pct": "60"},
+    {**CHAT, "used_week_pct": False}, {**CHAT, "set_at": "now"}, {**CHAT, "set_at": 1e12},
+])
+def test_bad_gemini_chat_is_refused(chat):
+    with pytest.raises(desk_api.BadUsage):
+        desk_api.validate_usage({**USAGE, "gemini": GEMINI, "gemini_chat": chat})
+
+
 def test_a_signed_out_role_may_have_no_numbers():
     role = {"five_hour": None, "seven_day": None, "forecast": None, "signed_out": True}
     assert desk_api.validate_usage({"sent_at": 1, "roles": {"primary": role}, "mode": "solo"})
