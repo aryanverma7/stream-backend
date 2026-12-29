@@ -358,31 +358,22 @@ def test_the_game_switch_stays_hidden_without_a_key():
     assert html.index("if (!key) { askKey(badNote); return; }") < html.index("function showGame(")
 
 
-def test_the_gemini_card_shows_the_balance_or_says_it_is_not_set():
+def test_the_antigravity_card_shows_its_limits_and_gemini_shows_nothing():
     _page("""const all = e => [e.textContent].concat((e.children || []).map(all)).filter(Boolean).join(" ");
-      const role = {five_hour: null, seven_day: null, forecast: null, signed_out: false};
-      const say = gemini => { win.desk.claude({type: "claude_usage", mode: "solo", roles: {primary: role}, gemini}); return all($("roles")); };
-      const g = {requests_today: 1234, day_resets_at: null, today_usd: 0, month_usd: 0.31, left_usd: 9.69, credit_usd: 10,
-        refresh_at: new Date(2027, 0, 15).getTime() / 1000, blocked_at: null};
-      let t = say(g);
-      for (const s of ["$9.69 left of $10", "refreshes 15 Jan", "Requests today 1,234", "Spent this month $0.31", "Estimate"]) assert.ok(t.includes(s), t);
-      assert.ok(!t.includes("refused") && !t.includes("not set"));
-      t = say(Object.assign({}, g, {left_usd: null, credit_usd: null, refresh_at: null, blocked_at: 1798000000}));
-      assert.ok(t.includes("Balance not set") && t.includes("Google refused the last call (limit reached)") && !t.includes("left of"), t);
-      assert.ok(!say(null).includes("Gemini")); assert.ok(!say(undefined).includes("Gemini"));""")
-
-
-def test_the_gemini_card_shows_the_chat_checks_and_the_typed_in_percentages():
-    _page("""const all = e => [e.textContent].concat((e.children || []).map(all)).filter(Boolean).join(" ");
-      const role = {five_hour: null, seven_day: null, forecast: null, signed_out: true};
-      const say = gemini_chat => { win.desk.claude({type: "claude_usage", mode: "solo", roles: {primary: role}, gemini: null, gemini_chat}); return all($("roles")); };
-      const at = new Date().setHours(9, 5, 0, 0) / 1000, c = {checks_5h: 2, checks_week: 9, used_5h_pct: 35, used_week_pct: 60, set_at: at};
-      let t = say(c);
-      for (const s of ["Gemini", "Chat", "2 checks in 5 h, 9 this week", "5 hours 35%", "Week 60%", "typed in 09:05"]) assert.ok(t.includes(s), t);
-      t = say(Object.assign({}, c, {used_5h_pct: null})); assert.ok(!t.includes("5 hours") && t.includes("Week 60%"), t);
-      t = say(Object.assign({}, c, {checks_5h: 1, used_5h_pct: null, used_week_pct: null, set_at: null}));
-      assert.ok(t.includes("1 check in 5 h, 9 this week") && !t.includes("%") && !t.includes("typed"), t);
-      assert.ok(!say(null).includes("Chat")); assert.ok(!say(undefined).includes("Gemini"));""")
+      const role = {five_hour: {used: 85, resets_at: null}, seven_day: null, forecast: null, signed_out: false};
+      const say = more => { win.desk.claude(Object.assign({type: "claude_usage", mode: "solo", roles: {primary: role}}, more)); return all($("roles")); };
+      const now = Date.now() / 1000, a = {used_5h_pct: 5, used_week_pct: 1, reset_5h_at: now + 8030, reset_week_at: now + 6 * 86400 + 7300,
+        at: new Date().setHours(9, 5, 0, 0) / 1000};
+      let t = say({antigravity: a});
+      for (const s of ["Antigravity", "5 hours 5% resets in 2 h 14 min", "Week 1% resets in 6 d 2 h", "Checked 09:05"]) assert.ok(t.includes(s), t);
+      assert.equal($("roles").className, "n2");
+      const limits = $("roles").children.map(c => c.children[1].children.map(l => l.className).join());
+      assert.deepEqual(limits, ["limit low,limit", "limit,limit"]);
+      t = say({antigravity: {used_5h_pct: 0, used_week_pct: null, reset_5h_at: now - 60, reset_week_at: null, at: null}});
+      assert.ok(/5 hours 0% reset (\\w+ )?\\d\\d:\\d\\d Week – Not checked yet/.test(t), t);
+      for (const none of [{}, {antigravity: null}, {gemini: {left_usd: 9}, gemini_chat: {checks_5h: 2}}]) {
+        t = say(none); assert.ok(!t.includes("Antigravity") && !t.includes("Gemini"), t); assert.equal($("roles").className, "n1");
+      }""")
 
 
 def test_follower_change_says_today_or_since():

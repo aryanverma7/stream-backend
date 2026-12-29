@@ -1,5 +1,5 @@
 """
-The desk panel's music controls and AI usage (Claude, Gemini), behind the
+The desk panel's music controls and AI usage (Claude, Antigravity), behind the
 same X-Desk-Key as the bet and dare buttons (minigames_api._desk).
 
 AI usage is sent by the PC's duo, kept in memory and in `meta` (so it
@@ -138,11 +138,20 @@ def _gemini_chat(value) -> None:
     _time_or_null(c["set_at"], "gemini_chat.set_at")
 
 
+def _antigravity(value) -> None:
+    a = _obj(value, ("used_5h_pct", "used_week_pct", "reset_5h_at", "reset_week_at", "at"), "antigravity")
+    for key in ("used_5h_pct", "used_week_pct"):
+        if a[key] is not None:
+            _whole(a[key], 100, f"antigravity.{key}")
+    for key in ("reset_5h_at", "reset_week_at", "at"):
+        _time_or_null(a[key], f"antigravity.{key}")
+
+
 def validate_usage(body) -> dict:
     """The body, checked field by field. A window or forecast may be null (not known, e.g. signed out)."""
     keys = ("sent_at", "roles", "mode")
-    if isinstance(body, dict):  # optional: an older sender leaves them out
-        keys += tuple(k for k in ("gemini", "gemini_chat") if k in body)
+    if isinstance(body, dict):  # optional; an older duo still sends the two gemini ones, which the panel no longer shows
+        keys += tuple(k for k in ("antigravity", "gemini", "gemini_chat") if k in body)
     body = _obj(body, keys, "body")
     if body["mode"] not in ("solo", "team"):
         raise BadUsage("mode must be solo or team")
@@ -162,6 +171,8 @@ def validate_usage(body) -> dict:
             _time_or_null(f["runs_out_at"], f"{role}.forecast.runs_out_at")
             _bool(f["lasts"], f"{role}.forecast.lasts")
         _bool(r["signed_out"], f"{role}.signed_out")
+    if body.get("antigravity") is not None:
+        _antigravity(body["antigravity"])
     if body.get("gemini") is not None:
         _gemini(body["gemini"])
     if body.get("gemini_chat") is not None:

@@ -1,7 +1,7 @@
 # Desk panel (iPad)
 
 A third screen on the desk, in three tabs: the gaming PC's load and temperatures beside the merged
-Twitch, YouTube and Kick chat; music and the bet/dare buttons; channel numbers and AI usage (Claude and Gemini). It is a web page the Mac Mini serves at `/desk`; the iPad just
+Twitch, YouTube and Kick chat; music and the bet/dare buttons; channel numbers and AI usage (Claude and Antigravity). It is a web page the Mac Mini serves at `/desk`; the iPad just
 shows it. The gaming PC only runs LibreHardwareMonitor, and the Mac Mini asks it for numbers every
 2 seconds while the panel is open. With the iPad off it only checks once every 30 seconds, so the
 admin dashboard's Status page can show whether the hardware monitor is reachable.
@@ -54,7 +54,7 @@ The panel opens on **Live** the first time, then on whichever tab was open last.
   tab means a bet or dare is live.
 - **Channel & AI**: followers (YouTube: subscribers), today's change and live viewers for each
   platform, the follower goal (all three platforms added together), then **AI usage**: a card per Claude role and one
-  for Gemini.
+  for Antigravity.
 
 The buttons, the queue and AI usage need the desk key: open `/desk#key=<key>`
 once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an open page is taken straight away.
@@ -71,40 +71,31 @@ once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an op
   Motion on, all three stand still.
 - **Music messages**: "No active device" means Spotify has to be playing somewhere first. Some devices do not allow
   their volume to be changed from outside; the panel says so.
-- **Claude**: each role's 5-hour and weekly use with the reset times, and whether the week's allowance will last at
+- **Claude**: each role's 5-hour and weekly use with a bar, how long until each resets and when that is, and whether the week's allowance will last at
   this pace. In solo mode only the primary shows. After 20 minutes without news it goes grey: "the PC is off or duo is
   not running". The last report survives a backend restart. The numbers are only
   given out with the desk key; the public widget socket just says that they changed. A window that is 80% used or more
-  turns amber.
-- **Gemini**: the balance left with a used bar and its refresh date ("Balance not set" until one is entered on the PC),
-  requests today and when that count resets (midnight in Los Angeles, shown in the iPad's time), and what was spent
-  this month. Google has no way to ask for these, so the PC counts its own calls: every figure is an estimate. An amber
-  "Google refused the last call (limit reached)" stays until a later call works. No Gemini card means the PC's duo does
-  not send it yet. Its **Chat** part is the Gemini app, which has limits (every 5 hours, and weekly) but no way to ask for
-  them: it counts the PC's own chat checks, and shows the two percentages only after you type them in on the PC
-  (`duo gemini-chat <5h %> --week <%>`), with the time you did. The 5-hour one goes away after 5 hours, the weekly one
-  after 7 days. No Chat part means the chat was never used.
+  turns amber; the thin mark on each bar is that 80%.
+- **Antigravity**: its 5-hour and weekly limits, drawn like Claude's, and when the PC last checked them. A dash means
+  that number is not known. No Antigravity card means `agy` is missing or signed out on the PC, or its duo does not send
+  it yet; the other cards then take the space.
 
 ### For the PC's duo: sending AI usage
 
 `POST /api/desk/claude-usage` with header `X-Desk-Key`, JSON, at most 8192 bytes. Every key below must be there and no
-others, except `gemini` and `gemini_chat`, which may be left out or `null`; `five_hour`, `seven_day`, `forecast` and the times may be `null`; `secondary` may be left out. Times are Unix
+others, except `antigravity`, `gemini` and `gemini_chat`, which may be left out or `null`; `five_hour`, `seven_day`, `forecast` and the times may be `null`; `secondary` may be left out. Times are Unix
 seconds. A wrong body gets 400 with the reason, an oversize one 413, a wrong key 403.
 
 ```json
 {"sent_at": 1796300000, "mode": "team", "roles": {"primary": {
   "five_hour": {"used": 42, "resets_at": 1796310000}, "seven_day": {"used": 71, "resets_at": 1796600000},
   "forecast": {"runs_out_at": 1796500000, "lasts": false}, "signed_out": false}},
- "gemini": {"requests_today": 12, "day_resets_at": 1798012800, "today_usd": 0.04, "month_usd": 0.31,
-  "left_usd": 9.69, "credit_usd": 10, "refresh_at": 1800000000, "blocked_at": null},
- "gemini_chat": {"checks_5h": 2, "checks_week": 9, "used_5h_pct": 35, "used_week_pct": 60, "set_at": 1798000000}}
+ "antigravity": {"used_5h_pct": 5, "used_week_pct": 1, "reset_5h_at": 1798556748, "reset_week_at": 1799143548,
+  "at": 1798545948}}
 ```
 
-In `gemini`, dollars run from 0 to 100000 and requests from 0 to 1000000. `left_usd`, `credit_usd` and `refresh_at` are
-`null` until a balance is entered; `blocked_at` is the time of the newest refusal, `null` once a later call works.
-
-In `gemini_chat` everything but `set_at` is a whole number: checks from 0 to 1000000, percentages from 0 to 100 or `null`
-when not known. `set_at` is when the percentages were typed in, `null` when neither is known.
+In `antigravity` the percentages are what is **used**, whole numbers from 0 to 100, and `at` is when they were read; any
+of the five may be `null`. `gemini` and `gemini_chat` come from an older duo: still checked and accepted, never shown.
 
 ## Reading it
 

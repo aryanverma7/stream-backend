@@ -94,40 +94,25 @@ button { font: inherit; }
 #roles { display: flex; margin-right: -9px; }
 #roles .card { display: flex; flex-direction: column; flex: 1; min-width: 0; margin: 6px 14px 10px 0; }
 #roles .card > .head { align-self: flex-start; }
-#p-gemini > .head::before { background: #8fd3ff; }
-#p-gemini .est { align-self: flex-end; margin: -34px 0 8px; line-height: 26px; }  /* back up onto the head's line */
-.usage { display: flex; align-items: baseline; margin-top: 6px; font-size: 17px; line-height: 30px; color: var(--paper); white-space: nowrap; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
-.usage b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 24px; color: var(--white); margin-left: 8px; }
-.usage .small { margin-left: auto; padding-left: 8px; }
-.usage + .track { flex: none; margin-top: 2px; }
-.usage.low b { color: var(--amber); } .usage.low + .track div { background: var(--amber); }
-.usage .left { font-size: 34px; line-height: 38px; margin: 0 8px 0 0; }
-.blocked { margin-top: 10px; padding: 5px 10px; font-size: 16px; line-height: 20px; color: var(--black); background: var(--amber); }
-#roles .track { height: 12px; background: #2a2a2a; box-shadow: inset 0 0 0 1px #5a5a5a; transform: skewX(-10deg); }
-/* The Gemini app's own limits: the Gemini card's right half in portrait, a strip under all the cards in landscape. */
-.chat .tag { position: relative; z-index: 0; display: table; padding: 0 9px; margin-left: 2px; font-size: 14px; line-height: 22px; white-space: nowrap; color: var(--black); }
-.chat .tag::before { content: ""; position: absolute; z-index: -1; top: 0; right: 0; bottom: 0; left: 0; background: #8fd3ff; transform: skewX(-10deg); }
-.checks { font-size: 17px; line-height: 24px; color: var(--paper); white-space: nowrap; }
-.bars { display: flex; }
-.bars > div { flex: 1; min-width: 0; }
-.bars .usage { margin-top: 0; }
+#p-antigravity > .head::before { background: #8fd3ff; }
+#roles .note { margin-top: 12px; font-size: 20px; color: var(--paper); }
+/* One limit: its name and a big percentage on one baseline, the bar, then how long until it resets and when that is. */
+.limit { flex: 1; min-width: 0; margin-top: 4px; white-space: nowrap; }
+.limit .top, .limit .reset { display: flex; align-items: baseline; justify-content: space-between; }
+.limit .top { font-size: 19px; line-height: 38px; color: var(--paper); }
+.limit b { font-family: Anton, Impact, sans-serif; font-weight: normal; font-size: 36px; color: var(--white); }
+.limit .reset { margin-top: 5px; min-height: 20px; font-size: 16px; line-height: 20px; color: var(--paper); }
+.limit .reset .small { padding-left: 8px; }
+.limit.low b { color: var(--amber); } .limit.low .track div { background: var(--amber); }
+#channel .track { position: relative; height: 12px; background: #2a2a2a; box-shadow: inset 0 0 0 1px #5a5a5a; transform: skewX(-10deg); }
+.limit .track { margin-top: 0; }
+.limit .track::after { content: ""; position: absolute; top: 0; bottom: 0; left: 80%; width: 2px; background: var(--paper); opacity: 0.55; }  /* LOW_PCT: amber from here */
+/* A card alone in its row lays its two limits side by side. */
+#roles.n1 .limits { display: flex; }
+#roles.n1 .limit + .limit { margin-left: 28px; }
 #c-age { margin-left: auto; padding: 0 8px; white-space: nowrap; }
-@media (orientation: landscape) {
-  #roles { position: relative; }  /* what the strip is placed in: nothing between the two may be positioned */
-  #roles.haschat { padding-bottom: 50px; }
-  .chat {
-    position: absolute; left: 0; right: 14px; bottom: 6px; height: 44px; box-sizing: border-box; display: flex; align-items: center;
-    padding: 0 14px; background: var(--black); border: 2px solid var(--white); box-shadow: 5px 5px 0 var(--red);
-  }
-  .chat .checks { margin-left: 14px; }
-  .chat .typed { order: 1; margin-left: auto; padding-left: 18px; white-space: nowrap; }
-  .chat .bars { flex: 1; min-width: 0; }
-  .bars > div { display: flex; align-items: center; margin-left: 22px; }
-  .bars .usage { flex: none; }
-  #roles .bars .track { flex: 1; margin: 0 0 0 10px; }
-}
 /* The last line of each card sits at its foot, so the cards line up. */
-.foot { margin-top: auto; padding-top: 12px; font-size: 16px; line-height: 21px; color: #cfcac0; }
+.foot { margin-top: auto; padding-top: 8px; font-size: 16px; line-height: 21px; color: #cfcac0; }
 .foot.low { color: var(--amber); }
 #goaltext { font-size: 19px; font-weight: 700; }
 #stats { width: 40%; display: flex; flex-direction: column; padding: 10px 6px 10px 10px; box-sizing: border-box; }
@@ -216,15 +201,8 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   #plats .card > .head { padding: 0 6px; font-size: 14px; }
   #roles { flex-wrap: wrap; }
   #roles .card { flex: 1 1 40%; }
-  #roles #p-gemini { flex-basis: 90%; }
-  .parts { display: flex; }
-  .part { flex: 1; min-width: 0; }
-  .chat { position: relative; margin: 6px 0 0 18px; padding-left: 18px; border-left: 2px solid #3a3a3a; }
-  .chat .whose { display: none; }
-  .chat .typed { position: absolute; top: 0; right: 0; line-height: 22px; }
-  .chat .checks { margin-top: 4px; }
-  .bars { margin-right: -14px; }
-  .bars > div { margin-right: 14px; }
+  #roles.n3 #p-antigravity .limits { display: flex; }
+  #roles.n3 #p-antigravity .limit + .limit { margin-left: 28px; }
   .big { font-size: 40px; }
   #wrap { flex-direction: column; }
   #stats { width: 100%; height: 48%; padding: 10px 10px 4px; }
@@ -519,7 +497,6 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   var tab = "", spotify = null, song = null, songAt = 0, songName = "", songTimer = null, usage = null, usageAt = 0;
   var PLAY = "M6 4v16l14-8z", PAUSE = "M5 4h5v16H5zM14 4h5v16h-5z";
   var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   function el(id) { return document.getElementById(id); }
   function num(v) { return typeof v === "number" && isFinite(v); }
@@ -647,76 +624,50 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
   }
 
   // ---- AI usage ----
-  function track(card, used) { add(add(card, "div", "track", ""), "div", "", "").style.width = pct(used); }
-  function usageBar(card, label, w) {
-    var line = add(card, "div", "usage" + (w && w.used >= LOW_PCT ? " low" : ""), label);
-    add(line, "b", "", w ? Math.round(w.used) + "%" : "–");
-    if (w && num(w.resets_at)) add(line, "span", "small", "resets " + when(w.resets_at));
-    track(card, w ? w.used : 0);
+  // "2 h 14 min", "6 d 22 h": rounded up, so it never says 0.
+  function left(epoch) {
+    var min = Math.ceil((epoch * 1000 - Date.now()) / 60000), h = Math.floor(min / 60);
+    return h >= 24 ? Math.floor(h / 24) + " d " + h % 24 + " h" : h ? h + " h " + min % 60 + " min" : min + " min";
   }
-  // "$10", "$9.69"; a real cost under a cent is not shown as nothing.
-  function usd(v) { return v > 0 && v < 0.005 ? "<$0.01" : "$" + commas(v % 1 ? v.toFixed(2) : v); }
-  // Google has no API for any of this: the PC counts its own calls, so every figure is an estimate.
-  function geminiCard(g, chat) {
-    var card = add(el("roles"), "div", "card", ""), parts;
-    card.id = "p-gemini";
-    add(card, "div", "head", "Gemini");
-    if (g) add(card, "div", "small est", "Estimate");
-    parts = add(card, "div", "parts", "");
-    if (g) geminiApi(add(parts, "div", "part", ""), g);
-    else add(add(parts, "div", "part", ""), "div", "usage", "No API calls counted");
-    if (chat) el("roles").className = "haschat";
-    if (chat) geminiChat(add(parts, "div", "part chat", ""), chat);
+  function limit(box, label, used, resetsAt) {
+    var card = add(box, "div", "limit" + (num(used) && used >= LOW_PCT ? " low" : ""), ""), top = add(card, "div", "top", ""), line;
+    add(top, "span", "", label);
+    add(top, "b", "", num(used) ? Math.round(used) + "%" : "–");
+    add(add(card, "div", "track", ""), "div", "", "").style.width = num(used) ? pct(used) : "0";
+    line = add(card, "div", "reset", "");
+    if (!num(resetsAt)) return;
+    if (resetsAt * 1000 <= Date.now()) { add(line, "span", "", "reset " + when(resetsAt)); return; }
+    add(line, "span", "", "resets in " + left(resetsAt));
+    add(line, "span", "small", when(resetsAt));
   }
-  // The Gemini app tells nobody its limits: our own checks are counted, the percentages are typed in on the PC.
-  function geminiChat(card, c) {
-    var tag = add(card, "div", "tag head", ""), bars;
-    add(tag, "span", "whose", "Gemini ");  // landscape only: there the strip is outside the Gemini card
-    add(tag, "span", "", "Chat");
-    if (num(c.set_at)) add(card, "div", "small typed", "typed in " + when(c.set_at));
-    add(card, "div", "checks", commas(c.checks_5h) + (c.checks_5h === 1 ? " check" : " checks") + " in 5 h, " +
-      commas(c.checks_week) + " this week");
-    if (!num(c.used_5h_pct) && !num(c.used_week_pct)) return;
-    bars = add(card, "div", "bars", "");
-    if (num(c.used_5h_pct)) usageBar(add(bars, "div", "", ""), "5 hours", { used: c.used_5h_pct });
-    if (num(c.used_week_pct)) usageBar(add(bars, "div", "", ""), "Week", { used: c.used_week_pct });
-  }
-  function geminiApi(card, g) {
-    var line, used, d;
-    if (num(g.left_usd) && num(g.credit_usd)) {
-      used = g.credit_usd > 0 ? (1 - g.left_usd / g.credit_usd) * 100 : 100;
-      line = add(card, "div", "usage" + (used >= LOW_PCT ? " low" : ""), "");
-      add(line, "b", "left", usd(g.left_usd));
-      add(line, "span", "", "left of " + usd(g.credit_usd));
-      if (num(g.refresh_at)) {
-        d = new Date(g.refresh_at * 1000);
-        add(line, "span", "small", "refreshes " + d.getDate() + " " + MONTHS[d.getMonth()]);
-      }
-      track(card, used);
-    } else add(card, "div", "usage", "Balance not set");
-    line = add(card, "div", "usage", "Requests today");
-    add(line, "b", "", commas(g.requests_today));
-    if (num(g.day_resets_at)) add(line, "span", "small", "resets " + when(g.day_resets_at));
-    add(add(card, "div", "usage", "Spent this month"), "b", "", usd(g.month_usd));
-    if (num(g.blocked_at)) add(card, "div", "blocked", "Google refused the last call (limit reached)");
+  function antigravityCard(a) {
+    var card = add(el("roles"), "div", "card", ""), box;
+    card.id = "p-antigravity";
+    add(card, "div", "head", "Antigravity");
+    box = add(card, "div", "limits", "");
+    limit(box, "5 hours", a.used_5h_pct, a.reset_5h_at);
+    limit(box, "Week", a.used_week_pct, a.reset_week_at);
+    add(card, "div", "foot", num(a.at) ? "Checked " + when(a.at) : "Not checked yet");
   }
   function renderUsage() {
-    var names = ["primary", "secondary"], i, r, card, f;
-    clear(el("roles")); el("roles").className = "";
+    var names = ["primary", "secondary"], i, r, card, box, f;
+    clear(el("roles"));
     if (!usage) return;
     for (i = 0; i < names.length; i++) {
       r = usage.roles[names[i]];
       if (!r || (i === 1 && usage.mode === "solo")) continue;
       card = add(el("roles"), "div", "card", "");
       add(card, "div", "head", "Claude " + names[i]);
-      if (r.signed_out) { add(card, "div", "usage", "Signed out"); continue; }
-      usageBar(card, "5 hours", r.five_hour);
-      usageBar(card, "Week", r.seven_day);
+      if (r.signed_out) { add(card, "div", "note", "Signed out"); continue; }
+      box = add(card, "div", "limits", "");
+      f = r.five_hour || {}; limit(box, "5 hours", f.used, f.resets_at);
+      f = r.seven_day || {}; limit(box, "Week", f.used, f.resets_at);
       f = r.forecast;
       add(card, "div", "foot" + (f && !f.lasts && num(f.runs_out_at) ? " low" : ""), !f ? "No forecast yet" : f.lasts ? "Lasts the week" :
         num(f.runs_out_at) ? "At this pace the weekly runs out ~" + when(f.runs_out_at, true) : "No forecast yet");
     }
-    if (usage.gemini || usage.gemini_chat) geminiCard(usage.gemini, usage.gemini_chat);  // an older duo sends none: no card
+    if (usage.antigravity) antigravityCard(usage.antigravity);  // left out when the PC has no signed-in agy: no card
+    el("roles").className = "n" + el("roles").children.length;
   }
   function usageAge() {
     if (!usage) return;
@@ -735,8 +686,9 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     ask("GET", "claude-usage", null, function (status, out) {
       window.desk.load("claude", -1); window.desk.wait("claude", false);
       if (status === 200 && out && out.usage) onUsage(out.usage);
-      else if (status !== 200 && !usage) el("c-age").textContent = (out && out.reason) || "AI usage not available";
-      else if (!usage) el("c-age").textContent = "Nothing received from the PC yet.";
+      else if (usage) renderUsage();  // no news, but the countdowns go on
+      else if (status !== 200) el("c-age").textContent = (out && out.reason) || "AI usage not available";
+      else el("c-age").textContent = "Nothing received from the PC yet.";
     });
   }
 
