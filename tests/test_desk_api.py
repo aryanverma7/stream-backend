@@ -209,6 +209,27 @@ def test_bad_gemini_chat_is_refused(chat):
         desk_api.validate_usage({**USAGE, "gemini": GEMINI, "gemini_chat": chat})
 
 
+AGY = {"used_5h_pct": 5, "used_week_pct": 1, "reset_5h_at": 1798556748, "reset_week_at": 1799143548, "at": 1798545948}
+
+
+@pytest.mark.asyncio
+async def test_antigravity_is_optional_and_comes_back(client):
+    for agy in (AGY, None, dict.fromkeys(AGY)):
+        assert (await client.post("/api/desk/claude-usage", json={**USAGE, "antigravity": agy}, headers=H)).status == 200
+        assert (await (await client.get("/api/desk/claude-usage", headers=H)).json())["usage"]["antigravity"] == agy
+    assert desk_api.validate_usage({**USAGE, "antigravity": AGY, "gemini": GEMINI, "gemini_chat": CHAT})
+
+
+@pytest.mark.parametrize("agy", [
+    [], 5, {}, {**AGY, "extra": 1}, {k: v for k, v in AGY.items() if k != "at"},
+    {**AGY, "used_5h_pct": 101}, {**AGY, "used_5h_pct": 5.5}, {**AGY, "used_week_pct": -1}, {**AGY, "used_week_pct": True},
+    {**AGY, "reset_5h_at": "soon"}, {**AGY, "reset_week_at": 1e12}, {**AGY, "at": False},
+])
+def test_bad_antigravity_is_refused(agy):
+    with pytest.raises(desk_api.BadUsage):
+        desk_api.validate_usage({**USAGE, "antigravity": agy})
+
+
 def test_a_signed_out_role_may_have_no_numbers():
     role = {"five_hour": None, "seven_day": None, "forecast": None, "signed_out": True}
     assert desk_api.validate_usage({"sent_at": 1, "roles": {"primary": role}, "mode": "solo"})
