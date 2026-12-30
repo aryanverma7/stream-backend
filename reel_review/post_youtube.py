@@ -223,10 +223,11 @@ async def _finish(job: dict, data: dict) -> Step:
         _, got = await call("GET", f"{API}/videos", params={"part": "status,processingDetails", "id": video})
         item = (got.get("items") or [{}])[0]
         status, processing = item.get("status", {}), item.get("processingDetails", {})
-        if status.get("uploadStatus") in ("rejected", "failed") or processing.get("processingStatus") in ("failed", "terminated"):
+        if status.get("uploadStatus") in ("rejected", "failed") or processing.get("processingStatus") == "failed":
             why = status.get("rejectionReason") or status.get("failureReason") or processing.get("processingFailureReason")
             return Step("failed", data, error=f"YouTube did not accept the video ({pc.safe(why or 'no reason given')}).", **link)
-        if processing.get("processingStatus") == "succeeded":
+        # "terminated" is not "failed": nothing more is said about the processing, and the video may well be public.
+        if processing.get("processingStatus") in ("succeeded", "terminated"):
             warning = await _cover(job, video)
             if status.get("privacyStatus", "public") != "public":
                 warning = " ".join(filter(None, ("The video is not public. Change that in YouTube Studio.", warning)))

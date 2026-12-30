@@ -456,9 +456,10 @@ screenshots stay, so the same key uploaded again counts as posted and is never p
 
 ### Known exceptions
 
-Tokens and secrets never go in an address, except in two calls to Instagram: `GET /access_token` (app secret and short token, once
-per connect) and `GET /refresh_access_token` (the token, weekly). Meta documents no other way:
+Tokens and secrets never go in an address, except the Instagram app secret, once per connect, in `GET /access_token` over HTTPS
+to Meta. Meta documents no other way:
 https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login (read 2026-12-30).
+The logins' tokens go in the `Authorization` header there and in the weekly `GET /refresh_access_token`.
 Neither the address nor an exception holding it is logged or shown; a test checks it.
 
 ### For the code that talks to the platforms

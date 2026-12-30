@@ -31,6 +31,7 @@ class Net:
         self.calls, self.lose, self.say = [], set(), {}
         self.video, self.got, self.processing, self.thumbs = None, b"", 0, 0
         self.uploads, self.status = [], {"uploadStatus": "processed", "privacyStatus": "public"}
+        self.processed = "succeeded"
         self.containers, self.published, self.reports, self.bad_cover = {}, [], [], False
 
     async def __call__(self, request):
@@ -55,8 +56,7 @@ class Net:
         path, query = request.path, request.query
         if path == "/token":
             return 200, {"access_token": "yt-access", "expires_in": 3600}
-        if path != "/ig/refresh_access_token":
-            assert request.headers["Authorization"] in ("Bearer yt-access", "Bearer ig-token"), path
+        assert request.headers["Authorization"] in ("Bearer yt-access", "Bearer ig-token"), path
         if path == "/upload/videos":
             self.uploads.append(json.loads(body))
             self.got = b""
@@ -65,7 +65,7 @@ class Net:
             return self.session(request, body)
         if path == "/yt/videos":
             self.processing -= 1
-            state = "processing" if self.processing >= 0 else "succeeded"
+            state = "processing" if self.processing >= 0 else self.processed
             return 200, {"items": [{"status": self.status, "processingDetails": {"processingStatus": state}}]}
         if path == "/upload/thumbnails/set":
             assert (query["videoId"], body) == ("vid12345678", b"jpeg")
@@ -279,6 +279,13 @@ async def test_youtube_a_refused_cover_is_only_a_warning(net, status, reason):
     net.say = {"/thumbnails/set": [(status, {"error": {"message": "Not allowed", "errors": [{"reason": reason}]}})]}
     got = await finish("youtube")
     assert got["state"] == "done" and "cover" in got["warning"] and got["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_youtube_terminated_processing_is_posted_and_never_offered_again(net):
+    net.processed = "terminated"
+    got = await finish("youtube")
+    assert (got["state"], got["warning"], net.thumbs) == ("done", None, 1)
 
 
 @pytest.mark.asyncio
@@ -503,8 +510,8 @@ async def test_the_two_calls_with_a_secret_in_the_address_never_show_it(net, cli
         shown = ""
     await graph.close()
     assert config.get("instagram_access_token") == "ig-token"
-    # Asked once, with the secret in the address, and a redirect is not followed.
-    assert [x.split("?")[0] for x in asked] == ([] if fault == "refused" else [f"/{which}"]) and all("=ig-" in x for x in asked)
+    # Asked once, no token in the address, and a redirect is not followed.
+    assert [x.split("?")[0] for x in asked] == ([] if fault == "refused" else [f"/{which}"]) and not any("ig-" in x for x in asked)
     assert len(raised) == (fault in ("timeout", "refused")) and not [e for e in raised if e.__context__ or e.__cause__]
     shown += caplog.text + repr(raised) + str([(r.msg, r.args) for r in caplog.records])
     assert not [x for x in (*SECRETS, "grant_type", base) if x in shown]
