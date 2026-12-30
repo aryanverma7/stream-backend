@@ -292,7 +292,9 @@ not in the backup. Friends never see any of it: every page route below is admin 
 
 **Logins** (setup: `docs/POSTING_SETUP.md`): the owner opens `/auth/youtube/login` and `/auth/instagram/login`, and comes back to
 `/reels`. A login that stops working is one DM a day, and so is one that is missing when a slot comes while posting is switched
-on (Settings allows that; the slot is then lost). Instagram's is renewed every week.
+on (Settings allows that; the slot is then lost). Instagram's is Meta's "Unified Login" (`graph.facebook.com`), for exactly one
+account. Whether it ever ends is set in the Meta app's configuration; one that does is not renewed by the hub, which sends the
+same daily DM from 7 days before. Tokens and secrets go only in headers and POST bodies, never in an address; a test checks it.
 
 **The queue.** A reel is `ready` when its newest version is released, good to go, has a title, a cover and a complete posting
 file, no comment of any of its versions is open, it is not held back, and it has never been posted. `left` counts the reels whose
@@ -438,8 +440,8 @@ again every hour for 24 hours; `taken_at` is the last time it was asked. An age 
   (`deviceType`), `subscribed_status` (`subscribedStatus`), each with `views`, `engagedViews`, `estimatedMinutesWatched`, and
   `age_gender` (`ageGroup`, `gender`, `viewerPercentage`).
 - Instagram `values`: `views`, `reach`, `likes`, `comments`, `shares`, `saved`, `total_interactions`, `ig_reels_avg_watch_time`,
-  `ig_reels_video_view_total_time`, `reels_skip_rate`, `reposts`, `follows`. Its pages say the last two are not given for this kind of
-  login or for reels, so expect `null`. There is no retention curve.
+  `ig_reels_video_view_total_time`, `reels_skip_rate`, `reposts`, `follows`. Its page says the last one is not given for reels,
+  so expect `null`. There is no retention curve.
 
 **`GET /api/reels-agent/posts/{id}/screenshots/{screenshot}`**: the picture. **`PUT .../{screenshot}/values`** with
 `{"values": {"skip_rate": 41.5}}` (any object) stores what was read from it as `read_from_screenshot`, replacing what was there.
@@ -453,14 +455,6 @@ at most 2 hours after it began; otherwise 404. While the stream is live it is sl
 
 Refused with 409 `kind: "posting"` while a post of it is running. Its title, cover and file go; its posts, statistics and
 screenshots stay, so the same key uploaded again counts as posted and is never posted twice.
-
-### Known exceptions
-
-Tokens and secrets never go in an address, except the Instagram app secret, once per connect, in `GET /access_token` over HTTPS
-to Meta. Meta documents no other way:
-https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login (read 2026-12-30).
-The logins' tokens go in the `Authorization` header there and in the weekly `GET /refresh_access_token`.
-Neither the address nor an exception holding it is logged or shown; a test checks it.
 
 ### For the code that talks to the platforms
 

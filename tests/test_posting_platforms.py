@@ -20,7 +20,7 @@ from editor import notify_outbox
 from reel_review import post_common, post_instagram, post_stats, post_youtube, posting
 from tests.test_posting import AGENT, KEY, SECRET, SHA, VIDEO, H, at, jpeg, ready
 
-SECRETS = ("yt-refresh", "yt-access", "ig-token", "ig-short", "app-secret", "google-secret", "upload-session")
+SECRETS = ("yt-refresh", "yt-access", "ig-token", "app-secret", "google-secret", "upload-session")
 
 
 class Net:
@@ -29,6 +29,7 @@ class Net:
 
     def __init__(self):
         self.calls, self.lose, self.say = [], set(), {}
+        self.addresses, self.bodies = [], {}
         self.video, self.got, self.processing, self.thumbs = None, b"", 0, 0
         self.uploads, self.status = [], {"uploadStatus": "processed", "privacyStatus": "public"}
         self.processed = "succeeded"
@@ -37,6 +38,8 @@ class Net:
     async def __call__(self, request):
         body, path = await request.read(), request.path
         self.calls.append((request.method, path))
+        self.addresses.append(request.path_qs)
+        self.bodies[path] = body
         n = len(self.calls) - 1
         for end, answers in self.say.items():
             if path.endswith(end) and answers and (answers[0] is not None):
@@ -129,7 +132,7 @@ async def net(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(config, "_data", {
         "authorized_github_usernames": ["aryan"], "reels_secret": SECRET, "posting_enabled": True,
         "public_base_url": "https://hub.example", "discord_notifications_enabled": True, "gdrive_client_id": "cid",
-        "gdrive_client_secret": "google-secret", "youtube_refresh_token": "yt-refresh", "instagram_app_id": "5",
+        "gdrive_client_secret": "google-secret", "youtube_refresh_token": "yt-refresh", "instagram_app_id": "5", "instagram_config_id": "77",
         "instagram_app_secret": "app-secret", "instagram_access_token": "ig-token"})
     monkeypatch.setattr(config, "save", lambda: None)
     monkeypatch.setattr(posting, "_live", (float("inf"), False))
@@ -144,10 +147,9 @@ async def net(tmp_path, monkeypatch, caplog):
     n.base = str(s.make_url("")).rstrip("/")
     for module, name, path in ((post_youtube, "TOKEN_URL", "/token"), (post_youtube, "API", "/yt"),
                                (post_youtube, "UPLOAD_API", "/upload"), (post_stats, "ANALYTICS", "/reports"),
-                               (post_instagram, "GRAPH", "/ig"), (post_instagram, "CODE_URL", "/ig-code")):
+                               (post_instagram, "GRAPH", "/ig")):
         monkeypatch.setattr(module, name, n.base + path)
     db.meta_set("instagram_user_id", "17")
-    db.meta_set("instagram_token_at", str(at("10:00")))
     steps = {"youtube": post_youtube.step, "instagram": post_instagram.step}
     posting.set_step(lambda platform, job, ask: steps[platform](job, ask))
     logs = [logging.getLogger(x) for x in ("ReelPosting", "ReelStats", "Reels", "Scheduler")]
@@ -164,6 +166,8 @@ async def net(tmp_path, monkeypatch, caplog):
         "SELECT error, warning, url FROM reel_post_platforms", "SELECT content FROM dm_outbox", "SELECT raw FROM reel_stats",
         ) for r in posting._c().execute(sql)])
     assert not [x for x in (*SECRETS, "reels-media/") if x in seen]
+    # And in no address, except YouTube's upload session, which is one.
+    assert not [a for a in n.addresses for x in SECRETS if x in a and not a.startswith("/session?")]
 
 
 def start():
@@ -185,6 +189,7 @@ async def finish(platform, post_id=None, most=60):
 
 
 def dms():
+    notify_outbox.ensure_schema()
     return [r["dedupe_key"] for r in db.get().execute("SELECT dedupe_key FROM dm_outbox")]
 
 
@@ -414,7 +419,7 @@ async def client(net):
 async def test_logins_are_the_owners_only(client):
     for path in ("youtube/login", "youtube/callback", "instagram/login", "instagram/callback"):
         r = await client.get(f"/auth/{path}?code=x&state=y", allow_redirects=False)
-        assert r.status in (302, 401) and "google" not in r.headers.get("Location", "") and "instagram.com" not in r.headers.get(
+        assert r.status in (302, 401) and "google" not in r.headers.get("Location", "") and "facebook" not in r.headers.get(
             "Location", "")
 
 
@@ -436,51 +441,101 @@ async def test_connect_youtube(net, client):
     assert got["connected"] and got["accounts"]["youtube"] == {"connected": True, "name": "DualBladeX"}
 
 
+ONE = {"data": [{"id": "99", "username": "dualbladex"}], "paging": {}}
+GRANTED = {"data": [{"permission": p, "status": "granted"} for p in post_instagram.PERMISSIONS]}
+
+
+def meta_says(code=None, accounts=ONE, permissions=GRANTED):
+    return {"/oauth/access_token": [(200, code or {"access_token": "ig-token-new", "token_type": "bearer"})],
+            "/me/assigned_instagram_accounts": [accounts if isinstance(accounts, tuple) else (200, accounts)],
+            "/me/permissions": [permissions if isinstance(permissions, tuple) else (200, permissions)]}
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("wrapped", [True, False])
-async def test_connect_instagram_and_the_weekly_refresh(net, client, wrapped):
-    def shape(d):
-        return {"data": [d]} if wrapped else d
-    net.say = {"/ig-code": [(200, shape({"access_token": "ig-short", "permissions": ",".join(post_instagram.SCOPES)}))],
-               "/ig/access_token": [(200, {"access_token": "ig-token", "expires_in": 5184000})],
-               "/me": [(200, shape({"user_id": 99, "username": "dualbladex"}))]}
-    r = await (await connect(client, "instagram"))[1]()
-    assert (r.status, db.meta_get("instagram_user_id")) == (302, "99")
+async def test_connect_instagram(net, client):
+    config._data["instagram_config_id"] = ""
+    r = await client.get("/auth/instagram/login", headers=H(), allow_redirects=False)
+    assert r.status == 400 and "instagram_config_id" in (await r.json())["error"]
+    config._data["instagram_config_id"] = "77"
+    net.say = meta_says()
+    where, back = await connect(client, "instagram")
+    assert where.startswith("https://www.facebook.com/dialog/oauth?client_id=5&") and "config_id=77" in where and "scope" not in where
+    r = await back()
+    assert (r.status, r.headers["Location"], db.meta_get("instagram_user_id")) == (302, "/reels", "99")
+    assert config.get("instagram_access_token") == "ig-token-new"
     assert posting.accounts()["instagram"] == {"connected": True, "name": "dualbladex"}
-    now, net.calls[:] = float(db.meta_get("instagram_token_at")), []
-    await post_instagram.refresh(now + 6 * 86400)
-    assert net.calls == []
-    net.say = {"/refresh_access_token": [(500, {}), (200, {"access_token": "ig-token-2"})]}
-    with pytest.raises(post_common.NoAnswer):
-        await post_instagram.refresh(now + 7 * 86400)
-    await post_instagram.refresh(now + 7 * 86400 + 60)  # not every tick
-    assert config.get("instagram_access_token") == "ig-token"
-    await post_instagram.refresh(now + 7 * 86400 + 3600)
-    assert config.get("instagram_access_token") == "ig-token-2"
-    net.say = {"/refresh_access_token": [(400, {"error": {"code": 190, "message": "expired ig-token-2"}})]}
-    await post_instagram.refresh(now + 15 * 86400)
-    assert "posting_login:instagram:" in str(dms())
+    # Meta's app, by POST: the secret and the code are in the body only.
+    assert net.calls[0] == ("POST", "/ig/v27.0/oauth/access_token") and net.addresses[0] == net.calls[0][1]
+    assert net.bodies[net.calls[0][1]] == (b"client_id=5&client_secret=app-secret&redirect_uri=https%3A%2F%2Fhub.example%2Fauth%2F"
+                                          b"instagram%2Fcallback&code=c0de")
+    post_instagram.warn_of_the_end(time.time() + 9999 * 86400)
+    assert "posting_login" not in str(dms())  # no expires_in: it never ends
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers, words", [
+    ({"code": {"error": {"code": 1}}}, "Meta app ID and secret"),
+    ({"accounts": {"data": []}}, "No Instagram account"),
+    ({"accounts": {"data": [{"id": "1"}, {"id": "2"}]}}, "only the one"),
+    ({"accounts": (400, {"error": {"code": 10, "message": "App is missing it"}})}, "App is missing it"),
+    ({"accounts": (400, {"error": {"code": 190}})}, "instagram_basic"),
+    ({"permissions": {"data": GRANTED["data"][:2] + [{"permission": "instagram_manage_insights", "status": "declined"}]}},
+     "missing: instagram_manage_insights."),
+], ids=["refused", "none", "two", "not allowed", "bad token", "permission"])
+async def test_connect_instagram_says_what_is_wrong_and_keeps_the_old_login(net, client, answers, words):
+    net.say = meta_says(**answers)
+    r = await (await connect(client, "instagram"))[1]()
+    assert r.status == 400 and words in (await r.json())["error"]
+    assert (config.get("instagram_access_token"), db.meta_get("instagram_user_id")) == ("ig-token", "17")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unknown", [(400, {"error": {"code": 100}}), (500, {}), {"data": []},
+                                     {"data": [{"permission": "public_profile", "status": "granted"}]}])
+async def test_connect_instagram_when_the_permissions_cannot_be_known(net, client, unknown):
+    net.say = meta_says(permissions=unknown)
+    assert (await (await connect(client, "instagram"))[1]()).status == 302
+
+
+@pytest.mark.asyncio
+async def test_an_instagram_login_that_ends_is_told_a_week_ahead_once_a_day(net, client):
+    net.say = meta_says(code={"access_token": "ig-token", "expires_in": 60 * 86400})
+    await (await connect(client, "instagram"))[1]()
+    ends = float(db.meta_get("instagram_token_ends"))
+    assert abs(ends - time.time() - 60 * 86400) < 60
+    await post_stats.work(ends - 7 * 86400 - 60)
+    assert dms() == []
+    for now in (ends - 6 * 86400, ends - 6 * 86400 + 1, ends + 86400):
+        await post_stats.work(now)
+    told = [r["content"] for r in db.get().execute("SELECT content FROM dm_outbox ORDER BY id")]
+    assert len(told) == 2 and " ends on " in told[0] and "stopped working" in told[1] and "/auth/instagram/login" in told[0]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", ["timeout", "refused", "400", "bad json", "redirect"])
-@pytest.mark.parametrize("which", ["access_token", "refresh_access_token"])
-async def test_the_two_calls_with_a_secret_in_the_address_never_show_it(net, client, monkeypatch, caplog, which, fault):
+@pytest.mark.parametrize("which", ["oauth/access_token", "me/assigned_instagram_accounts", "me/permissions"])
+async def test_a_connect_that_goes_wrong_never_shows_a_secret(net, client, monkeypatch, caplog, which, fault):
     asked, raised, real = [], [], post_common.send
+    fine = {end: answers[0][1] for end, answers in meta_says().items()}
 
     async def answer(request):
         asked.append(request.path_qs)
+        told = f"{request.url} {(await request.read()).decode()} {request.headers.get('Authorization')}"
+        if not request.path.endswith(which):
+            return web.json_response(next(d for end, d in fine.items() if request.path.endswith(end)))
         if fault == "timeout":
             await asyncio.sleep(1)
         if fault == "redirect":
-            return web.Response(status=302, headers={"Location": f"/elsewhere?{request.query_string}"})
+            return web.Response(status=302, headers={"Location": "/elsewhere"})
         if fault == "bad json":
-            return web.Response(text=f"<html>{request.url}")
-        return web.json_response({"error": {"code": 100, "message": f"Bad call {request.url}"}}, status=400)
+            return web.Response(text=f"<html>{told}")
+        return web.json_response({"error": {"code": 100, "message": "Bad call", "type": told}}, status=400)
 
     async def send(method, url, **kw):
-        if fault == "timeout" and url == f"{base}/{which}":
+        if url.endswith(which) and fault == "timeout":
             kw["timeout"] = aiohttp.ClientTimeout(total=0.1)
+        if url.endswith(which) and fault == "refused":
+            url = f"http://127.0.0.1:1/{which}"
         try:
             return await real(method, url, **kw)
         except Exception as e:
@@ -488,33 +543,26 @@ async def test_the_two_calls_with_a_secret_in_the_address_never_show_it(net, cli
             raise
 
     app = web.Application()
-    app.router.add_get("/{path:.*}", answer)
+    app.router.add_route("*", "/{path:.*}", answer)
     graph = TestServer(app)
     await graph.start_server()
     base = str(graph.make_url("")).rstrip("/")
-    if fault == "refused":
-        await graph.close()
     monkeypatch.setattr(post_instagram, "GRAPH", base)
     monkeypatch.setattr(post_common, "send", send)
     caplog.set_level(logging.CRITICAL, "aiohttp.access")  # the pretend Instagram's own log
     caplog.set_level(logging.DEBUG)  # last: it sets the level of what is captured too
-    net.say = {"/ig-code": [(200, {"access_token": "ig-short", "permissions": list(post_instagram.SCOPES)})]}
-    if which == "access_token":
-        r = await (await connect(client, "instagram"))[1]()
-        assert r.status == (502 if raised else 400)
-        shown = await r.text() + str(r.headers)
-    else:
-        db.meta_set("instagram_token_at", "0")
-        await post_stats.work(at("10:00"))
-        assert fault == "bad json" or "Instagram login not refreshed" in caplog.text
-        shown = ""
+    r = await (await connect(client, "instagram"))[1]()
+    shown = await r.text() + str(r.headers)
     await graph.close()
-    assert config.get("instagram_access_token") == "ig-token"
-    # Asked once, no token in the address, and a redirect is not followed.
-    assert [x.split("?")[0] for x in asked] == ([] if fault == "refused" else [f"/{which}"]) and not any("ig-" in x for x in asked)
+    # Permissions that cannot be read do not stop the connect.
+    assert r.status == (302 if which == "me/permissions" else 502 if raised else 400)
+    assert config.get("instagram_access_token") == ("ig-token-new" if which == "me/permissions" else "ig-token")
+    # Asked once, no secret in an address, and a redirect is not followed.
+    assert len([a for a in asked if which in a]) == (fault != "refused") and "elsewhere" not in str(asked)
+    assert not [x for x in (*SECRETS, "c0de") if x in str(asked)]
     assert len(raised) == (fault in ("timeout", "refused")) and not [e for e in raised if e.__context__ or e.__cause__]
     shown += caplog.text + repr(raised) + str([(r.msg, r.args) for r in caplog.records])
-    assert not [x for x in (*SECRETS, "grant_type", base) if x in shown]
+    assert not [x for x in (*SECRETS, "client_secret", base) if x in shown]
 
 
 # --- statistics --------------------------------------------------------------------------------
@@ -527,7 +575,6 @@ def posted(**ids):
     posting._c().execute("UPDATE reel_post_platforms SET state='done', posted_at=?", (at("10:00"),))
     for platform, remote in ids.items():
         posting._c().execute("UPDATE reel_post_platforms SET remote_id=? WHERE platform=?", (remote, platform))
-    db.meta_set("instagram_token_at", str(at("10:00") + 60 * 86400))
     return post_id
 
 

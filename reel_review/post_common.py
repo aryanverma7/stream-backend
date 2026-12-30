@@ -1,7 +1,6 @@
 """What posting to YouTube and to Instagram share: one HTTP call, its four ways to go wrong, and the login round trip.
 
-No exception in here carries an address or a header: a message can end up in a log or on the page, and Instagram takes its
-token in the address for some calls.
+No exception in here carries an address or a header: a message can end up in a log or on the page.
 """
 from __future__ import annotations
 
@@ -81,10 +80,11 @@ def limited(data: dict, count: int, name: str, end: str = "failed") -> posting.S
     return posting.Step("running", data | {"limited": count + 1}, wait_s=LIMITED_WAIT_S)
 
 
-def tell_login_lost(platform: str, now: float) -> None:
-    """At most one DM a day."""
+def tell_login_lost(platform: str, now: float, ends: float = 0) -> None:
+    """At most one DM a day. `ends`: when a login that still works will stop."""
     day = datetime.fromtimestamp(now, posting.IST).date()
-    notify_outbox.enqueue("streamer", f"The {posting.NAMES[platform]} login for posting reels stopped working. Connect it "
+    what = f"ends on {datetime.fromtimestamp(ends, posting.IST):%d %B}" if ends > now else "stopped working"
+    notify_outbox.enqueue("streamer", f"The {posting.NAMES[platform]} login for posting reels {what}. Connect it "
                           f"again: {_base()}/auth/{platform}/login", f"posting_login:{platform}:{day}", now=now)
 
 

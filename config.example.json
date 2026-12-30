@@ -214,6 +214,7 @@
   "youtube_refresh_token": "",
   "instagram_app_id": "",
   "instagram_app_secret": "",
+  "instagram_config_id": "",
   "instagram_access_token": "",
   "instagram_api_version": "v27.0"
 }

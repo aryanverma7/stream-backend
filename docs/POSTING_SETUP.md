@@ -51,29 +51,39 @@ reel is still posted, with a note that YouTube refused the cover.
 
 2. Open `https://developers.facebook.com/apps` and sign in with your Facebook account. The first time it asks you to register as a
    developer.
-3. Press **Create app**. Skip connecting a business for now. As use case choose **Other**, then **Next**; as type choose
-   **Business**, then **Next**. Give it a name such as "DualBladeX reels" and your email, and create it.
-4. On the app's dashboard scroll to **Instagram** and press **Set up**. In the left menu open
-   **Instagram > API setup with Instagram login**.
-5. On that page, in the step about access tokens, press **Add account** and sign in with your Instagram account. If the page says
-   the account needs a role first: open **App roles > Roles**, add your Instagram name there, accept the invitation on Instagram's
-   website, and come back.
-6. In the step **Set up Instagram business login** press **Set up**, paste this as the redirect URL, and save:
-   `https://hub.dualbladex.org/auth/instagram/callback`
-7. At the top of the same page are the **Instagram app ID** and the **Instagram app secret** (press **Show**). These are not the
-   "App ID" and "App secret" under App settings.
-8. In the hub open **Settings > Reel ratings** and fill in **Instagram app ID** and **Instagram app secret**. Save.
+3. Press **Create app**. As use case choose **Manage messaging & content on Instagram**, and pick your **business portfolio** when
+   it asks for one. Without a portfolio the page of the next step is missing.
+4. Open **Use cases**, press **Customize** next to that use case, and open **API setup with Unified login**.
+5. In **Configure your app** press **Create new configuration** (or use the one you have) and open its preview:
+   - Press **Edit permissions**. These three must be on: `instagram_basic`, `instagram_content_publish` and
+     **`instagram_manage_insights`**. The last one is not there by itself, and without it there are no statistics.
+   - Look at when the access token expires. Choose **never** if it is offered.
+   - Press **Use this configuration**.
+6. Under **Redirect URL** paste this and press **Save**: `https://hub.dualbladex.org/auth/instagram/callback`
+7. In **Generate access tokens** press **Add account** and invite your Instagram account as an Instagram Tester. Accept on
+   Instagram's website: **Settings > Website permissions > Apps and websites > Tester Invites**. You do not need to generate a
+   token there: the hub gets its own.
+8. In the hub open **Settings > Reel ratings**, fill in these three, and save:
+
+   | In the hub | Where it is in the Meta app |
+   |---|---|
+   | **Meta app ID** | **App settings > Basic**, "App ID" |
+   | **Meta app secret** | **App settings > Basic**, "App secret", press **Show** |
+   | **Instagram configuration ID** | The number after `config_id=` in the **Login URL** of step 5's page |
+
+   The page may also show an "Instagram app ID" and an "Instagram app secret". Those are different ones and do not work here.
 
 You can leave the app in development mode, and App Review is not needed: Meta asks for that only when an app serves accounts
 that are not yours.
 
 ### Connect
 
-9. Open `https://hub.dualbladex.org/auth/instagram/login` in the browser where you are signed in to the hub. Sign in to
-   Instagram, leave every switch on, and press **Allow**. You land on `/reels`.
+9. Open `https://hub.dualbladex.org/auth/instagram/login` in the browser where you are signed in to the hub. Sign in with
+   Instagram or Facebook, pick your business portfolio, select **only the one** Instagram account the reels should go to, and allow
+   everything. You land on `/reels`. If you see an error instead, it says what to do.
 
-The hub renews this login by itself every week. It ends only when the hub is off for 60 days, you change your Instagram password, or
-you remove the app on Instagram. Then you get a Discord message with the link to connect again.
+If you chose "never" in step 5, the login stays until you remove the app from your business portfolio or move the Instagram account
+to another one. If it does expire, you get a Discord message every day in its last 7 days, with the link to connect again.
 
 ## Part 3: Switch on
 
@@ -88,6 +98,9 @@ while one of the two logins is missing.
 | Google: `redirect_uri_mismatch` | The address of Part 1, step 3 is missing or has a typo, or Google has not taken it over yet |
 | "tick every box" | Connect again and tick all of them |
 | "Google would not say which channel this is" | One of the two APIs of Part 1, step 2 is not enabled |
-| Instagram: "Invalid redirect_uri" | Compare the address of Part 2, step 6 letter by letter |
-| "Instagram refused the login" | The app ID or secret in Settings is the Meta app's instead of Instagram's: Part 2, step 7 |
+| Meta says the redirect URL is not allowed | Compare the address of Part 2, step 6 letter by letter |
+| "Meta refused the login" | The app ID or secret in Settings is Instagram's instead of the Meta app's: Part 2, step 8 |
+| "No Instagram account was shared" | Part 2, step 1; then connect again and pick the portfolio the Instagram account belongs to |
+| "Permission missing" | Part 2, step 5, then connect again |
+| There is no "API setup with Unified login" | The app has no business portfolio: Part 2, step 3 |
 | A post says "may or may not be posted" | Look on the platform, then press **Posted** or **Try again** on `/reels` |

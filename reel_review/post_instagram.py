@@ -1,12 +1,14 @@
-"""Instagram Reels: the owner's login (Instagram API with Instagram Login), posting one reel, and the calls post_stats.py makes.
+"""Instagram Reels: the owner's login (Instagram API with Unified Login), posting one reel, and the calls post_stats.py makes.
 
-Pages this was written from (read 2026-12-30), all under https://developers.facebook.com/docs/instagram-platform/ :
-- login, tokens: instagram-api-with-instagram-login/business-login , reference/access_token , reference/refresh_access_token
-- the account's id and name: instagram-api-with-instagram-login/get-started
+Pages this was written from (read 2026-12-30), all under https://developers.facebook.com/documentation/instagram-platform/ :
+- login, code exchange, the account's id and name: instagram-api-with-unified-login/get-started
+- the token and when it ends: instagram-api-with-unified-login/authentication , and
+  https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business
+- permissions: instagram-api-with-unified-login/permissions , https://developers.facebook.com/docs/graph-api/reference/user/permissions
 - posting, the token in the Authorization header: content-publishing
 - the container: instagram-graph-api/reference/ig-user/media (video_url, cover_url, is_ai_generated) and
   instagram-graph-api/reference/ig-container (status_code)
-- instagram-graph-api/reference/ig-user/media_publish , instagram-graph-api/reference/ig-media (permalink, timestamp)
+- instagram-graph-api/reference/ig-user/media_publish , reference/instagram-media (permalink, timestamp)
 - errors: instagram-graph-api/reference/error-codes , and https://developers.facebook.com/docs/graph-api/guides/error-handling ,
   https://developers.facebook.com/docs/graph-api/overview/rate-limiting
 
@@ -28,80 +30,76 @@ from reel_review import post_common as pc
 from reel_review import posting
 from reel_review.posting import Step
 
-AUTH_URL = "https://www.instagram.com/oauth/authorize"
-CODE_URL = "https://api.instagram.com/oauth/access_token"
-GRAPH = "https://graph.instagram.com"
-SCOPES = ("instagram_business_basic", "instagram_business_content_publish", "instagram_business_manage_insights")
+AUTH_URL = "https://www.facebook.com/dialog/oauth"
+GRAPH = "https://graph.facebook.com"
+PERMISSIONS = ("instagram_basic", "instagram_content_publish", "instagram_manage_insights")  # set in the Meta app's configuration
 PROCESSING_S = 2 * 3600
-REFRESH_S = 7 * 86400
+WARN_S = 7 * 86400
 _SHORTCODE = re.compile(r"instagram\.com/(?:[\w.]+/)?(?:reels?|p)/([\w-]+)")
 
 
 # --- the login ---------------------------------------------------------------------------------
 
 async def login(request):
-    return pc.start_login("instagram", AUTH_URL, "instagram_app_id", {"scope": ",".join(SCOPES)})
+    if not config.get("instagram_config_id", ""):
+        return pc.problem("instagram_config_id must be set in Settings first")
+    # prompt: without it Meta goes on as whoever is signed in to Facebook in this browser, and never offers Instagram's login.
+    return pc.start_login("instagram", AUTH_URL, "instagram_app_id", {
+        "config_id": config.get("instagram_config_id"), "prompt": "login"})
 
 
-def _first(got: dict) -> dict:
-    """The pages show some answers inside {"data": [...]} and some bare."""
-    inner = got.get("data")
-    return inner[0] if isinstance(inner, list) and inner and isinstance(inner[0], dict) else got
+async def _missing(token: str) -> list[str]:
+    """Permissions the owner or the configuration left out. Meta does not say that this list works for this kind of token, so
+    only one that holds the permission the accounts were just read with is believed; otherwise nothing is held against it."""
+    try:
+        got = await call("GET", "me/permissions", token)
+    except (pc.NoAnswer, pc.Limited, pc.LoginLost, pc.Refused):
+        return []
+    granted = {p.get("permission") for p in got.get("data") or [] if p.get("status") == "granted"}
+    return [p for p in PERMISSIONS if p not in granted] if PERMISSIONS[0] in granted else []
 
 
 async def callback(request):
     code, refusal = pc.login_code(request, "instagram")
     if refusal is not None:
         return refusal
-    secret = config.get("instagram_app_secret", "")
     try:
-        _, _, got = await pc.send("POST", CODE_URL, data={
-            "client_id": config.get("instagram_app_id", ""), "client_secret": secret, "grant_type": "authorization_code",
-            "redirect_uri": pc.redirect_uri("instagram"), "code": code.removesuffix("#_")})
-        short = _first(got)
-        if not short.get("access_token"):
-            return pc.problem("Instagram refused the login. Check the app ID and secret in Settings and run the connect again.")
-        given = short.get("permissions") or []
-        if set(SCOPES) - set(given.split(",") if isinstance(given, str) else given):
-            return pc.problem("Run the connect again and leave every switch on: a permission was left out.")
-        # The app secret goes in the address: the only way Meta documents (read 2026-12-30),
-        # https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login
-        _, _, long = await pc.send("GET", f"{GRAPH}/access_token", params={
-            "grant_type": "ig_exchange_token", "client_secret": secret}, headers={"Authorization": f"Bearer {short['access_token']}"})
-        if not long.get("access_token"):
-            return pc.problem("Instagram gave no long login. Check the app secret in Settings and run the connect again.")
-        _, _, me = await pc.send("GET", _url("me"), params={"fields": "user_id,username"},
-                                 headers={"Authorization": f"Bearer {long['access_token']}"})
-    except pc.NoAnswer:
+        # Meta's page has this as a GET with the secret in the address. It reads a POST body as well (tried 2026-12-30).
+        _, _, got = await pc.send("POST", _url("oauth/access_token"), data={
+            "client_id": config.get("instagram_app_id", ""), "client_secret": config.get("instagram_app_secret", ""),
+            "redirect_uri": pc.redirect_uri("instagram"), "code": code})
+        token = got.get("access_token")
+        if not token:
+            return pc.problem("Meta refused the login. Check the Meta app ID and secret in Settings and run the connect again.")
+        shared = await call("GET", "me/assigned_instagram_accounts", token, params={"fields": "id,username"})
+        accounts = [a for a in shared.get("data") or [] if a.get("id")]
+        if not accounts:
+            return pc.problem("No Instagram account was shared. Check that it is a professional account (Creator or Business) and "
+                              "belongs to the business portfolio you pick, then run the connect again and select it.")
+        if len(accounts) > 1:
+            return pc.problem(f"{len(accounts)} Instagram accounts were shared. Run the connect again and select only the one the "
+                              "reels should go to.")
+        if missing := await _missing(token):
+            return pc.problem(f"Permission missing: {', '.join(missing)}. Add it to the configuration in the Meta app, then run the "
+                              "connect again and allow everything.")
+    except (pc.NoAnswer, pc.Limited):
         return pc.problem("Could not reach Instagram. Run the connect again.", 502)
-    me = _first(me)
-    if not me.get("user_id"):
-        return pc.problem("Instagram would not say which account this is. It must be a professional account.")
-    db.meta_set("instagram_user_id", str(me["user_id"]))
-    db.meta_set("instagram_token_at", str(time.time()))
-    pc.save_login("instagram", "instagram_access_token", long["access_token"], str(me.get("username", "")))
+    except (pc.LoginLost, pc.Refused) as e:
+        return pc.problem("Meta would not say which Instagram account this is. Check that the configuration in the Meta app has "
+                          f"the permission instagram_basic, then run the connect again. {e}".strip())
+    db.meta_set("instagram_user_id", str(accounts[0]["id"]))
+    lasts = float(got.get("expires_in") or 0)  # nothing: it never expires
+    db.meta_set("instagram_token_ends", str(time.time() + lasts if lasts else 0))
+    pc.save_login("instagram", "instagram_access_token", token, str(accounts[0].get("username", "")))
     raise web.HTTPFound("/reels")
 
 
-async def refresh(now: float) -> None:
-    """Weekly: the login lasts 60 days from its last refresh. Tried once an hour while it does not work."""
-    token = config.get("instagram_access_token", "")
-    if not token or 0 <= now - float(db.meta_get("instagram_token_at", "0")) < REFRESH_S \
-            or 0 <= now - float(db.meta_get("instagram_refresh_tried", "0")) < 3600:
-        return
-    db.meta_set("instagram_refresh_tried", str(now))
-    # Meta's page puts the token in the address; this call reads the header as well (tried 2026-12-30).
-    status, _, got = await pc.send("GET", f"{GRAPH}/refresh_access_token", params={"grant_type": "ig_refresh_token"},
-                                   headers={"Authorization": f"Bearer {token}"})
-    try:
-        _check(status, got)
-    except pc.LoginLost:
-        pc.tell_login_lost("instagram", now)
-        return
-    if got.get("access_token") and config.get("instagram_access_token", "") == token:  # not connected anew meanwhile
-        config.set("instagram_access_token", got["access_token"])
-        config.save()
-        db.meta_set("instagram_token_at", str(now))
+def warn_of_the_end(now: float) -> None:
+    """A login that expires (the configuration in the Meta app decides) cannot be renewed without the owner, who hears of it a
+    week ahead, once a day. Meta's call for a new token needs one more permission and the token outside the header."""
+    ends = float(db.meta_get("instagram_token_ends", "0"))
+    if ends and now > ends - WARN_S and config.get("instagram_access_token", ""):
+        pc.tell_login_lost("instagram", now, ends)
 
 
 # --- calls -------------------------------------------------------------------------------------
@@ -124,8 +122,8 @@ def _check(status: int, got: dict) -> None:
     raise pc.Refused(f"{error.get('error_user_msg') or error.get('message') or ''} ({sub or code or status})", sub or code)
 
 
-async def call(method: str, path: str, **kw) -> dict:
-    token = config.get("instagram_access_token", "")
+async def call(method: str, path: str, token: str = "", **kw) -> dict:
+    token = token or config.get("instagram_access_token", "")
     if not token:
         raise pc.LoginLost
     status, _, got = await pc.send(method, _url(path), headers={"Authorization": f"Bearer {token}"}, **kw)

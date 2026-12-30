@@ -1,11 +1,11 @@
-"""Statistics of posted reels: a snapshot 48 h, 96 h, 7 days and 28 days after each post, and Instagram's weekly login refresh.
+"""Statistics of posted reels: a snapshot 48 h, 96 h, 7 days and 28 days after each post, and the warning before Instagram's login ends.
 
 Pages this was written from (read 2026-12-30):
 - https://developers.google.com/youtube/analytics/reference/reports/query , which reports exist:
   https://developers.google.com/youtube/analytics/channel_reports , 48 to 72 hours late, days in Pacific time:
   https://developers.google.com/youtube/analytics/data_model
-- https://developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights : up to 48 hours late, no retention
-  curve; it says `reposts` is not for this kind of login and `follows` not for reels, so each is asked alone and may be refused
+- https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights : up to 48 hours late, no
+  retention curve; it says `follows` is not for reels, and `reposts` not for every kind of login, so each is asked alone
 
 One reel_stats row per post, platform and age. `raw` is {"open": bool, "reports": {name: answer or {"refused": why}}}. A report
 that gave a value for everything, or was refused, is settled; the others are asked again every hour for 24 hours. What a
@@ -180,10 +180,7 @@ async def _snapshot(r, age: int, now: float) -> None:
 
 
 async def work(now: float) -> None:
-    try:
-        await post_instagram.refresh(now)
-    except (pc.NoAnswer, pc.Limited, pc.Refused) as e:
-        log.warning("Instagram login not refreshed (%s), trying again in an hour", type(e).__name__)
+    post_instagram.warn_of_the_end(now)
     for r, age in _due(now):
         platform = r["platform"]
         if 0 <= now - _failed.get(platform, float("-inf")) < ASK_EVERY_S:
