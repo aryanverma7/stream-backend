@@ -7,6 +7,7 @@ import logging
 import re
 import time
 
+import aiohttp
 import pytest
 import pytest_asyncio
 from aiohttp import web
@@ -233,6 +234,17 @@ async def test_youtube_a_session_that_is_gone_when_asked_is_unsure(net):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("then", [[(404, {})], [(401, {})] * 2, [(429, {})] * 99, [(403, {})]],
+                         ids=["gone", "login lost", "limited", "refused"])
+async def test_youtube_every_byte_there_but_no_video_named_is_unsure(net, then):
+    """The upload's answer is lost, YouTube says 308 with every byte there, and the next question goes wrong."""
+    whole = (308, {"_headers": {"Range": f"bytes=0-{len(VIDEO) - 1}"}})
+    net.say = {"/session": [(500, {}), whole, *then]}
+    got = await finish("youtube")
+    assert got["state"] == "unsure" and "posting:1:youtube:1" in dms() and len(net.uploads) == 1
+
+
+@pytest.mark.asyncio
 async def test_youtube_401(net):
     net.say = {"/upload/videos": [(401, {})], "/session": [(401, {})]}
     assert (await finish("youtube"))["state"] == "done"  # once: a fresh token
@@ -443,6 +455,61 @@ async def test_connect_instagram_and_the_weekly_refresh(net, client, wrapped):
     assert "posting_login:instagram:" in str(dms())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["timeout", "refused", "400", "bad json", "redirect"])
+@pytest.mark.parametrize("which", ["access_token", "refresh_access_token"])
+async def test_the_two_calls_with_a_secret_in_the_address_never_show_it(net, client, monkeypatch, caplog, which, fault):
+    asked, raised, real = [], [], post_common.send
+
+    async def answer(request):
+        asked.append(request.path_qs)
+        if fault == "timeout":
+            await asyncio.sleep(1)
+        if fault == "redirect":
+            return web.Response(status=302, headers={"Location": f"/elsewhere?{request.query_string}"})
+        if fault == "bad json":
+            return web.Response(text=f"<html>{request.url}")
+        return web.json_response({"error": {"code": 100, "message": f"Bad call {request.url}"}}, status=400)
+
+    async def send(method, url, **kw):
+        if fault == "timeout" and url == f"{base}/{which}":
+            kw["timeout"] = aiohttp.ClientTimeout(total=0.1)
+        try:
+            return await real(method, url, **kw)
+        except Exception as e:
+            raised.append(e)
+            raise
+
+    app = web.Application()
+    app.router.add_get("/{path:.*}", answer)
+    graph = TestServer(app)
+    await graph.start_server()
+    base = str(graph.make_url("")).rstrip("/")
+    if fault == "refused":
+        await graph.close()
+    monkeypatch.setattr(post_instagram, "GRAPH", base)
+    monkeypatch.setattr(post_common, "send", send)
+    caplog.set_level(logging.CRITICAL, "aiohttp.access")  # the pretend Instagram's own log
+    caplog.set_level(logging.DEBUG)  # last: it sets the level of what is captured too
+    net.say = {"/ig-code": [(200, {"access_token": "ig-short", "permissions": list(post_instagram.SCOPES)})]}
+    if which == "access_token":
+        r = await (await connect(client, "instagram"))[1]()
+        assert r.status == (502 if raised else 400)
+        shown = await r.text() + str(r.headers)
+    else:
+        db.meta_set("instagram_token_at", "0")
+        await post_stats.work(at("10:00"))
+        assert fault == "bad json" or "Instagram login not refreshed" in caplog.text
+        shown = ""
+    await graph.close()
+    assert config.get("instagram_access_token") == "ig-token"
+    # Asked once, with the secret in the address, and a redirect is not followed.
+    assert [x.split("?")[0] for x in asked] == ([] if fault == "refused" else [f"/{which}"]) and all("=ig-" in x for x in asked)
+    assert len(raised) == (fault in ("timeout", "refused")) and not [e for e in raised if e.__context__ or e.__cause__]
+    shown += caplog.text + repr(raised) + str([(r.msg, r.args) for r in caplog.records])
+    assert not [x for x in (*SECRETS, "grant_type", base) if x in shown]
+
+
 # --- statistics --------------------------------------------------------------------------------
 
 HOUR = 3600
@@ -571,6 +638,11 @@ async def test_screenshots(net, client):
     agent = shot["url"].replace("/api/reels/", "/api/reels-agent/")
     assert (await client.get(agent)).status == 401 and (await client.get(agent, headers=AGENT)).status == 200
     assert (await client.put(f"{agent}/values", json={"values": [1]}, headers=AGENT)).status == 400
+    for bad in ("NaN", "Infinity", "-Infinity", "1e999", '[1, {"b": NaN}]'):
+        r = await client.put(f"{agent}/values", data='{"values": {"x": %s}}' % bad,
+                             headers={**AGENT, "Content-Type": "application/json"})
+        assert r.status == 400 and "NaN" in (await r.json())["error"]
+    assert posting.screenshots(post_id)[0]["read_from_screenshot"] is None
     assert (await client.put(f"{agent}/values", json={"values": {"skip_rate": 41.5}}, headers=AGENT)).status == 200
     got = (await (await client.get("/api/reels-agent/statistics", headers=AGENT)).json())["posts"][0]
     assert got["screenshots"][0]["read_from_screenshot"] == {"skip_rate": 41.5} and got["platforms"]["instagram"]["snapshots"] == []

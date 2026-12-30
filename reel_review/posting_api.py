@@ -157,7 +157,7 @@ def _is_cover(raw: bytes) -> bool:
                 return False
             im.load()  # a file cut short fails here
             return True
-    except (OSError, SyntaxError, ValueError):
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
         return False
 
 
@@ -295,9 +295,13 @@ async def read_screenshot(request):
     values = (await _body(request)).get("values")
     if not isinstance(values, dict):
         raise _Fail(400, "values must be an object")
+    try:
+        text = json.dumps(values, allow_nan=False)
+    except ValueError:
+        raise _Fail(400, "values must not hold NaN or Infinity") from None
     row = _shot(request)
     posting._c().execute('UPDATE reel_screenshots SET "read"=?, read_at=? WHERE post_id=? AND id=?',
-                         (json.dumps(values), time.time(), row["post_id"], row["id"]))
+                         (text, time.time(), row["post_id"], row["id"]))
     return _json({"screenshots": posting.screenshots(row["post_id"])})
 
 

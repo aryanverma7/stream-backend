@@ -64,7 +64,9 @@ async def callback(request):
         given = short.get("permissions") or []
         if set(SCOPES) - set(given.split(",") if isinstance(given, str) else given):
             return pc.problem("Run the connect again and leave every switch on: a permission was left out.")
-        _, _, long = await pc.send("GET", f"{GRAPH}/access_token", params={  # this one takes them in the address only
+        # The secret and the token go in the address: the only way Meta documents (read 2026-12-30),
+        # https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login
+        _, _, long = await pc.send("GET", f"{GRAPH}/access_token", params={
             "grant_type": "ig_exchange_token", "client_secret": secret, "access_token": short["access_token"]})
         if not long.get("access_token"):
             return pc.problem("Instagram gave no long login. Check the app secret in Settings and run the connect again.")
@@ -88,6 +90,8 @@ async def refresh(now: float) -> None:
             or 0 <= now - float(db.meta_get("instagram_refresh_tried", "0")) < 3600:
         return
     db.meta_set("instagram_refresh_tried", str(now))
+    # The token goes in the address: the only way Meta documents (read 2026-12-30),
+    # https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login
     status, _, got = await pc.send("GET", f"{GRAPH}/refresh_access_token",
                                    params={"grant_type": "ig_refresh_token", "access_token": token})
     try:

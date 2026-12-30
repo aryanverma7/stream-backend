@@ -435,8 +435,11 @@ def decide(now: float) -> None:
     slot = _undecided(now, s)
     if slot is None:
         return
-    outcome, chosen, dm = "paused", None, None
-    if config.get("posting_enabled", False) and connected():
+    from reel_review import post_common  # here, because it imports this module
+    outcome, chosen, dm, on = "paused", None, None, bool(config.get("posting_enabled", False))
+    # Settings can switch posting on without a login, and then every slot passes unused.
+    lost = [platform for platform, a in accounts().items() if on and not a["connected"]]
+    if on and connected():
         good = _left(waiting())
         at = datetime.fromtimestamp(slot, IST)
         if not is_used(slot, len(good), s):
@@ -465,6 +468,8 @@ def decide(now: float) -> None:
                              tuple(fields.values()))
         if dm:
             notify_outbox.enqueue("streamer", *dm, now=now)
+        for platform in lost:
+            post_common.tell_login_lost(platform, now)
     if outcome != "paused":
         log.info("Slot %s: %s %s", datetime.fromtimestamp(slot, IST).isoformat(), outcome, chosen["key"] if chosen else "")
 

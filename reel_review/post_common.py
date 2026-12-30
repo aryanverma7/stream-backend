@@ -62,7 +62,11 @@ async def send(method: str, url: str, timeout: aiohttp.ClientTimeout = TIMEOUT, 
             async with session.request(method, url, allow_redirects=False, **kw) as resp:
                 raw, status, headers = await resp.read(), resp.status, resp.headers
     except (asyncio.TimeoutError, aiohttp.ClientError, OSError) as e:
-        raise NoAnswer(type(e).__name__) from None
+        failed = type(e).__name__
+    else:
+        failed = None
+    if failed:  # raised out here, so that not even its __context__ holds aiohttp's exception with the address
+        raise NoAnswer(failed)
     try:
         data = json.loads(raw)
     except ValueError:

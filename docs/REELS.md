@@ -291,7 +291,8 @@ and `tests/test_posting_platforms.py`. Files are in `reels/posting/`, `reels/cov
 not in the backup. Friends never see any of it: every page route below is admin only (403).
 
 **Logins** (setup: `docs/POSTING_SETUP.md`): the owner opens `/auth/youtube/login` and `/auth/instagram/login`, and comes back to
-`/reels`. A login that stops working is one DM a day. Instagram's is renewed every week.
+`/reels`. A login that stops working is one DM a day, and so is one that is missing when a slot comes while posting is switched
+on (Settings allows that; the slot is then lost). Instagram's is renewed every week.
 
 **The queue.** A reel is `ready` when its newest version is released, good to go, has a title, a cover and a complete posting
 file, no comment of any of its versions is open, it is not held back, and it has never been posted. `left` counts the reels whose
@@ -452,6 +453,13 @@ at most 2 hours after it began; otherwise 404. While the stream is live it is sl
 
 Refused with 409 `kind: "posting"` while a post of it is running. Its title, cover and file go; its posts, statistics and
 screenshots stay, so the same key uploaded again counts as posted and is never posted twice.
+
+### Known exceptions
+
+Tokens and secrets never go in an address, except in two calls to Instagram: `GET /access_token` (app secret and short token, once
+per connect) and `GET /refresh_access_token` (the token, weekly). Meta documents no other way:
+https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login (read 2026-12-30).
+Neither the address nor an exception holding it is logged or shown; a test checks it.
 
 ### For the code that talks to the platforms
 

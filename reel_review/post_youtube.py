@@ -137,17 +137,19 @@ async def step(job: dict, ask: bool) -> Step:
         return await _finish(job, data)  # reads, and the cover, which may be set twice: asking and doing are the same
     if "session" not in data and ask:
         return Step("running")  # at most an empty session was opened
+    # Once every byte is there the video may be public, whatever YouTube answers next.
+    end = "unsure" if ask or data.get("at", 0) >= job["size"] else "failed"
     try:
         return await (_send(job, data, ask) if "session" in data else _start(job))
     except pc.LoginLost:
         pc.tell_login_lost("youtube", time.time())
-        return Step("unsure" if ask else "failed", data, error="The YouTube login stopped working. Connect YouTube again first.")
+        return Step(end, data, error="The YouTube login stopped working. Connect YouTube again first.")
     except pc.Limited:
         if ask:
             raise
-        return pc.limited(data, count, "YouTube")
+        return pc.limited(data, count, "YouTube", end)
     except pc.Refused as e:
-        return Step("unsure" if ask else "failed", data, error=f"YouTube refused it: {e}")
+        return Step(end, data, error=f"YouTube refused it: {e}")
 
 
 async def _start(job: dict) -> Step:
@@ -194,7 +196,7 @@ async def _send(job: dict, data: dict, ask: bool) -> Step:
         if data.get("denied"):
             raise pc.LoginLost
         return Step("running", data | {"denied": True})
-    if ask and status in (404, 410):
+    if query and status in (404, 410):
         return Step("unsure", data, error="YouTube no longer knows this upload.")
     _check(status, got)
     raise pc.NoAnswer(f"HTTP {status}")

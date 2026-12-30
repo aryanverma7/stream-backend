@@ -175,6 +175,24 @@ def test_a_slot_that_passed_while_paused_is_gone(monkeypatch):
     assert outcomes() == ["paused"] and posting.posts() == []
 
 
+@pytest.mark.parametrize("on, missing", [
+    (True, ["instagram"]), (True, ["youtube", "instagram"]), (True, []), (False, ["instagram"])])
+def test_switched_on_without_a_login_tells_the_owner_once_a_day(monkeypatch, on, missing):
+    posting.set_step(nothing if missing else None)  # without a step function slots are paused too, and no login is to blame
+    many(3)
+    monkeypatch.setitem(config._data, "posting_enabled", on)
+    for platform in missing:
+        key = "youtube_refresh_token" if platform == "youtube" else "instagram_access_token"
+        monkeypatch.setitem(config._data, key, "")
+    for t in ("10:00", "14:00", "18:00"):
+        posting.decide(at(t))
+    assert outcomes() == ["paused"] * 3
+    told = missing if on else []
+    assert dms() == [f"posting_login:{p}:2026-12-30" for p in told]
+    posting.decide(at("10:00", 31))
+    assert len(dms()) == 2 * len(told)
+
+
 def test_few_titled_reels_left_tell_the_owner_once_a_day():
     posting.set_step(nothing)
     many(8)
@@ -471,7 +489,10 @@ async def test_covers(client):
     assert (await client.get(first, headers=H())).status == 404  # the replaced picture is gone
     status, kept = await put(jpeg(colour="green"), "agent")
     assert status == 200 and kept == {"changed": False, "cover": got["cover"]}
-    for raw, query in ((jpeg((720, 1280)), "s=1&x=0"), (jpeg()[:-3000], "s=1&x=0"), (b"no", "s=1&x=0"), (jpeg(), "s=1&x=1.1"),
+    bomb = bytearray(jpeg())
+    size_at = bomb.index(b"\xff\xc0") + 5
+    bomb[size_at:size_at + 4] = b"\xff\xdc" * 2  # a small file that says it is 65500x65500
+    for raw, query in ((bytes(bomb), "s=1&x=0"), (jpeg((720, 1280)), "s=1&x=0"), (jpeg()[:-3000], "s=1&x=0"), (b"no", "s=1&x=0"), (jpeg(), "s=1&x=1.1"),
                        (jpeg(), "s=nan&x=0"), (jpeg(), "s=40&x=0"), (jpeg(), "x=0")):
         assert (await put(raw, "owner", query=query))[0] == 400
     add_version(n=2)
