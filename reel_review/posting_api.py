@@ -21,6 +21,8 @@ from reel_review import posting
 from reel_review.reels_api import _BAD_BODY, _KEY, _Fail, _agent, _body, _errors, _json, _person, _reel, _sync, _versions
 
 MAX_COVER_BYTES = 8_000_000
+MAX_SCREENSHOT_BYTES = 10_000_000
+MAX_SCREENSHOTS = 8
 MAX_FILE_BYTES = 300_000_000
 MAX_PART_BYTES = 50 * 1024 * 1024
 CHUNK = 256 * 1024
@@ -50,8 +52,8 @@ async def set_enabled(request, s):
     on = (await _body(request)).get("enabled")
     if not isinstance(on, bool):
         raise _Fail(400, "enabled must be true or false")
-    if on and posting._step is None:
-        raise _Fail(409, "Posting is not connected yet", kind="not_connected")
+    if on and not posting.connected():
+        raise _Fail(409, "Connect YouTube and Instagram first", kind="not_connected")
     config.set("posting_enabled", on)
     config.save()
     return _json({"enabled": on})
@@ -169,19 +171,32 @@ def _number(request, name: str, most: float) -> float:
     return round(value, 3)
 
 
-async def _set_cover(request, by: str) -> web.Response:
-    _newest(request)
-    if request.content_type != "image/jpeg":
-        raise _Fail(400, "The cover must be sent as image/jpeg")
+async def _picture(request, most: int, what: str) -> bytes:
     raw = bytearray()
     try:
         async for chunk in request.content.iter_chunked(CHUNK):
             raw += chunk
-            if len(raw) >= MAX_COVER_BYTES:
-                raise _Fail(413, "The cover is over 8 MB")
+            if len(raw) >= most:
+                raise _Fail(413, f"{what} is over {most // 1_000_000} MB")
     except _BAD_BODY:
-        raise _Fail(400, "The cover did not arrive whole") from None
-    raw = bytes(raw)
+        raise _Fail(400, f"{what} did not arrive whole") from None
+    return bytes(raw)
+
+
+def _save(path: Path, raw: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "wb") as f:
+        f.write(raw)
+        _sync(f)
+    os.replace(tmp, path)
+
+
+async def _set_cover(request, by: str) -> web.Response:
+    _newest(request)
+    if request.content_type != "image/jpeg":
+        raise _Fail(400, "The cover must be sent as image/jpeg")
+    raw = await _picture(request, MAX_COVER_BYTES, "The cover")
     if not await asyncio.to_thread(_is_cover, raw):
         raise _Fail(400, "The cover must be a JPEG of 1080x1920")
     key, v = _newest(request)  # again: a new version may have come meanwhile. No await from here on
@@ -190,13 +205,7 @@ async def _set_cover(request, by: str) -> web.Response:
     if by != "owner" and old and old["cover_version"] == v["version"] and old["cover_by"] == "owner":
         return _json({"changed": False, "cover": posting.cover_view(key, old)})
     cover_id = hashlib.sha256(raw).hexdigest()[:16]
-    path = posting.cover_path(key, cover_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    with open(tmp, "wb") as f:
-        f.write(raw)
-        _sync(f)
-    os.replace(tmp, path)
+    _save(posting.cover_path(key, cover_id), raw)
     posting.set_fields(key, {"cover_version": v["version"], "cover_s": s, "cover_x": x, "cover_by": by, "cover_id": cover_id})
     if old:
         posting.drop_cover(key, old["cover_id"])
@@ -211,6 +220,85 @@ async def owner_cover(request, s):
 @_agent
 async def agent_cover(request):
     return await _set_cover(request, "antigravity")
+
+
+# --- screenshots of the apps' statistics, for what no API gives --------------------------------
+
+def _image_type(raw: bytes) -> str | None:
+    try:
+        with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "WEBP"]) as im:
+            if im.width * im.height > 50_000_000:  # a small file can unpack to gigabytes
+                return None
+            im.load()
+            return f"image/{im.format.lower()}"
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None
+
+
+def _shot(request):
+    post_id, shot_id = int(request.match_info["id"]), request.match_info["shot"]
+    row = posting._c().execute("SELECT * FROM reel_screenshots WHERE post_id=? AND id=?", (post_id, shot_id)).fetchone()
+    if row is None:
+        raise _Fail(404, "This screenshot does not exist")
+    return row
+
+
+@_person("admin")
+async def add_screenshot(request, s):
+    post_id, platform = int(request.match_info["id"]), request.match_info["platform"]
+    if posting.post(post_id)["platforms"][platform]["state"] != "done":
+        raise _Fail(409, "This reel is not posted there", kind="state")
+    raw = await _picture(request, MAX_SCREENSHOT_BYTES, "The screenshot")
+    kind = await asyncio.to_thread(_image_type, raw)
+    if kind is None:
+        raise _Fail(400, "A screenshot must be a PNG, JPEG or WebP picture")
+    # From here on no await, so two at once cannot both be the eighth. The same picture again changes nothing.
+    shot_id, there = hashlib.sha256(raw).hexdigest()[:16], posting.screenshots(post_id)
+    if shot_id not in {x["id"] for x in there}:
+        if len(there) >= MAX_SCREENSHOTS:
+            raise _Fail(409, f"A reel can have {MAX_SCREENSHOTS} screenshots. Remove one first", kind="full")
+        _save(posting.screenshot_path(post_id, shot_id), raw)
+        posting._c().execute("INSERT INTO reel_screenshots (post_id, id, platform, type, added_at) VALUES (?,?,?,?,?)",
+                             (post_id, shot_id, platform, kind, time.time()))
+    return _json({"screenshots": posting.screenshots(post_id)})
+
+
+@_person("admin")
+async def remove_screenshot(request, s):
+    row = _shot(request)
+    posting._c().execute("DELETE FROM reel_screenshots WHERE post_id=? AND id=?", (row["post_id"], row["id"]))
+    posting.screenshot_path(row["post_id"], row["id"]).unlink(missing_ok=True)
+    return _json({"screenshots": posting.screenshots(row["post_id"])})
+
+
+def _send_shot(request) -> web.FileResponse:
+    row = _shot(request)
+    path = posting.screenshot_path(row["post_id"], row["id"])
+    if not path.is_file():
+        raise _Fail(404, "This screenshot does not exist")
+    return web.FileResponse(path, headers={"Content-Type": row["type"], "Cache-Control": "private, max-age=86400"})
+
+
+@_person("admin")
+async def owner_screenshot(request, s):
+    return _send_shot(request)
+
+
+@_agent
+async def agent_screenshot(request):
+    return _send_shot(request)
+
+
+@_agent
+async def read_screenshot(request):
+    """What the pipeline read off the picture. Kept with the picture, never among the platforms' own numbers."""
+    values = (await _body(request)).get("values")
+    if not isinstance(values, dict):
+        raise _Fail(400, "values must be an object")
+    row = _shot(request)
+    posting._c().execute('UPDATE reel_screenshots SET "read"=?, read_at=? WHERE post_id=? AND id=?',
+                         (json.dumps(values), time.time(), row["post_id"], row["id"]))
+    return _json({"screenshots": posting.screenshots(row["post_id"])})
 
 
 # --- the pipeline ------------------------------------------------------------------------------
@@ -363,6 +451,12 @@ def register_routes(app: web.Application) -> None:
     at = r"/api/reels/posts/{id:\d{1,15}}/{platform:youtube|instagram}"
     r.add_post(f"{at}/posted", posted)
     r.add_post(f"{at}/retry", retry)
+    r.add_post(f"{at}/screenshots", add_screenshot)
+    shot = r"/posts/{id:\d{1,15}}/screenshots/{shot:[0-9a-f]{16}}"
+    r.add_get(f"/api/reels{shot}", owner_screenshot)
+    r.add_delete(f"/api/reels{shot}", remove_screenshot)
+    r.add_get(f"/api/reels-agent{shot}", agent_screenshot)
+    r.add_put(f"/api/reels-agent{shot}/values", read_screenshot)
     r.add_get(f"/api/reels{reel}/posting", get_reel)
     r.add_patch(f"/api/reels{reel}/posting", patch_reel)
     r.add_get(f"/api/reels{reel}/covers/{{id:[0-9a-f]{{16}}}}.jpg", cover_image)

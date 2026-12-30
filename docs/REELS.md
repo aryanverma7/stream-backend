@@ -285,12 +285,17 @@ comment. 404 when the owner has deleted it. If the owner reopens it, `done_in` i
 ## Auto-posting
 
 Good-to-go reels go to YouTube Shorts and Instagram at fixed times. Code: `reel_review/posting.py` (tables, queue, slots, the
-running of a post), `reel_review/posting_api.py` (routes), tests in `tests/test_posting.py`. Files are in `reels/posting/` and
-`reels/covers/`, git-ignored and not in the backup. Friends never see any of it: every page route below is admin only (403).
+running of a post), `reel_review/posting_api.py` (routes), `post_youtube.py` and `post_instagram.py` (login, posting; each names
+the official pages it follows), `post_common.py` (what they share), `post_stats.py` (statistics), tests in `tests/test_posting.py`
+and `tests/test_posting_platforms.py`. Files are in `reels/posting/`, `reels/covers/` and `reels/screenshots/`, git-ignored and
+not in the backup. Friends never see any of it: every page route below is admin only (403).
+
+**Logins** (setup: `docs/POSTING_SETUP.md`): the owner opens `/auth/youtube/login` and `/auth/instagram/login`, and comes back to
+`/reels`. A login that stops working is one DM a day. Instagram's is renewed every week.
 
 **The queue.** A reel is `ready` when its newest version is released, good to go, has a title, a cover and a complete posting
 file, no comment of any of its versions is open, it is not held back, and it has never been posted. `left` counts the reels whose
-newest *released* version is good to go and that were never posted, whatever else is missing, held-back ones included.
+newest *released* version is good to go and that were never posted, whatever else is missing, except those held back.
 Closing a reel changes nothing here. Newest reel first, skipping the game that was posted last unless only that game is left.
 
 **Slots** (India time; Settings > Reel ratings). `left` over `posting_many_above` (14): `posting_slots_many` (10:00, 14:00, 18:00,
@@ -306,8 +311,10 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
 
 ```json
 {"enabled": false, "connected": true, "left": 15, "titled": 9,
- "schedule": [{"at": 1798605000.0, "key": "2026-12-20-vod_3", "title": "He never saw it coming", "game": "Valorant"},
-              {"at": 1798633800.0, "key": null, "title": null, "game": null}],
+ "accounts": {"youtube": {"connected": true, "name": "DualBladeX"}, "instagram": {"connected": true, "name": "dualbladex"}},
+ "schedule": [{"at": 1798605000.0, "key": "2026-12-20-vod_3", "title": "He never saw it coming", "game": "Valorant",
+               "youtube_title": "He never saw it coming #valorant #valorantclips"},
+              {"at": 1798633800.0, "key": null, "title": null, "game": null, "youtube_title": null}],
  "texts": {"description": "Live on Twitch: DualBladeX", "hashtags": {"Valorant": ["valorant", "valorantclips"]},
            "default_hashtags": ["gaming", "shorts"]},
  "reels": [{
@@ -325,10 +332,14 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
        "title": "Ace with a knife", "text": "Live on Twitch: DualBladeX\n\n#valorant", "hashtags": ["valorant"], "ai_made": false,
        "cover": {"s": 3.0, "x": 0.5, "by": "owner", "url": "/api/reels/2026-12-19-vod_1/covers/0011223344556677.jpg"}},
      "instagram": {"state": "unsure", "error": "Instagram did not answer", "...": "same keys"}
-   }}]}
+   },
+   "screenshots": [{"id": "0123456789abcdef", "platform": "instagram", "added_at": 1798700000.0,
+     "url": "/api/reels/posts/4/screenshots/0123456789abcdef", "read_from_screenshot": null, "read_at": null}]}]}
 ```
 
-- `connected` false: this backend cannot post yet, and switching on is refused.
+- `connected` false: one of the two `accounts` is not connected, and switching on is refused.
+- `youtube_title`: `title` with as many of the game's hashtags as fit in 100 characters, whole ones only. Instagram has them in its
+  caption.
 - `titled`: how many of `left` have a title. Below 8 the owner gets a Discord DM, at most one a day.
 - `schedule`: what would be posted if nothing changed, worked out as if posting were on, so it is right while paused too. It ends
   with the first empty slot (`key` null) or after 14 days.
@@ -376,6 +387,18 @@ The `url` of a cover. The picture behind one address never changes.
 
 The same JSON as the pipeline's `statistics` below.
 
+### Screenshots of the apps' statistics
+
+For what no API gives. Optional; nothing waits for them. All three answer or concern the `screenshots` list of a post, above.
+
+- `POST /api/reels/posts/{id}/{platform}/screenshots`: the body is the picture itself, PNG, JPEG or WebP, under 10 MB. Answers
+  `{"screenshots": [...]}`. At most 8 per posted reel, both platforms together (409 `kind: "full"`); the same picture twice counts
+  once. 409 `kind: "state"` when the reel is not `done` on that platform.
+- `GET /api/reels/posts/{id}/screenshots/{screenshot}`: the picture.
+- `DELETE /api/reels/posts/{id}/screenshots/{screenshot}`: answers the list without it. What was read from it goes too.
+
+`read_from_screenshot` is what the pipeline read off the picture. It is never mixed into a snapshot's `values`.
+
 ### Pipeline side (`X-Reels-Secret`)
 
 **`GET /api/reels-agent/posting`**: `{"texts": {...}, "reels": [...]}` as above: what still needs a cover or a file.
@@ -403,7 +426,22 @@ needed any more). 400 `kind: "sha256"`: the file arrived wrong and `received` is
     "snapshots": [{"age_h": 48, "taken_at": 1798691500.0, "values": {"views": 1200, "likes": null}}]}}}]}
 ```
 
-Every post, newest first. `age_h`: 48, 96, 168, 672. A value the platform did not give is `null`, never 0.
+Every post, newest first. `age_h`: 48, 96, 168, 672. A value the platform did not give is `null`, never 0. What is missing is asked
+again every hour for 24 hours; `taken_at` is the last time it was asked. An age that passed while the hub was off stays `null`.
+
+- YouTube `values`: `views`, `engagedViews`, `estimatedMinutesWatched`, `averageViewDuration` (seconds), `averageViewPercentage`,
+  `likes`, `dislikes`, `comments`, `shares`, `subscribersGained`, `subscribersLost`, `videosAddedToPlaylists`, counted up to that age's
+  day (Pacific time; YouTube is 48 to 72 hours late, so a 48 h snapshot can lack the last day). Lists of rows, or `null`:
+  `retention` (`elapsedVideoTimeRatio`, `audienceWatchRatio`, `relativeRetentionPerformance` and, if YouTube allows, `startedWatching`,
+  `stoppedWatching`, `totalSegmentImpressions`), `traffic_sources` (`insightTrafficSourceType`), `countries` (`country`), `devices`
+  (`deviceType`), `subscribed_status` (`subscribedStatus`), each with `views`, `engagedViews`, `estimatedMinutesWatched`, and
+  `age_gender` (`ageGroup`, `gender`, `viewerPercentage`).
+- Instagram `values`: `views`, `reach`, `likes`, `comments`, `shares`, `saved`, `total_interactions`, `ig_reels_avg_watch_time`,
+  `ig_reels_video_view_total_time`, `reels_skip_rate`, `reposts`, `follows`. Its pages say the last two are not given for this kind of
+  login or for reels, so expect `null`. There is no retention curve.
+
+**`GET /api/reels-agent/posts/{id}/screenshots/{screenshot}`**: the picture. **`PUT .../{screenshot}/values`** with
+`{"values": {"skip_rate": 41.5}}` (any object) stores what was read from it as `read_from_screenshot`, replacing what was there.
 
 ### `GET /api/reels-media/{token}`
 
@@ -412,8 +450,8 @@ at most 2 hours after it began; otherwise 404. While the stream is live it is sl
 
 ### Deleting a reel
 
-Refused with 409 `kind: "posting"` while a post of it is running. Its title, cover and file go; its posts and their statistics
-stay, so the same key uploaded again counts as posted and is never posted twice.
+Refused with 409 `kind: "posting"` while a post of it is running. Its title, cover and file go; its posts, statistics and
+screenshots stay, so the same key uploaded again counts as posted and is never posted twice.
 
 ### For the code that talks to the platforms
 

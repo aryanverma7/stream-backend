@@ -214,6 +214,11 @@ _ROWS = {
     "posting_slots_few": (_RR, "list", "Posting times, few reels left", "Times of day (India time, HH:MM) used the rest of the time."),
     "posting_many_above": (_RR, "number", "Many means more than", "With more good-to-go reels left than this, the longer list of times is used."),
     "posting_live_mbps": (_RR, "number", "Reel upload speed while live (Mbps)", "The most that posting a reel may use of the connection while you are streaming."),
+    "youtube_refresh_token": (_RR, "secret", "YouTube login for posting", "Written by Connect YouTube (/auth/youtube/login); not the Drive login. Setup: docs/POSTING_SETUP.md."),
+    "instagram_app_id": (_RR, "text", "Instagram app ID", "From the Meta app: Instagram > API setup with Instagram login. Setup: docs/POSTING_SETUP.md."),
+    "instagram_app_secret": (_RR, "secret", "Instagram app secret", "From the same page as the Instagram app ID, not the Meta app's own secret."),
+    "instagram_access_token": (_RR, "secret", "Instagram login for posting", "Written by Connect Instagram (/auth/instagram/login) and renewed every week."),
+    "instagram_api_version": (_RR, "text", "Instagram API version", "The version of Meta's API to call, such as v27.0."),
 }
 
 # What the code reading each key needs, checked on save (an empty value always passes):
@@ -299,6 +304,8 @@ _RULES = {
        for k in ("posting_slots_many", "posting_slots_few")},
     "posting_many_above": _INT0,
     "posting_live_mbps": {"min": 0.5},
+    "instagram_app_id": _text(r"\d+", "Must be a number"),
+    "instagram_api_version": _text(r"v\d+\.\d+", "Must look like v27.0"),
     "editor_google_email": _text(r"[^\s@]+@[^\s@]+\.[^\s@.]+", "Must be an email address"),
     "cloudbot_reply_usernames": _items(
         rf"(?:twitch:)?@?{_LOGIN}|id:{_YT_ID}|kick:@?[A-Za-z0-9_-]+",

@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS reel_stats (
     post_id INTEGER NOT NULL REFERENCES reel_posts(id), platform TEXT NOT NULL, age_h INTEGER NOT NULL,
     taken_at REAL NOT NULL, "values" TEXT NOT NULL, raw TEXT NOT NULL, PRIMARY KEY (post_id, platform, age_h)
 );
+CREATE TABLE IF NOT EXISTS reel_screenshots (
+    post_id INTEGER NOT NULL REFERENCES reel_posts(id), id TEXT NOT NULL, platform TEXT NOT NULL, type TEXT NOT NULL,
+    added_at REAL NOT NULL, "read" TEXT, read_at REAL, PRIMARY KEY (post_id, id)
+);
 """
 
 
@@ -161,6 +165,15 @@ def text_for(platform: str, title: str, description: str, tags: list[str]) -> st
     """YouTube's description, or Instagram's caption, which has no title of its own."""
     body = body_text(description, tags)
     return body if platform == "youtube" else "\n\n".join(filter(None, (title, body)))
+
+
+def title_for(platform: str, title: str, tags: list[str]) -> str:
+    """YouTube's title ends with as many whole hashtags as fit in 100 characters; one already in the title is not repeated."""
+    there = {t.casefold() for t in re.findall(r"#(\S+)", title)}
+    for tag in tags if platform == "youtube" else ():
+        if tag.casefold() not in there and units(f"{title} #{tag}") <= 100:
+            title += f" #{tag}"
+    return title
 
 
 def check_texts(titles: list[str], description: str, lists: list[list[str]]) -> None:
@@ -274,13 +287,32 @@ def _undecided(now: float, s: Slots) -> float | None:
     return slot
 
 
+def accounts() -> dict:
+    out = {}
+    for platform, key in (("youtube", "youtube_refresh_token"), ("instagram", "instagram_access_token")):
+        on = bool(config.get(key, ""))
+        out[platform] = {"connected": on, "name": db.meta_get(f"{platform}_posting_name") if on else None}
+    return out
+
+
+def connected() -> bool:
+    return _step is not None and all(a["connected"] for a in accounts().values())
+
+
+def _left(reels: list[dict]) -> list[dict]:
+    return [r for r in reels if r["good_to_go"] and not r["held"]]
+
+
 def overview(now: float) -> dict:
-    reels, s, on = waiting(), slots(), bool(config.get("posting_enabled", False))
-    good = [r for r in reels if r["good_to_go"]]
+    reels, s, on, words = waiting(), slots(), bool(config.get("posting_enabled", False)), texts()
+    good = _left(reels)
     coming = plan(now, [r for r in reels if r["ready"]], len(good), _last_game(), s, _undecided(now, s) if on else None)
-    return {"enabled": on, "connected": _step is not None, "left": len(good), "titled": sum(bool(r["title"]) for r in good),
-            "schedule": [{"at": t, **{k: r[k] if r else None for k in ("key", "title", "game")}} for t, r in coming],
-            "texts": texts(), "reels": reels, "posts": posts(50)}
+    return {"enabled": on, "connected": connected(), "accounts": accounts(), "left": len(good),
+            "titled": sum(bool(r["title"]) for r in good),
+            "schedule": [{"at": t, **{k: r[k] if r else None for k in ("key", "title", "game")},
+                          "youtube_title": title_for("youtube", r["title"], tags_for(r["game"], words)) if r else None}
+                         for t, r in coming],
+            "texts": words, "reels": reels, "posts": posts(50)}
 
 
 def _post_view(p, snapshots: bool) -> dict:
@@ -295,7 +327,18 @@ def _post_view(p, snapshots: bool) -> dict:
                 {"age_h": r["age_h"], "taken_at": r["taken_at"], "values": json.loads(r["values"])} for r in _c().execute(
                     "SELECT * FROM reel_stats WHERE post_id=? AND platform=? ORDER BY age_h", (p["id"], x["platform"]))]
     return {"id": p["id"], "key": p["reel_key"], "name": p["name"], "game": p["game"], "slot_at": p["slot_at"],
-            "platforms": out}
+            "platforms": out, "screenshots": screenshots(p["id"])}
+
+
+def screenshots(post_id: int) -> list[dict]:
+    return [{"id": s["id"], "platform": s["platform"], "added_at": s["added_at"],
+             "url": f"/api/reels/posts/{post_id}/screenshots/{s['id']}",
+             "read_from_screenshot": json.loads(s["read"]) if s["read"] else None, "read_at": s["read_at"]}
+            for s in _c().execute("SELECT * FROM reel_screenshots WHERE post_id=? ORDER BY added_at, id", (post_id,))]
+
+
+def screenshot_path(post_id: int, shot_id: str) -> Path:
+    return ra.folder() / "screenshots" / f"{post_id}_{shot_id}"
 
 
 def posts(limit: int = -1, snapshots: bool = False) -> list[dict]:
@@ -380,7 +423,7 @@ def _content(platform: str, reel: dict) -> dict:
     """What is sent, kept with the post."""
     t = texts()
     tags = tags_for(reel["game"], t)
-    return {"version": reel["version"], "title": reel["title"], "ai_made": int(reel["ai_made"]),
+    return {"version": reel["version"], "title": title_for(platform, reel["title"], tags), "ai_made": int(reel["ai_made"]),
             "text": text_for(platform, reel["title"], t["description"], tags),
             "hashtags": json.dumps(tags, ensure_ascii=False), "cover_s": reel["cover"]["s"], "cover_x": reel["cover"]["x"],
             "cover_by": reel["cover"]["by"], "cover_id": Path(reel["cover"]["url"]).stem}
@@ -393,8 +436,8 @@ def decide(now: float) -> None:
     if slot is None:
         return
     outcome, chosen, dm = "paused", None, None
-    if config.get("posting_enabled", False) and _step is not None:
-        good = [r for r in waiting() if r["good_to_go"]]
+    if config.get("posting_enabled", False) and connected():
+        good = _left(waiting())
         at = datetime.fromtimestamp(slot, IST)
         if not is_used(slot, len(good), s):
             outcome = "unused"

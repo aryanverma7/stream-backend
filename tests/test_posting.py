@@ -42,7 +42,7 @@ def _setup(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "_data", {
         "authorized_github_usernames": ["aryan"], "editor_github_username": "cutguy", "reel_reviewer_usernames": ["asha"],
         "reels_secret": SECRET, "posting_enabled": True, "public_base_url": "https://hub.example",
-        "discord_notifications_enabled": True})
+        "discord_notifications_enabled": True, "youtube_refresh_token": "r", "instagram_access_token": "t"})
     monkeypatch.setattr(config, "save", lambda: None)
     monkeypatch.setattr(posting, "_live", (float("inf"), False))  # never asks Twitch
     posting._tasks.clear()
@@ -207,6 +207,35 @@ def test_what_keeps_a_reel_out(spoil, missing):
     assert posting.waiting()[0]["missing"] == missing
     posting.decide(at("10:00"))
     assert outcomes() == ["empty"]
+
+
+def test_a_held_back_reel_is_not_left():
+    posting.set_step(nothing)
+    many(16)
+    assert posting.overview(at("09:00"))["left"] == 16
+    posting.set_fields("vod_00", {"held": 1})
+    posting.set_fields("vod_01", {"held": 1})
+    got = posting.overview(at("09:00"))
+    assert (got["left"], got["titled"]) == (14, 14)
+    posting.decide(at("14:00"))
+    assert outcomes() == ["unused"]
+
+
+def test_youtubes_title_ends_with_the_hashtags_that_fit():
+    tags = ["deadlock", "potato", "x" * 90, "gaming"]
+    assert posting.title_for("youtube", "Runaway", tags) == "Runaway #deadlock #potato #gaming"
+    assert posting.title_for("youtube", "My #Potato", tags) == "My #Potato #deadlock #gaming"
+    assert posting.title_for("youtube", "y" * 93, ["deadlock", "gaming"]) == "y" * 93
+    assert posting.title_for("youtube", "y" * 92, ["gaming"]) == "y" * 92 + " #gaming"  # exactly 100
+    assert posting.title_for("instagram", "Runaway", tags) == "Runaway"
+    db.meta_set("reel_posting_texts", '{"hashtags": {"valorant": ["ace"]}}')
+    posting.set_step(nothing)
+    ready()
+    plan = posting.overview(at("09:00"))["schedule"]
+    assert (plan[0]["title"], plan[0]["youtube_title"], plan[1]["youtube_title"]) == ("A title", "A title #ace", None)
+    posting.decide(at("10:00"))
+    sent = posting.posts()[0]["platforms"]
+    assert (sent["youtube"]["title"], sent["instagram"]["title"]) == ("A title #ace", "A title")
 
 
 def test_a_new_version_loses_the_cover_and_the_file_but_not_the_title():
@@ -419,6 +448,9 @@ async def test_pause_and_the_schedule(client, monkeypatch):
     assert (got["enabled"], got["connected"], got["left"], got["titled"]) == (False, False, 3, 3)
     assert [s["key"] for s in got["schedule"]] == ["vod_02", "vod_01", "vod_00", None]  # shown while paused too
     posting.set_step(nothing)
+    monkeypatch.setitem(config._data, "youtube_refresh_token", "")
+    assert (await enable(True)).status == 409  # one login is missing
+    monkeypatch.setitem(config._data, "youtube_refresh_token", "r")
     assert (await enable(True)).status == 200 and config.get("posting_enabled") is True
 
 

@@ -1,0 +1,585 @@
+"""Posting to YouTube and Instagram, their logins, statistics and screenshots, against a pretend YouTube and Instagram on
+localhost: real HTTP, so the upload's headers, its 308 and a reply that is cut off are the real thing."""
+import asyncio
+import io
+import json
+import logging
+import re
+import time
+
+import pytest
+import pytest_asyncio
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
+
+from core import auth, db, oauth_state, scheduler, server
+from core.config import config
+from editor import notify_outbox
+from reel_review import post_common, post_instagram, post_stats, post_youtube, posting
+from tests.test_posting import AGENT, KEY, SECRET, SHA, VIDEO, H, at, jpeg, ready
+
+SECRETS = ("yt-refresh", "yt-access", "ig-token", "ig-short", "app-secret", "google-secret", "upload-session")
+
+
+class Net:
+    """Both platforms. `lose` holds the numbers of the calls whose answer is cut off after they took effect; `say` maps a
+    path's end to answers given instead of the usual one, in order, a last None meaning "from now on as usual"."""
+
+    def __init__(self):
+        self.calls, self.lose, self.say = [], set(), {}
+        self.video, self.got, self.processing, self.thumbs = None, b"", 0, 0
+        self.uploads, self.status = [], {"uploadStatus": "processed", "privacyStatus": "public"}
+        self.containers, self.published, self.reports, self.bad_cover = {}, [], [], False
+
+    async def __call__(self, request):
+        body, path = await request.read(), request.path
+        self.calls.append((request.method, path))
+        n = len(self.calls) - 1
+        for end, answers in self.say.items():
+            if path.endswith(end) and answers and (answers[0] is not None):
+                status, data = answers.pop(0)
+                break
+            if path.endswith(end) and answers:
+                answers.pop(0)
+        else:
+            status, data = self.answer(request, body)
+        if n in self.lose:
+            request.transport.close()
+            return web.Response()
+        headers = data.pop("_headers", {}) if isinstance(data, dict) else {}
+        return web.json_response(data, status=status, headers=headers)
+
+    def answer(self, request, body):
+        path, query = request.path, request.query
+        if path == "/token":
+            return 200, {"access_token": "yt-access", "expires_in": 3600}
+        if path != "/ig/refresh_access_token":
+            assert request.headers["Authorization"] in ("Bearer yt-access", "Bearer ig-token"), path
+        if path == "/upload/videos":
+            self.uploads.append(json.loads(body))
+            self.got = b""
+            return 200, {"_headers": {"Location": f"{self.base}/session?upload_id=upload-session"}}
+        if path == "/session":
+            return self.session(request, body)
+        if path == "/yt/videos":
+            self.processing -= 1
+            state = "processing" if self.processing >= 0 else "succeeded"
+            return 200, {"items": [{"status": self.status, "processingDetails": {"processingStatus": state}}]}
+        if path == "/upload/thumbnails/set":
+            assert (query["videoId"], body) == ("vid12345678", b"jpeg")
+            self.thumbs += 1
+            return 200, {}
+        if path == "/reports":
+            return self.report(query)
+        return self.instagram(request, path.removeprefix("/ig/v27.0/"), body)
+
+    def session(self, request, body):
+        if self.video:
+            return 200, {"id": self.video}
+        span = request.headers["Content-Range"]
+        assert request.headers["Content-Length"] == str(len(body))
+        if span != f"bytes */{len(VIDEO)}":
+            start = int(re.match(r"bytes (\d+)-", span)[1])
+            assert start == len(self.got)
+            self.got += body
+        if len(self.got) == len(VIDEO):
+            self.video = "vid12345678"
+            return 201, {"id": self.video}
+        return 308, {"_headers": {"Range": f"bytes=0-{len(self.got) - 1}"} if self.got else {}}
+
+    def report(self, query):
+        self.reports.append(dict(query))
+        names = [*filter(None, query.get("dimensions", "").split(",")), *query["metrics"].split(",")]
+        return 200, {"columnHeaders": [{"name": n} for n in names], "rows": [[7] * len(names)]}
+
+    def instagram(self, request, path, body):
+        if path == "17/media" and request.method == "POST":
+            sent = json.loads(body)
+            self.containers[f"c{len(self.containers)}"] = sent | {"polls": self.processing}
+            return 200, {"id": f"c{len(self.containers) - 1}"}
+        if path == "17/media":
+            return 200, {"data": self.published}
+        if path == "17/media_publish":
+            cid = json.loads(body)["creation_id"]
+            assert not self.containers[cid].get("done"), "published twice"
+            self.containers[cid]["done"] = True
+            self.published.append({"id": "m1", "permalink": "https://www.instagram.com/reel/AbC/", "media_type": "VIDEO",
+                                   "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime())})
+            return 200, {"id": "m1"}
+        if path == "m1":
+            return 200, {"permalink": "https://www.instagram.com/reel/AbC/"}
+        if path == "m1/insights":
+            names = request.query["metric"].split(",")
+            if set(names) & {"reposts", "follows"}:
+                return 400, {"error": {"code": 100, "message": "not supported"}}
+            return 200, {"data": [{"name": n, "values": [{"value": 0}]} for n in names]}
+        c = self.containers[path]
+        c["polls"] -= 1
+        if self.bad_cover and "cover_url" in c:
+            return 200, {"status_code": "ERROR", "status": "Error: Media upload has failed with error code 2207004"}
+        return 200, {"status_code": "PUBLISHED" if c.get("done") else "IN_PROGRESS" if c["polls"] >= 0 else "FINISHED"}
+
+
+@pytest_asyncio.fixture
+async def net(tmp_path, monkeypatch, caplog):
+    db.use_path_for_tests(tmp_path / "app.db")
+    scheduler._reset_for_tests()
+    monkeypatch.setattr(config, "_data", {
+        "authorized_github_usernames": ["aryan"], "reels_secret": SECRET, "posting_enabled": True,
+        "public_base_url": "https://hub.example", "discord_notifications_enabled": True, "gdrive_client_id": "cid",
+        "gdrive_client_secret": "google-secret", "youtube_refresh_token": "yt-refresh", "instagram_app_id": "5",
+        "instagram_app_secret": "app-secret", "instagram_access_token": "ig-token"})
+    monkeypatch.setattr(config, "save", lambda: None)
+    monkeypatch.setattr(posting, "_live", (float("inf"), False))
+    monkeypatch.setattr(post_youtube, "_token_lock", asyncio.Lock())
+    post_youtube.forget_token()
+    post_stats._failed.clear()
+    n = Net()
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", n)
+    s = TestServer(app)
+    await s.start_server()
+    n.base = str(s.make_url("")).rstrip("/")
+    for module, name, path in ((post_youtube, "TOKEN_URL", "/token"), (post_youtube, "API", "/yt"),
+                               (post_youtube, "UPLOAD_API", "/upload"), (post_stats, "ANALYTICS", "/reports"),
+                               (post_instagram, "GRAPH", "/ig"), (post_instagram, "CODE_URL", "/ig-code")):
+        monkeypatch.setattr(module, name, n.base + path)
+    db.meta_set("instagram_user_id", "17")
+    db.meta_set("instagram_token_at", str(at("10:00")))
+    steps = {"youtube": post_youtube.step, "instagram": post_instagram.step}
+    posting.set_step(lambda platform, job, ask: steps[platform](job, ask))
+    logs = [logging.getLogger(x) for x in ("ReelPosting", "ReelStats", "Reels", "Scheduler")]
+    for x in logs:
+        x.addHandler(caplog.handler)
+    yield n
+    for x in logs:
+        x.removeHandler(caplog.handler)
+    posting.set_step(None)
+    await s.close()
+    # In every test: nothing secret in a log, an error, a warning, a DM or a snapshot.
+    notify_outbox.ensure_schema()
+    seen = caplog.text + str([tuple(r) for sql in (
+        "SELECT error, warning, url FROM reel_post_platforms", "SELECT content FROM dm_outbox", "SELECT raw FROM reel_stats",
+        ) for r in posting._c().execute(sql)])
+    assert not [x for x in (*SECRETS, "reels-media/") if x in seen]
+
+
+def start():
+    ready()
+    posting.decide(at("10:00"))
+    return posting.posts()[0]["id"]
+
+
+async def finish(platform, post_id=None, most=60):
+    """Runs the post with the waits skipped, and says how it ended."""
+    post_id, now = post_id or start(), [at("10:00")]
+    for _ in range(most):
+        await posting.advance(post_id, platform, lambda: now[0])
+        row = posting._platform(post_id, platform)
+        if row["state"] != "running":
+            return posting.post(post_id)["platforms"][platform]
+        now[0] = max(now[0], row["next_at"])
+    raise AssertionError("still running")
+
+
+def dms():
+    return [r["dedupe_key"] for r in db.get().execute("SELECT dedupe_key FROM dm_outbox")]
+
+
+# --- YouTube -----------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_youtube_start_to_end(net):
+    net.processing = 3
+    ready()
+    posting.set_fields(KEY, {"ai_made": 1})
+    db.meta_set("reel_posting_texts", '{"description": "Live", "default_hashtags": ["ace"]}')
+    posting.decide(at("10:00"))
+    got = await finish("youtube", posting.posts()[0]["id"])
+    assert (got["state"], got["remote_id"], got["warning"]) == ("done", "vid12345678", None)
+    assert got["url"] == "https://www.youtube.com/shorts/vid12345678"
+    assert net.got == VIDEO and net.thumbs == 1 and net.uploads == [{
+        "snippet": {"title": "A title #ace", "description": "Live\n\n#ace", "categoryId": "20"},
+        "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}}]
+    assert posting._platform(1, "youtube")["data"] == "{}"  # the session's address is not kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", range(6))
+async def test_youtube_a_lost_reply_never_posts_twice(net, lost):
+    """Calls: token, session, file, (asking,) state, cover."""
+    net.lose = {lost}
+    got = await finish("youtube")
+    assert (got["state"], got["remote_id"], got["warning"], net.got) == ("done", "vid12345678", None, VIDEO)
+    assert net.thumbs >= 1 and len(net.uploads) == (2 if lost == 1 else 1)
+
+
+@pytest.mark.asyncio
+async def test_youtube_goes_on_where_the_upload_broke_off(net):
+    net.say = {"/session": [(503, {}), None]}
+    post_id = start()
+    await posting.advance(post_id, "youtube", lambda: at("10:00"))
+    await posting.advance(post_id, "youtube", lambda: at("10:00"))
+    net.got = VIDEO[:1000]  # what had arrived; the fake refuses a part that begins anywhere else
+    assert (await finish("youtube", post_id))["state"] == "done" and net.got == VIDEO
+
+
+@pytest.mark.asyncio
+async def test_youtube_a_session_that_is_gone_when_asked_is_unsure(net):
+    net.say = {"/session": [(500, {}), (404, {})]}
+    got = await finish("youtube")
+    assert got["state"] == "unsure" and "posting:1:youtube:1" in dms()
+
+
+@pytest.mark.asyncio
+async def test_youtube_401(net):
+    net.say = {"/upload/videos": [(401, {})], "/session": [(401, {})]}
+    assert (await finish("youtube"))["state"] == "done"  # once: a fresh token
+
+
+@pytest.mark.asyncio
+async def test_youtube_login_lost_before_and_after_the_upload(net):
+    net.say = {"/token": [(400, {"error": "invalid_grant"})]}
+    got = await finish("youtube")
+    assert got["state"] == "failed" and "Connect YouTube" in got["error"] and "posting_login:youtube:2" in str(dms())
+    net.say = {"/yt/videos": [(401, {}), (401, {})]}
+    posting.retry(1, "youtube", at("10:00"))
+    got = await finish("youtube", 1)
+    assert got["state"] == "done" and "without its cover" in got["warning"]  # it is public: never "failed"
+
+
+@pytest.mark.asyncio
+async def test_youtube_429_waits_then_gives_up(net):
+    net.say = {"/upload/videos": [(429, {})] * 3}
+    assert (await finish("youtube"))["state"] == "done"
+    net.video = None
+    net.say = {"/upload/videos": [(403, {"error": {"errors": [{"reason": "rateLimitExceeded"}]}})] * 99}
+    posting._c().execute("UPDATE reel_post_platforms SET state='failed'")
+    posting.retry(1, "youtube", at("10:00"))
+    assert (await finish("youtube", 1))["state"] == "failed"
+    assert len(net.say["/upload/videos"]) == 99 - post_common.LIMITED_MOST - 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, reason", [(403, "forbidden"), (429, "uploadRateLimitExceeded")])
+async def test_youtube_a_refused_cover_is_only_a_warning(net, status, reason):
+    net.say = {"/thumbnails/set": [(status, {"error": {"message": "Not allowed", "errors": [{"reason": reason}]}})]}
+    got = await finish("youtube")
+    assert got["state"] == "done" and "cover" in got["warning"] and got["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_youtube_refusals(net, monkeypatch):
+    net.say = {"/upload/videos": [(400, {"error": {"message": "Bad title at https://x/yt-access", "errors": [{"reason": "invalidTitle"}]}})]}
+    got = await finish("youtube")
+    assert (got["state"], got["error"]) == ("failed", "YouTube refused it: Bad title at [link] (invalidTitle)")
+    net.status = {"uploadStatus": "rejected", "rejectionReason": "duplicate"}
+    posting.retry(1, "youtube", at("10:00"))
+    got = await finish("youtube", 1)
+    assert got["state"] == "failed" and "duplicate" in got["error"]
+    net.status, net.processing = {"uploadStatus": "uploaded", "privacyStatus": "private"}, 10**6
+    monkeypatch.setattr(post_youtube, "PROCESSING_S", -1)
+    posting.retry(1, "youtube", at("10:00"))
+    got = await finish("youtube", 1)
+    assert got["state"] == "done" and "not ready" in got["warning"]
+
+
+# --- Instagram ---------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_instagram_start_to_end(net):
+    net.processing = 3
+    got = await finish("instagram")
+    assert (got["state"], got["remote_id"], got["url"], got["warning"]) == (
+        "done", "m1", "https://www.instagram.com/reel/AbC/", None)
+    sent = net.containers["c0"]
+    assert (sent["media_type"], sent["caption"], "is_ai_generated" in sent) == ("REELS", "A title", False)
+    assert sent["video_url"].startswith("https://hub.example/api/reels-media/") and sent["cover_url"] != sent["video_url"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", range(5))
+async def test_instagram_a_lost_reply_never_posts_twice(net, lost):
+    """Calls: container, state, publish, (asking, the newest media,) address. The fake refuses a second publish."""
+    net.lose = {lost}
+    got = await finish("instagram")
+    assert (got["state"], len(net.published)) == ("done", 1)
+    assert got["remote_id"] == "m1" and (got["url"] or lost == 3)
+
+
+@pytest.mark.asyncio
+async def test_instagram_a_publish_call_that_never_arrived_is_done_after_two_looks(net):
+    net.say = {"/media_publish": [(500, {})]}
+    got = await finish("instagram")
+    looks = [p for m, p in net.calls if p.endswith("/c0")]
+    assert (got["state"], len(net.published), len(looks)) == ("done", 1, 3)
+
+
+@pytest.mark.asyncio
+async def test_instagram_two_new_videos_leave_the_id_open(net):
+    net.lose = {2}
+    net.published = [{"id": "other", "media_type": "VIDEO", "timestamp": "2099-01-01T00:00:00+0000"}]
+    got = await finish("instagram")
+    assert (got["state"], got["remote_id"]) == ("done", None) and "no statistics" in got["warning"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["/17/media", "/media_publish", "/c0"])
+async def test_instagram_401_429_and_refusals(net, where):
+    limit = (400, {"error": {"code": 4, "message": "limit"}})
+    net.say = {where: [limit, (429, {}), None]}
+    assert (await finish("instagram"))["state"] == "done"
+    for answer, words in (((400, {"error": {"code": 190}}), "Connect Instagram"),
+                          ((400, {"error": {"code": 4, "error_subcode": 2207051, "message": "spam"}}), "2207051")):
+        posting._c().execute("UPDATE reel_post_platforms SET state='failed'")
+        net.containers.clear()
+        net.say = {where: [answer, answer]}
+        posting.retry(1, "instagram", at("10:00"))
+        got = await finish("instagram", 1)
+        assert got["state"] == "failed" and words in got["error"]
+    assert len(net.published) == 1 and "posting_login:instagram:" in str(dms())
+
+
+@pytest.mark.asyncio
+async def test_instagram_a_login_lost_after_a_lost_publish_is_unsure(net):
+    net.lose, net.say = {2}, {"/c0": [None, (401, {})]}
+    assert (await finish("instagram"))["state"] == "unsure"
+
+
+@pytest.mark.asyncio
+async def test_instagram_a_refused_cover_is_only_a_warning(net):
+    net.bad_cover = True
+    got = await finish("instagram")
+    assert got["state"] == "done" and "cover" in got["warning"] and "cover_url" not in net.containers["c1"]
+    posting._c().execute("UPDATE reel_post_platforms SET state='failed'")
+    net.containers.clear()
+    link = "Could not fetch https://hub.example/api/reels-media/" + "k" * 43
+    net.say = {"/17/media": [(400, {"error": {"code": 9004, "error_subcode": 2207052, "message": link}})] * 2}
+    posting.retry(1, "instagram", at("10:00"))
+    got = await finish("instagram", 1)
+    assert (got["state"], got["error"]) == ("failed", "Instagram refused it: Could not fetch [link] (2207052)")
+
+
+@pytest.mark.asyncio
+async def test_instagram_not_ready_and_never_ready(net, monkeypatch):
+    net.say = {"/media_publish": [(400, {"error": {"code": 9007, "error_subcode": 2207027}})]}
+    assert (await finish("instagram"))["state"] == "done"
+    posting._c().execute("UPDATE reel_post_platforms SET state='failed'")
+    monkeypatch.setattr(post_instagram, "PROCESSING_S", -1)
+    net.containers.clear()
+    posting.retry(1, "instagram", at("10:00"))
+    got = await finish("instagram", 1)
+    assert got["state"] == "failed" and "2 hours" in got["error"]
+
+
+# --- logins ------------------------------------------------------------------------------------
+
+async def connect(client, platform):
+    r = await client.get(f"/auth/{platform}/login", headers=H(), allow_redirects=False)
+    state = re.search(r"state=([^&]+)", r.headers["Location"])[1]
+    cookie = f"{H()['Cookie']}; {oauth_state.cookie_name(platform)}={oauth_state.seal(platform, state)}"
+    return r.headers["Location"], lambda s=state: client.get(
+        f"/auth/{platform}/callback?code=c0de&state={s}", headers={"Cookie": cookie}, allow_redirects=False)
+
+
+@pytest_asyncio.fixture
+async def client(net):
+    c = TestClient(TestServer(server.build_app()))
+    await c.start_server()
+    yield c
+    await c.close()
+
+
+@pytest.mark.asyncio
+async def test_logins_are_the_owners_only(client):
+    for path in ("youtube/login", "youtube/callback", "instagram/login", "instagram/callback"):
+        r = await client.get(f"/auth/{path}?code=x&state=y", allow_redirects=False)
+        assert r.status in (302, 401) and "google" not in r.headers.get("Location", "") and "instagram.com" not in r.headers.get(
+            "Location", "")
+
+
+@pytest.mark.asyncio
+async def test_connect_youtube(net, client):
+    where, back = await connect(client, "youtube")
+    assert "access_type=offline" in where and "yt-analytics.readonly" in where and "redirect_uri=https://hub.example/auth/youtube/callback&" in where
+    tokens = {"access_token": "yt-access", "refresh_token": "yt-refresh-new"}
+    assert (await back("wrong")).status == 400
+    net.say = {"/token": [(200, tokens | {"scope": post_youtube.SCOPES[0]})]}
+    assert "tick every box" in (await (await back()).json())["error"]
+    net.say = {"/token": [(200, tokens | {"scope": " ".join(post_youtube.SCOPES)})],
+               "/yt/channels": [(200, {"items": [{"snippet": {"title": "DualBladeX"}}]})]}
+    assert (await back()).status == 400  # a state counts once
+    assert config.get("youtube_refresh_token") == "yt-refresh"
+    r = await (await connect(client, "youtube"))[1]()
+    assert (r.status, r.headers["Location"], config.get("youtube_refresh_token")) == (302, "/reels", "yt-refresh-new")
+    got = await (await client.get("/api/reels/posting", headers=H())).json()
+    assert got["connected"] and got["accounts"]["youtube"] == {"connected": True, "name": "DualBladeX"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", [True, False])
+async def test_connect_instagram_and_the_weekly_refresh(net, client, wrapped):
+    def shape(d):
+        return {"data": [d]} if wrapped else d
+    net.say = {"/ig-code": [(200, shape({"access_token": "ig-short", "permissions": ",".join(post_instagram.SCOPES)}))],
+               "/ig/access_token": [(200, {"access_token": "ig-token", "expires_in": 5184000})],
+               "/me": [(200, shape({"user_id": 99, "username": "dualbladex"}))]}
+    r = await (await connect(client, "instagram"))[1]()
+    assert (r.status, db.meta_get("instagram_user_id")) == (302, "99")
+    assert posting.accounts()["instagram"] == {"connected": True, "name": "dualbladex"}
+    now, net.calls[:] = float(db.meta_get("instagram_token_at")), []
+    await post_instagram.refresh(now + 6 * 86400)
+    assert net.calls == []
+    net.say = {"/refresh_access_token": [(500, {}), (200, {"access_token": "ig-token-2"})]}
+    with pytest.raises(post_common.NoAnswer):
+        await post_instagram.refresh(now + 7 * 86400)
+    await post_instagram.refresh(now + 7 * 86400 + 60)  # not every tick
+    assert config.get("instagram_access_token") == "ig-token"
+    await post_instagram.refresh(now + 7 * 86400 + 3600)
+    assert config.get("instagram_access_token") == "ig-token-2"
+    net.say = {"/refresh_access_token": [(400, {"error": {"code": 190, "message": "expired ig-token-2"}})]}
+    await post_instagram.refresh(now + 15 * 86400)
+    assert "posting_login:instagram:" in str(dms())
+
+
+# --- statistics --------------------------------------------------------------------------------
+
+HOUR = 3600
+
+
+def posted(**ids):
+    post_id = start()
+    posting._c().execute("UPDATE reel_post_platforms SET state='done', posted_at=?", (at("10:00"),))
+    for platform, remote in ids.items():
+        posting._c().execute("UPDATE reel_post_platforms SET remote_id=? WHERE platform=?", (remote, platform))
+    db.meta_set("instagram_token_at", str(at("10:00") + 60 * 86400))
+    return post_id
+
+
+def shots(platform):
+    return posting.posts(snapshots=True)[0]["platforms"][platform]["snapshots"]
+
+
+@pytest.mark.asyncio
+async def test_snapshots_at_four_ages(net):
+    posted(youtube="vid12345678", instagram="m1")
+    await post_stats.work(at("10:00") + 47 * HOUR)
+    assert shots("youtube") == shots("instagram") == []
+    for h in (48, 96, 168, 672, 900):
+        await post_stats.work(at("10:00") + h * HOUR)
+    assert [s["age_h"] for s in shots("youtube")] == [s["age_h"] for s in shots("instagram")] == [48, 96, 168, 672]
+    yt, ig = shots("youtube")[0]["values"], shots("instagram")[0]["values"]
+    assert yt["engagedViews"] == 7 and yt["countries"] == [{"country": 7, "views": 7, "engagedViews": 7, "estimatedMinutesWatched": 7}]
+    assert len(yt["retention"][0]) == 6 and yt["age_gender"] == [{"ageGroup": 7, "gender": 7, "viewerPercentage": 7}]
+    assert ig["views"] == 0 and ig["reposts"] is None and ig["follows"] is None  # a real 0 stays 0, a refusal is null
+    assert net.reports[0]["filters"] == "video==vid12345678" and len(net.reports) == 4 * 7
+    assert (net.reports[0]["startDate"], net.reports[0]["endDate"]) == ("2026-12-28", "2026-12-31")
+
+
+@pytest.mark.asyncio
+async def test_a_refused_report_is_skipped_alone_and_a_late_one_asked_again(net):
+    posted(youtube="vid12345678")
+    refuse = (400, {"error": {"message": "The query is not supported.", "errors": [{"reason": "badRequest"}]}})
+    empty = (200, {"columnHeaders": [{"name": "views"}]})
+    # totals, retention (twice: with all and with fewer metrics), traffic sources, countries, then as usual.
+    net.say = {"/reports": [empty, refuse, refuse, (429, {}), refuse, None]}
+    t = at("10:00") + 48 * HOUR
+    await post_stats.work(t)
+    v = shots("youtube")[0]["values"]
+    assert [v[k] for k in ("views", "likes", "retention", "traffic_sources", "countries")] == [None] * 5 and v["devices"]
+    net.say, net.reports = {}, []
+    await post_stats.work(t + 60)
+    assert net.reports == []  # every hour, not every tick
+    await post_stats.work(t + HOUR)
+    v = shots("youtube")[0]["values"]
+    assert v["views"] == 7 and v["traffic_sources"] and v["countries"] is None and len(net.reports) == 2
+    await post_stats.work(t + 2 * HOUR)
+    assert len(net.reports) == 2  # settled
+
+
+@pytest.mark.asyncio
+async def test_asking_ends_after_a_day_and_a_missed_age_is_null(net):
+    posted(youtube="vid12345678")
+    net.say = {"/reports": [(200, {})] * 9999}
+    for h in range(48, 80):
+        await post_stats.work(at("10:00") + h * HOUR)
+    assert 9999 - len(net.say["/reports"]) == 24 * 7
+    assert set(shots("youtube")[0]["values"].values()) == {None}
+    net.say = {}
+    await post_stats.work(at("10:00") + (96 + 25) * HOUR)  # the hub was off on that day
+    assert net.reports == [] and set(shots("youtube")[1]["values"].values()) == {None}
+
+
+@pytest.mark.asyncio
+async def test_one_unknown_metric_does_not_cost_the_others(net):
+    posted(instagram="m1")
+    net.say = {"/insights": [(400, {"error": {"code": 100, "message": "metric[9] must be"}}), None]}
+    await post_stats.work(at("10:00") + 48 * HOUR)
+    v = shots("instagram")[0]["values"]
+    assert v["views"] == v["reels_skip_rate"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_lost_login_writes_nothing_and_tells_the_owner(net):
+    posted(youtube="vid12345678", instagram="m1")
+    net.say = {"/token": [(400, {})]}
+    t = at("10:00") + 48 * HOUR
+    await post_stats.work(t)
+    assert shots("youtube") == [] and shots("instagram") and "posting_login:youtube:" in str(dms())
+    await post_stats.work(t + HOUR)
+    assert shots("youtube")[0]["values"]["views"] == 7
+
+
+@pytest.mark.asyncio
+async def test_a_pasted_link_is_enough_for_statistics(net):
+    posted()
+    net.published = [{"id": "m1", "permalink": "https://www.instagram.com/reel/AbC/"}]
+    c = posting._c()
+    c.execute("UPDATE reel_post_platforms SET url='https://youtu.be/vid12345678?si=1' WHERE platform='youtube'")
+    c.execute("UPDATE reel_post_platforms SET url='https://www.instagram.com/dualbladex/reel/AbC/?x=1' WHERE platform='instagram'")
+    await post_stats.work(at("10:00") + 48 * HOUR)
+    assert shots("youtube")[0]["values"]["views"] == 7 and shots("instagram")[0]["values"]["views"] == 0
+
+
+# --- screenshots -------------------------------------------------------------------------------
+
+def picture(kind, colour="red"):
+    out = io.BytesIO()
+    Image.new("RGB", (90, 160), colour).save(out, kind)
+    return out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_screenshots(net, client):
+    post_id = start()
+    base = f"/api/reels/posts/{post_id}"
+
+    async def add(raw, platform="instagram", headers=None):
+        r = await client.post(f"{base}/{platform}/screenshots", data=raw, headers=headers or H())
+        return r.status, await r.json()
+    assert (await add(picture("PNG")))[1]["kind"] == "state"  # not posted yet
+    posting._c().execute("UPDATE reel_post_platforms SET state='done', posted_at=5")
+    status, got = await add(picture("PNG"))
+    assert status == 200 and (await add(picture("PNG")))[1] == got and len(got["screenshots"]) == 1
+    shot = got["screenshots"][0]
+    assert (shot["platform"], shot["read_from_screenshot"]) == ("instagram", None)
+    for raw, code in ((b"<svg/>", 400), (picture("GIF"), 400), (picture("PNG")[:-40], 400), (b"x" * 10_000_000, 413)):
+        assert (await add(raw))[0] == code
+    r = await client.get(shot["url"], headers=H())
+    assert (r.content_type, await r.read()) == ("image/png", picture("PNG"))
+    agent = shot["url"].replace("/api/reels/", "/api/reels-agent/")
+    assert (await client.get(agent)).status == 401 and (await client.get(agent, headers=AGENT)).status == 200
+    assert (await client.put(f"{agent}/values", json={"values": [1]}, headers=AGENT)).status == 400
+    assert (await client.put(f"{agent}/values", json={"values": {"skip_rate": 41.5}}, headers=AGENT)).status == 200
+    got = (await (await client.get("/api/reels-agent/statistics", headers=AGENT)).json())["posts"][0]
+    assert got["screenshots"][0]["read_from_screenshot"] == {"skip_rate": 41.5} and got["platforms"]["instagram"]["snapshots"] == []
+    for i in range(7):
+        assert (await add(picture("WEBP" if i % 2 else "JPEG", (i * 30, 0, 0)), "youtube"))[0] == 200
+    assert (await add(jpeg()))[1]["kind"] == "full"
+    r = await client.delete(shot["url"], headers=H())
+    assert len((await r.json())["screenshots"]) == 7 and (await client.get(shot["url"], headers=H())).status == 404
+    assert not posting.screenshot_path(post_id, shot["id"]).exists()
+    monkey = {"Cookie": f"{auth.SESSION_COOKIE_NAME}={auth.create_session('asha', 'reviewer')}"}
+    config._data["reel_reviewer_usernames"] = ["asha"]
+    assert (await add(jpeg(), headers=monkey))[0] == 403 and (await client.get(shot["url"], headers=monkey)).status == 403
