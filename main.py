@@ -38,6 +38,7 @@ from stream import dares
 from stream import minigames_api
 from stream import roulette
 from core import scheduler
+from reel_review import posting
 from stream import spotify
 from stream import valorant_rank
 from core.config import config
@@ -122,7 +123,8 @@ async def main():
     scheduler.register("notifier", notifier.run)
     scheduler.register("reminders", reminders.run)
     scheduler.register("quota", editor_quota.run)
-    scheduler.register("dm_outbox", notify_outbox.deliver_due)
+    scheduler.register("reel_posting", posting.run)  # before dm_outbox, so its DMs go out this tick
+    scheduler.register("dm_outbox",notify_outbox.deliver_due)
     scheduler.register("back_online", notifier.back_online_once)
     await scheduler.start()
 

@@ -209,6 +209,11 @@ _ROWS = {
     "flats_others_geocode_per_day": (_FF, "number", "Locality lookups per day for others", "Google locality lookups everyone but you may spend finding areas between two offices in one day, shared between them. 0 = their commute searches use typed areas only.", {"min": 0}),
     "reel_reviewer_usernames": (_RR, "list", "People who rate reels", "GitHub usernames of the friends who may open /reels and rate reels. Removing a name ends their access at once; the ratings they gave stay."),
     "reels_secret": (_RR, "secret", "Pipeline secret", "Secret clip-pipeline sends (X-Reels-Secret) to upload reels and collect the feedback. Empty: uploads are off."),
+    "posting_enabled": (_RR, "bool", "Post reels by itself", "Posts good-to-go reels to YouTube Shorts and Instagram at the times below. The same switch as Pause on /reels."),
+    "posting_slots_many": (_RR, "list", "Posting times, many reels left", "Times of day (India time, HH:MM) used while more good-to-go reels are left than the number below."),
+    "posting_slots_few": (_RR, "list", "Posting times, few reels left", "Times of day (India time, HH:MM) used the rest of the time."),
+    "posting_many_above": (_RR, "number", "Many means more than", "With more good-to-go reels left than this, the longer list of times is used."),
+    "posting_live_mbps": (_RR, "number", "Reel upload speed while live (Mbps)", "The most that posting a reel may use of the connection while you are streaming."),
 }
 
 # What the code reading each key needs, checked on save (an empty value always passes):
@@ -290,6 +295,10 @@ _RULES = {
     "authorized_github_usernames": _items(_GITHUB, "each entry must be a GitHub username, not a link or an email"),
     "reel_reviewer_usernames": _items(_GITHUB, "each entry must be a GitHub username, not a link or an email"),
     "reels_secret": {"min_length": 12, **_text(r"[!-~]+", "Use letters and digits, no spaces")},
+    **{k: _items(r"([01][0-9]|2[0-3]):[0-5][0-9]", "each entry must be a time such as 18:00")
+       for k in ("posting_slots_many", "posting_slots_few")},
+    "posting_many_above": _INT0,
+    "posting_live_mbps": {"min": 0.5},
     "editor_google_email": _text(r"[^\s@]+@[^\s@]+\.[^\s@.]+", "Must be an email address"),
     "cloudbot_reply_usernames": _items(
         rf"(?:twitch:)?@?{_LOGIN}|id:{_YT_ID}|kick:@?[A-Za-z0-9_-]+",

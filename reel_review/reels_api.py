@@ -750,14 +750,18 @@ async def set_state(request):
 @_agent
 async def delete_reel(request):
     """No await in here: an upload of the same key ends wholly before it (and goes too) or after it (a new version 1)."""
+    from reel_review import posting  # it imports this module
     key = request.match_info["key"]
     _reel(key)
+    if posting.running(key):
+        raise _Fail(409, "This reel is being posted right now. Try again later", kind="posting")
     files, of_reel = [v["file"] for v in _versions(key)], "version_id IN (SELECT id FROM reel_versions WHERE reel_key=?)"
     with db.transaction() as conn:
         for table in ("reel_notes", "reel_ratings", "reel_comments"):
             conn.execute(f"DELETE FROM {table} WHERE {of_reel}", (key,))
         conn.execute("DELETE FROM reel_versions WHERE reel_key=?", (key,))
         conn.execute("DELETE FROM reels WHERE key=?", (key,))
+        files += posting.forget(conn, key)
     for name in files:
         try:
             (folder() / name).unlink()
