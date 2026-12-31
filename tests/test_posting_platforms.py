@@ -137,6 +137,7 @@ async def net(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(config, "save", lambda: None)
     monkeypatch.setattr(posting, "_live", (float("inf"), False))
     monkeypatch.setattr(post_youtube, "_token_lock", asyncio.Lock())
+    monkeypatch.setattr(post_common, "_checking", {"youtube": asyncio.Lock(), "instagram": asyncio.Lock()})
     post_youtube.forget_token()
     post_stats._failed.clear()
     n = Net()
@@ -438,7 +439,8 @@ async def test_connect_youtube(net, client):
     r = await (await connect(client, "youtube"))[1]()
     assert (r.status, r.headers["Location"], config.get("youtube_refresh_token")) == (302, "/reels", "yt-refresh-new")
     got = await (await client.get("/api/reels/posting", headers=H())).json()
-    assert got["connected"] and got["accounts"]["youtube"] == {"connected": True, "name": "DualBladeX"}
+    assert got["connected"] and got["accounts"]["youtube"] == {
+        "connected": True, "name": "DualBladeX", "ok": None, "checked_at": None}
 
 
 ONE = {"data": [{"id": "99", "username": "dualbladex"}], "paging": {}}
@@ -463,7 +465,8 @@ async def test_connect_instagram(net, client):
     r = await back()
     assert (r.status, r.headers["Location"], db.meta_get("instagram_user_id")) == (302, "/reels", "99")
     assert config.get("instagram_access_token") == "ig-token-new"
-    assert posting.accounts()["instagram"] == {"connected": True, "name": "dualbladex"}
+    assert posting.accounts()["instagram"] == {
+        "connected": True, "name": "dualbladex", "ok": None, "checked_at": None}
     # Meta's app, by POST: the secret and the code are in the body only.
     assert net.calls[0] == ("POST", "/ig/v27.0/oauth/access_token") and net.addresses[0] == net.calls[0][1]
     assert net.bodies[net.calls[0][1]] == (b"client_id=5&client_secret=app-secret&redirect_uri=https%3A%2F%2Fhub.example%2Fauth%2F"
@@ -563,6 +566,96 @@ async def test_a_connect_that_goes_wrong_never_shows_a_secret(net, client, monke
     assert len(raised) == (fault in ("timeout", "refused")) and not [e for e in raised if e.__context__ or e.__cause__]
     shown += caplog.text + repr(raised) + str([(r.msg, r.args) for r in caplog.records])
     assert not [x for x in (*SECRETS, "client_secret", base) if x in shown]
+
+
+# --- is the login working? ---------------------------------------------------------------------
+
+CHANNEL = (200, {"items": [{"snippet": {"title": "DualBladeX"}}]})
+USER = (200, {"id": "17", "username": "dualbladex"})
+
+
+async def check(client, platform, headers=None):
+    r = await client.post(f"/api/reels/posting/accounts/{platform}/check", headers=headers or H())
+    return r.status, await r.json()
+
+
+async def shown(client, platform):
+    a = (await (await client.get("/api/reels/posting", headers=H())).json())["accounts"][platform]
+    return a["ok"], a["checked_at"], a["name"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform, say, name, calls", [
+    ("youtube", {"/yt/channels": [CHANNEL]}, "DualBladeX", [("POST", "/token"), ("GET", "/yt/channels")]),
+    ("instagram", {"/v27.0/17": [USER], "/me/permissions": [(200, GRANTED)]}, "dualbladex",
+     [("GET", "/ig/v27.0/17"), ("GET", "/ig/v27.0/me/permissions")])])
+async def test_a_check_asks_once_reads_only_and_is_kept(net, client, monkeypatch, platform, say, name, calls):
+    if platform == "youtube":
+        await post_youtube.access_token()  # one in memory proves nothing: the check gets a fresh one
+        net.calls.clear()
+    assert await shown(client, platform) == (None, None, None)
+    net.say = dict(say)
+    (status, got), again = await asyncio.gather(check(client, platform), check(client, platform))
+    assert status == 200 and again == (200, got) and net.calls == calls
+    assert got == {"ok": True, "name": name, "checked_at": pytest.approx(time.time(), abs=5), "error": None}
+    assert await shown(client, platform) == (True, got["checked_at"], name)
+    monkeypatch.setattr(post_common, "CHECK_EVERY_S", 0)
+    net.say = {"/token": [(503, {})], "/v27.0/17": [(503, {})]}
+    _, got = await check(client, platform)
+    assert (got["ok"], got["name"]) == (None, name) and "no usable answer" in got["error"] and len(net.calls) == len(calls) + 1
+    assert await shown(client, platform) == (None, got["checked_at"], name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform, say, ok, words", [
+    ("youtube", {"/token": [(400, {"error": "invalid_grant"})]}, False, "Connect it again"),
+    ("youtube", {"/yt/channels": [(401, {}), (401, {})]}, False, "Connect it again"),
+    ("youtube", {"/yt/channels": [(200, {"kind": "list"})]}, False, "no YouTube channel"),
+    ("youtube", {"/yt/channels": [(403, {"error": {"message": "Off", "errors": [{"reason": "accessNotConfigured"}]}})]}, False, "Off"),
+    ("youtube", {"/yt/channels": [(403, {"error": {"errors": [{"reason": "quotaExceeded"}]}})]}, None, "no usable answer"),
+    ("youtube", {"/yt/channels": [(429, {})]}, None, "too many calls"),
+    ("youtube", {"/yt/channels": [(302, {})]}, None, "no usable answer"),
+    ("youtube", {"/yt/channels": [(200, {})]}, None, "no usable answer"),
+    ("instagram", {"/v27.0/17": [(400, {"error": {"code": 190}})]}, False, "Connect it again"),
+    ("instagram", {"/v27.0/17": [(400, {"error": {"code": 10, "message": "Not allowed"}})]}, False, "Not allowed"),
+    ("instagram", {"/v27.0/17": [(302, {})]}, None, "no usable answer"),
+    ("instagram", {"/v27.0/17": [USER], "/me/permissions": [(200, {"data": GRANTED["data"][:2]})]}, False,
+     "missing: instagram_manage_insights"),
+    ("instagram", {"/v27.0/17": [USER], "/me/permissions": [(200, {"data": []})]}, None, "no usable answer"),
+    ("instagram", {"/v27.0/17": [USER], "/me/permissions": [(400, {"error": {"code": 100}})]}, None, "no usable answer"),
+    ("instagram", {"/v27.0/17": [USER], "/me/permissions": [(400, {"error": {"code": 4}})]}, None, "too many calls"),
+])
+async def test_a_check_tells_a_lost_login_from_no_answer(net, client, platform, say, ok, words):
+    net.say = {end: list(answers) for end, answers in say.items()}
+    _, got = await check(client, platform)
+    assert got["ok"] is ok and words in got["error"] and not [x for x in SECRETS if x in str(got)]
+    assert (await shown(client, platform))[:2] == (ok, got["checked_at"])
+
+
+@pytest.mark.asyncio
+async def test_a_new_login_clears_the_check_even_one_still_running(net, client):
+    net.say = {"/token": [(400, {"error": "invalid_grant"})]}
+    assert (await check(client, "youtube"))[1]["ok"] is False
+    post_common.save_login("youtube", "youtube_refresh_token", "yt-refresh", "New")
+    assert await shown(client, "youtube") == (None, None, "New")
+
+    async def ask():
+        post_common.save_login("youtube", "youtube_refresh_token", "yt-refresh", "Newer")
+        raise post_common.LoginLost
+    got = await post_common.check("youtube", ask)
+    assert (got["ok"], got["name"]) == (None, "Newer") and await shown(client, "youtube") == (None, None, "Newer")
+    net.say = {"/yt/channels": [CHANNEL]}
+    assert (await check(client, "youtube"))[1]["ok"] is True  # at once, though less than 10 s passed
+
+
+@pytest.mark.asyncio
+async def test_a_check_is_the_owners_and_needs_a_login(net, client):
+    assert (await check(client, "youtube", {"X-Reels-Secret": SECRET}))[0] == 401
+    config._data["reel_reviewer_usernames"] = ["friend"]
+    assert (await check(client, "youtube", H("friend", "reviewer")))[0] == 403
+    config._data["youtube_refresh_token"] = ""
+    _, got = await check(client, "youtube")
+    assert (got["ok"], got["checked_at"]) == (False, None) and "not connected" in got["error"] and net.calls == []
 
 
 # --- statistics --------------------------------------------------------------------------------

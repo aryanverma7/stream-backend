@@ -291,11 +291,18 @@ def _undecided(now: float, s: Slots) -> float | None:
     return slot
 
 
+def last_check(platform: str) -> dict | None:
+    """What post_common.check() found last about this login."""
+    return json.loads(db.meta_get(f"{platform}_posting_check", "null"))
+
+
 def accounts() -> dict:
     out = {}
     for platform, key in (("youtube", "youtube_refresh_token"), ("instagram", "instagram_access_token")):
         on = bool(config.get(key, ""))
-        out[platform] = {"connected": on, "name": db.meta_get(f"{platform}_posting_name") if on else None}
+        checked = (last_check(platform) if on else None) or {}
+        out[platform] = {"connected": on, "name": db.meta_get(f"{platform}_posting_name") if on else None,
+                         "ok": checked.get("ok"), "checked_at": checked.get("checked_at")}
     return out
 
 

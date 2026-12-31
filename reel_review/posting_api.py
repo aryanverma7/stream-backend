@@ -17,7 +17,7 @@ from PIL import Image
 
 from core import db
 from core.config import config
-from reel_review import posting
+from reel_review import post_common, post_instagram, post_youtube, posting
 from reel_review.reels_api import _BAD_BODY, _KEY, _Fail, _agent, _body, _errors, _json, _person, _reel, _sync, _versions
 
 MAX_COVER_BYTES = 8_000_000
@@ -57,6 +57,12 @@ async def set_enabled(request, s):
     config.set("posting_enabled", on)
     config.save()
     return _json({"enabled": on})
+
+
+@_person("admin")
+async def check_account(request, s):
+    platform = request.match_info["platform"]
+    return _json(await post_common.check(platform, (post_youtube if platform == "youtube" else post_instagram).check))
 
 
 def _line(value, what: str) -> str:
@@ -463,6 +469,7 @@ def register_routes(app: web.Application) -> None:
     r.add_get("/api/reels/posting", get_posting)
     r.add_put("/api/reels/posting/enabled", set_enabled)
     r.add_put("/api/reels/posting/texts", set_texts)
+    r.add_post("/api/reels/posting/accounts/{platform:youtube|instagram}/check", check_account)
     r.add_get("/api/reels/posting/statistics", owner_statistics)
     at = r"/api/reels/posts/{id:\d{1,15}}/{platform:youtube|instagram}"
     r.add_post(f"{at}/posted", posted)

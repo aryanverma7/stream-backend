@@ -314,7 +314,8 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
 
 ```json
 {"enabled": false, "connected": true, "left": 15, "titled": 9,
- "accounts": {"youtube": {"connected": true, "name": "DualBladeX"}, "instagram": {"connected": true, "name": "dualbladex"}},
+ "accounts": {"youtube": {"connected": true, "name": "DualBladeX", "ok": true, "checked_at": 1798600000.0},
+              "instagram": {"connected": true, "name": "dualbladex", "ok": null, "checked_at": null}},
  "schedule": [{"at": 1798605000.0, "key": "2026-12-20-vod_3", "title": "He never saw it coming", "game": "Valorant",
                "youtube_title": "He never saw it coming #valorant #valorantclips"},
               {"at": 1798633800.0, "key": null, "title": null, "game": null, "youtube_title": null}],
@@ -342,6 +343,8 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
 ```
 
 - `connected` false: one of the two `accounts` is not connected, and switching on is refused.
+- `accounts`: `connected` only says that a login is saved. `ok` is what the last check (below) found: true, false, or null when the
+  platform gave no answer. `checked_at` null: never checked since this login was made.
 - `youtube_title`: `title` with as many of the game's hashtags as fit in 100 characters, whole ones only. Instagram has them in its
   caption.
 - `titled`: how many of `left` have a title. Below 8 the owner gets a Discord DM, at most one a day.
@@ -372,6 +375,21 @@ hashtag keeps its upper and lower case (`#REPO`).
 ### `PUT /api/reels/posting/enabled`
 
 `{"enabled": true}`; answers `{"enabled": true}`. The same switch as `posting_enabled` in Settings. 409 `kind: "not_connected"`.
+
+### `POST /api/reels/posting/accounts/{youtube|instagram}/check`
+
+Asks the platform now whether the saved login works. It only reads, and never posts. YouTube: a fresh access token, then the
+channel's name. Instagram: the username, and that every permission posting needs is granted. No body. Answers
+
+```json
+{"ok": false, "name": "DualBladeX", "checked_at": 1798600000.0, "error": "YouTube no longer accepts the saved login. Connect it again."}
+```
+
+- `ok` true: it works, `error` is null. False: a definite no, `error` says why. Null: not known (no answer, too many calls, YouTube's
+  daily quota used up, or Meta did not list the permissions); this is not a lost login.
+- Within 10 s of a platform's last check the last answer comes again and nothing is asked. A new login clears it, so the first
+  check after connecting always asks.
+- Not connected: `ok` false, `name` and `checked_at` null, and nothing is asked.
 
 ### `PUT /api/reels/{key}/versions/{version}/cover?s=12.4&x=0.5`
 
