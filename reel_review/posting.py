@@ -157,14 +157,11 @@ def clean_tags(value) -> list[str]:
     return list(out.values())
 
 
-def body_text(description: str, tags: list[str]) -> str:
-    return "\n\n".join(filter(None, (description, " ".join(f"#{t}" for t in tags))))
-
-
 def text_for(platform: str, title: str, description: str, tags: list[str]) -> str:
-    """YouTube's description, or Instagram's caption, which has no title of its own."""
-    body = body_text(description, tags)
-    return body if platform == "youtube" else "\n\n".join(filter(None, (title, body)))
+    """YouTube's description exactly as the owner wrote it; Instagram's caption: title, four lines with a dot, hashtags."""
+    if platform == "youtube":
+        return description
+    return "\n".join((title, *"••••", " ".join(f"#{t}" for t in tags))) if tags else title
 
 
 def title_for(platform: str, title: str, tags: list[str]) -> str:
@@ -180,15 +177,15 @@ def check_texts(titles: list[str], description: str, lists: list[list[str]]) -> 
     """Refuses what a platform would refuse, for every title with every hashtag list: a reel's game can still change."""
     if any(c in text for text in (description, *titles) for c in "<>"):
         raise ra._Fail(400, "YouTube does not allow < or >")
+    if len(description.encode()) > 5000:
+        raise ra._Fail(400, "Too long for YouTube: the description is over 5000 bytes")
     for tags in lists:
-        if len(text_for("youtube", "", description, tags).encode()) > 5000:
-            raise ra._Fail(400, "Too long for YouTube: description and hashtags are over 5000 bytes")
         for title in titles:
             caption = text_for("instagram", title, description, tags)
             if units(caption) > 2200:
-                raise ra._Fail(400, "Too long for Instagram: title, description and hashtags are over 2200 characters")
+                raise ra._Fail(400, "Too long for Instagram: title and hashtags are over 2200 characters")
             if len(re.findall(r"#\w", caption)) > 30:
-                raise ra._Fail(400, "Instagram allows at most 30 hashtags in title, description and hashtag list together")
+                raise ra._Fail(400, "Instagram allows at most 30 hashtags in title and hashtag list together")
             if caption.count("@") > 20:
                 raise ra._Fail(400, "Instagram allows at most 20 @ mentions")
 

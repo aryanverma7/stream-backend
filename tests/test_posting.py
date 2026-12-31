@@ -438,6 +438,29 @@ async def test_title_and_switches(client):
     assert (await (await patch(client, title="")).json())["title"] == ""
 
 
+OWNERS_DESCRIPTION = """If you enjoyed the video remember to subscribe and 🤍
+
+🔴Hang out with me live : https://www.twitch.tv/dualbladex OR https://www.youtube.com/@DualBladeX\x20
+📷Follow me on Instagram : https://www.instagram.com/dualbladex7/
+💬 Join my Discord Server : https://discord.gg/5cGjrAbcaC
+""" + "\n" * 16 + """(ignore tags)
+#deadlock #deadlockclips #gta6 #gta5 #gta #valorant #indianstreamer #indiangamer #potato #gaming #study #interview #leetcode #dsa"""
+
+
+@pytest.mark.asyncio
+async def test_a_post_carries_the_owners_texts_exactly(client):
+    lists = {"Deadlock": ["#deadlock", "#potato", "#funny", "#trending", "#gaming"],
+             "REPO": ["#REPO", "#potato", "#funny", "#trending", "#gaming"]}
+    r = await client.put("/api/reels/posting/texts", json={"description": OWNERS_DESCRIPTION, "hashtags": lists}, headers=H())
+    assert r.status == 200
+    reel = {"version": 1, "title": "Runaway 🥀", "ai_made": False, "cover": {"s": 0, "x": 0, "by": "owner", "url": "/a.jpg"}}
+    for game, tags in (("Deadlock", "#deadlock #potato #funny #trending #gaming"), ("REPO", "#REPO #potato #funny #trending #gaming")):
+        youtube, instagram = (posting._content(p, {**reel, "game": game}) for p in ("youtube", "instagram"))
+        assert (youtube["title"], youtube["text"]) == (f"Runaway 🥀 {tags}", OWNERS_DESCRIPTION)
+        assert (instagram["title"], instagram["text"]) == ("Runaway 🥀", f"Runaway 🥀\n•\n•\n•\n•\n{tags}")
+    assert posting.text_for("instagram", "Runaway 🥀", OWNERS_DESCRIPTION, []) == "Runaway 🥀"
+
+
 @pytest.mark.asyncio
 async def test_texts_are_refused_when_a_platform_would_refuse_them(client):
     async def put(**body):
@@ -447,8 +470,9 @@ async def test_texts_are_refused_when_a_platform_would_refuse_them(client):
                               "default_hashtags": ["gaming"]}
     t = posting.texts()
     assert posting.tags_for("VALORANT", t) == ["Clips", "हिंदी"] and posting.tags_for("GTA", t) == ["gaming"]
-    assert posting.text_for("instagram", "T", "D", ["a", "b"]) == "T\n\nD\n\n#a #b"
-    for bad in ({"description": "x" * 2100}, {"description": "<b>"}, {"description": "#a " * 30}, {"description": "@a " * 21},
+    posting.check_texts(["T"], "x" * 5000, [["a"]])  # Instagram's limits are not the description's: it is not in the caption
+    posting.check_texts(["T"], "#a @a " * 40, [["a"]])
+    for bad in ({"description": "x" * 5001}, {"description": "<b>"},
                 {"default_hashtags": ["two words"]}, {"default_hashtags": [f"t{i}" for i in range(16)]},
                 {"hashtags": ["a"]}, {"hashtags": {"GTA": ["a"], "gta": ["b"]}}, {}):
         assert (await put(**bad)).status == 400, bad

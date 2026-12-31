@@ -332,7 +332,7 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
    "platforms": {
      "youtube": {"state": "done", "version": 1, "url": "https://www.youtube.com/shorts/abc", "remote_id": "abc",
        "posted_at": 1798518700.0, "error": null, "warning": "The cover was refused", "updated_at": 1798518700.0,
-       "title": "Ace with a knife", "text": "Live on Twitch: DualBladeX\n\n#valorant", "hashtags": ["valorant"], "ai_made": false,
+       "title": "Ace with a knife", "text": "Live on Twitch: DualBladeX", "hashtags": ["valorant"], "ai_made": false,
        "cover": {"s": 3.0, "x": 0.5, "by": "owner", "url": "/api/reels/2026-12-19-vod_1/covers/0011223344556677.jpg"}},
      "instagram": {"state": "unsure", "error": "Instagram did not answer", "...": "same keys"}
    },
@@ -349,7 +349,9 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
 - `reels`: every reel never posted, newest first. `name` is the pipeline's title, `title` the owner's for the post (`""` = none
   yet). `version` is the newest version, the one a cover or file is for. `file` is null when none was started.
 - `missing`: any of `release`, `approval` (both about the newest version), `title`, `cover`, `file`, `comments`, `held`.
-- `posts`: the newest 50. `title`, `text`, `hashtags` and `cover` are what was sent to that platform.
+- `posts`: the newest 50. `title`, `text`, `hashtags` and `cover` are what was sent to that platform. `text` on
+  YouTube is the description exactly as saved, blank lines included, with no hashtags added. On Instagram it is the caption: the
+  title, four lines with only `•`, then the game's hashtags, one line each and no description; without hashtags only the title.
 
 ### `GET /api/reels/{key}/posting` and `PATCH /api/reels/{key}/posting`
 
@@ -361,8 +363,9 @@ Both answer one object of `reels` above (for a posted reel too). The PATCH body 
 
 Any of `description`, `hashtags`, `default_hashtags`, shaped as above; answers all three. `hashtags` replaces every list. A leading
 `#` is dropped, so are repeats; at most 15 per list. A game without a list, or with an empty one, uses `default_hashtags`. Game
-names match without regard to case. 400 when a platform would refuse a post: Instagram's caption is title, description and
-hashtags together, at most 2200 characters, 30 hashtags and 20 `@`; YouTube takes 5000 bytes and no `<` or `>`.
+names match without regard to case. 400 when a platform would refuse a post: Instagram's caption (title and hashtags) takes at
+most 2200 characters, 30 hashtags and 20 `@`; YouTube's description takes 5000 bytes, and neither it nor a title `<` or `>`. A
+hashtag keeps its upper and lower case (`#REPO`).
 
 ### `PUT /api/reels/posting/enabled`
 

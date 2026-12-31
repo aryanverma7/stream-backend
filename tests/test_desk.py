@@ -371,6 +371,11 @@ def test_the_antigravity_card_shows_its_limits_and_gemini_shows_nothing():
       assert.deepEqual(limits, ["limit low,limit", "limit,limit"]);
       t = say({antigravity: {used_5h_pct: 0, used_week_pct: null, reset_5h_at: now - 60, reset_week_at: null, at: null}});
       assert.ok(/5 hours 0% reset (\\w+ )?\\d\\d:\\d\\d Week – Not checked yet/.test(t), t);
+      const foot = f => { say({antigravity: Object.assign({forecast: f}, a)}); return $("roles").children[1].children.filter(c => /^foot/.test(c.className))[0]; };
+      for (const [f, cls, text] of [[null, "foot", /^No forecast yet$/], [{runs_out_at: null, lasts: true}, "foot ok", /^Lasts the week$/],
+        [{runs_out_at: now + 86400, lasts: false}, "foot low", /^At this pace the weekly runs out ~/], [{runs_out_at: null, lasts: false}, "foot", /^No forecast yet$/]]) {
+        const e = foot(f); assert.equal(e.className, cls); assert.ok(text.test(e.textContent), e.textContent);
+      }
       for (const none of [{}, {antigravity: null}, {gemini: {left_usd: 9}, gemini_chat: {checks_5h: 2}}]) {
         t = say(none); assert.ok(!t.includes("Antigravity") && !t.includes("Gemini"), t); assert.equal($("roles").className, "n1");
       }""")

@@ -206,7 +206,7 @@ async def test_youtube_start_to_end(net):
     assert (got["state"], got["remote_id"], got["warning"]) == ("done", "vid12345678", None)
     assert got["url"] == "https://www.youtube.com/shorts/vid12345678"
     assert net.got == VIDEO and net.thumbs == 1 and net.uploads == [{
-        "snippet": {"title": "A title #ace", "description": "Live\n\n#ace", "categoryId": "20"},
+        "snippet": {"title": "A title #ace", "description": "Live","categoryId": "20"},
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}}]
     assert posting._platform(1, "youtube")["data"] == "{}"  # the session's address is not kept
 
