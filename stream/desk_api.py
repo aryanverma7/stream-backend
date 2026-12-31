@@ -138,8 +138,19 @@ def _gemini_chat(value) -> None:
     _time_or_null(c["set_at"], "gemini_chat.set_at")
 
 
+def _forecast(value, name: str) -> None:
+    if value is not None:
+        f = _obj(value, ("runs_out_at", "lasts"), name)
+        _time_or_null(f["runs_out_at"], f"{name}.runs_out_at")
+        _bool(f["lasts"], f"{name}.lasts")
+
+
 def _antigravity(value) -> None:
-    a = _obj(value, ("used_5h_pct", "used_week_pct", "reset_5h_at", "reset_week_at", "at"), "antigravity")
+    keys = ("used_5h_pct", "used_week_pct", "reset_5h_at", "reset_week_at", "at")
+    if isinstance(value, dict) and "forecast" in value:  # an older duo does not send it
+        keys += ("forecast",)
+    a = _obj(value, keys, "antigravity")
+    _forecast(a.get("forecast"), "antigravity.forecast")
     for key in ("used_5h_pct", "used_week_pct"):
         if a[key] is not None:
             _whole(a[key], 100, f"antigravity.{key}")
@@ -166,10 +177,7 @@ def validate_usage(body) -> dict:
                 w = _obj(r[window], ("used", "resets_at"), f"{role}.{window}")
                 _num(w["used"], 100, f"{role}.{window}.used")
                 _time_or_null(w["resets_at"], f"{role}.{window}.resets_at")
-        if r["forecast"] is not None:
-            f = _obj(r["forecast"], ("runs_out_at", "lasts"), f"{role}.forecast")
-            _time_or_null(f["runs_out_at"], f"{role}.forecast.runs_out_at")
-            _bool(f["lasts"], f"{role}.forecast.lasts")
+        _forecast(r["forecast"], f"{role}.forecast")
         _bool(r["signed_out"], f"{role}.signed_out")
     if body.get("antigravity") is not None:
         _antigravity(body["antigravity"])

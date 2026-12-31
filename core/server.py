@@ -41,7 +41,7 @@ from editor import transcriber_api
 from editor import uploader_api
 from flats import flats_api, mem_api
 from prep import prep_api
-from reel_review import reels_api
+from reel_review import post_instagram, post_youtube, posting_api, reels_api
 from core.logger import get_logger
 from stream.widget_hub import widget_hub
 
@@ -178,6 +178,11 @@ def build_app() -> web.Application:
     prep_api.register_routes(app)
     # Reel ratings by friends, and clip-pipeline's side of it (X-Reels-Secret).
     reels_api.register_routes(app)
+    # Posting them to YouTube Shorts and Instagram: admin, pipeline, and the one open file route.
+    posting_api.register_routes(app)
+    # Their logins: admin only, like the other /auth/<service> routes.
+    post_youtube.register_routes(app)
+    post_instagram.register_routes(app)
 
     # Registered LAST, deliberately - confirmed by testing that aiohttp
     # resolves the more specific routes above before falling through to

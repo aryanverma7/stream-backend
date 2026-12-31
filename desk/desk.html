@@ -112,8 +112,12 @@ button { font: inherit; }
 #roles.n1 .limit + .limit { margin-left: 28px; }
 #c-age { margin-left: auto; padding: 0 8px; white-space: nowrap; }
 /* The last line of each card sits at its foot, so the cards line up. */
-.foot { margin-top: auto; padding-top: 8px; font-size: 16px; line-height: 21px; color: #cfcac0; }
-.foot.low { color: var(--amber); }
+.limits { margin-bottom: 10px; }
+.foot { margin-top: auto; padding-top: 8px; border-top: 2px solid #3a3a3a; font-size: 16px; line-height: 21px; color: #cfcac0; }
+.foot.low { color: var(--amber); border-top-color: var(--amber); }
+.foot.ok { color: #3ddc84; }
+#p-antigravity { position: relative; }
+#p-antigravity .checked { position: absolute; top: 14px; right: 14px; line-height: 22px; }
 #goaltext { font-size: 19px; font-weight: 700; }
 #stats { width: 40%; display: flex; flex-direction: column; padding: 10px 6px 10px 10px; box-sizing: border-box; }
 #chat { width: 60%; display: flex; flex-direction: column; padding: 10px 10px 10px 6px; box-sizing: border-box; }
@@ -640,6 +644,11 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     add(line, "span", "", "resets in " + left(resetsAt));
     add(line, "span", "small", when(resetsAt));
   }
+  function forecast(card, f) {
+    var runsOut = f && !f.lasts && num(f.runs_out_at);
+    add(card, "div", "foot" + (runsOut ? " low" : f && f.lasts ? " ok" : ""), runsOut ?
+      "At this pace the weekly runs out ~" + when(f.runs_out_at, true) : f && f.lasts ? "Lasts the week" : "No forecast yet");
+  }
   function antigravityCard(a) {
     var card = add(el("roles"), "div", "card", ""), box;
     card.id = "p-antigravity";
@@ -647,7 +656,8 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
     box = add(card, "div", "limits", "");
     limit(box, "5 hours", a.used_5h_pct, a.reset_5h_at);
     limit(box, "Week", a.used_week_pct, a.reset_week_at);
-    add(card, "div", "foot", num(a.at) ? "Checked " + when(a.at) : "Not checked yet");
+    if (a.forecast !== undefined) forecast(card, a.forecast);  // an older duo does not send it
+    add(card, "div", "checked small", num(a.at) ? "Checked " + when(a.at) : "Not checked yet");
   }
   function renderUsage() {
     var names = ["primary", "secondary"], i, r, card, box, f;
@@ -662,9 +672,7 @@ body.stale #tiles, body.stale #strip { opacity: 0.3; }
       box = add(card, "div", "limits", "");
       f = r.five_hour || {}; limit(box, "5 hours", f.used, f.resets_at);
       f = r.seven_day || {}; limit(box, "Week", f.used, f.resets_at);
-      f = r.forecast;
-      add(card, "div", "foot" + (f && !f.lasts && num(f.runs_out_at) ? " low" : ""), !f ? "No forecast yet" : f.lasts ? "Lasts the week" :
-        num(f.runs_out_at) ? "At this pace the weekly runs out ~" + when(f.runs_out_at, true) : "No forecast yet");
+      forecast(card, r.forecast);
     }
     if (usage.antigravity) antigravityCard(usage.antigravity);  // left out when the PC has no signed-in agy: no card
     el("roles").className = "n" + el("roles").children.length;

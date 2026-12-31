@@ -281,3 +281,190 @@ it was written on; what is left to do on a reel is every comment with `done_in` 
 `{"reply": "Cut 2 seconds", "done_in": 2}`: either key or both; a key left out stays as it is, `null` clears it. `reply` up to
 2000 characters. `done_in` is a later version of the same reel, already uploaded: upload first, then answer. Answers the
 comment. 404 when the owner has deleted it. If the owner reopens it, `done_in` is null again in the next `feedback`.
+
+## Auto-posting
+
+Good-to-go reels go to YouTube Shorts and Instagram at fixed times. Code: `reel_review/posting.py` (tables, queue, slots, the
+running of a post), `reel_review/posting_api.py` (routes), `post_youtube.py` and `post_instagram.py` (login, posting; each names
+the official pages it follows), `post_common.py` (what they share), `post_stats.py` (statistics), tests in `tests/test_posting.py`
+and `tests/test_posting_platforms.py`. Files are in `reels/posting/`, `reels/covers/` and `reels/screenshots/`, git-ignored and
+not in the backup. Friends never see any of it: every page route below is admin only (403).
+
+**Logins** (setup: `docs/POSTING_SETUP.md`): the owner opens `/auth/youtube/login` and `/auth/instagram/login`, and comes back to
+`/reels`. A login that stops working is one DM a day, and so is one that is missing when a slot comes while posting is switched
+on (Settings allows that; the slot is then lost). Instagram's is Meta's "Unified Login" (`graph.facebook.com`), for exactly one
+account. Whether it ever ends is set in the Meta app's configuration; one that does is not renewed by the hub, which sends the
+same daily DM from 7 days before. Tokens and secrets go only in headers and POST bodies, never in an address; a test checks it.
+
+**The queue.** A reel is `ready` when its newest version is released, good to go, has a title, a cover and a complete posting
+file, no comment of any of its versions is open, it is not held back, and it has never been posted. `left` counts the reels whose
+newest *released* version is good to go and that were never posted, whatever else is missing, except those held back.
+Closing a reel changes nothing here. Newest reel first, skipping the game that was posted last unless only that game is left.
+
+**Slots** (India time; Settings > Reel ratings). `left` over `posting_many_above` (14): `posting_slots_many` (10:00, 14:00, 18:00,
+22:00), else `posting_slots_few` (10:00, 18:00). A slot is decided once, up to 90 minutes late, then never again. A slot that comes
+while posting is paused is gone: switching on at 10:30 does not use the 10:00 slot. Pausing stops new slots; a post already
+running finishes.
+
+**A post** has one row per platform, and neither waits for the other. `state`: `running`, `done`, `failed` (not published, for
+sure) or `unsure` (it may be published). Nothing leaves `failed` or `unsure` except by the owner's Posted or Try again.
+Times are Unix seconds. Errors as above, sometimes with `kind`.
+
+### `GET /api/reels/posting`
+
+```json
+{"enabled": false, "connected": true, "left": 15, "titled": 9,
+ "accounts": {"youtube": {"connected": true, "name": "DualBladeX"}, "instagram": {"connected": true, "name": "dualbladex"}},
+ "schedule": [{"at": 1798605000.0, "key": "2026-12-20-vod_3", "title": "He never saw it coming", "game": "Valorant",
+               "youtube_title": "He never saw it coming #valorant #valorantclips"},
+              {"at": 1798633800.0, "key": null, "title": null, "game": null, "youtube_title": null}],
+ "texts": {"description": "Live on Twitch: DualBladeX", "hashtags": {"Valorant": ["valorant", "valorantclips"]},
+           "default_hashtags": ["gaming", "shorts"]},
+ "reels": [{
+   "key": "2026-12-20-vod_3", "name": "Clutch", "title": "He never saw it coming", "game": "Valorant", "version": 2,
+   "duration_s": 30.5, "created_at": 1798000000.0, "ai_made": false, "held": false,
+   "cover": {"s": 12.4, "x": 0.5, "by": "antigravity", "url": "/api/reels/2026-12-20-vod_3/covers/ab12cd34ef56ab12.jpg"},
+   "file": {"sha256": "cd34...", "size": 91234567, "received": 91234567, "done": true},
+   "good_to_go": true, "missing": [], "ready": true
+ }],
+ "posts": [{
+   "id": 4, "key": "2026-12-19-vod_1", "name": "Ace", "game": "Valorant", "slot_at": 1798518600.0,
+   "platforms": {
+     "youtube": {"state": "done", "version": 1, "url": "https://www.youtube.com/shorts/abc", "remote_id": "abc",
+       "posted_at": 1798518700.0, "error": null, "warning": "The cover was refused", "updated_at": 1798518700.0,
+       "title": "Ace with a knife", "text": "Live on Twitch: DualBladeX", "hashtags": ["valorant"], "ai_made": false,
+       "cover": {"s": 3.0, "x": 0.5, "by": "owner", "url": "/api/reels/2026-12-19-vod_1/covers/0011223344556677.jpg"}},
+     "instagram": {"state": "unsure", "error": "Instagram did not answer", "...": "same keys"}
+   },
+   "screenshots": [{"id": "0123456789abcdef", "platform": "instagram", "added_at": 1798700000.0,
+     "url": "/api/reels/posts/4/screenshots/0123456789abcdef", "read_from_screenshot": null, "read_at": null}]}]}
+```
+
+- `connected` false: one of the two `accounts` is not connected, and switching on is refused.
+- `youtube_title`: `title` with as many of the game's hashtags as fit in 100 characters, whole ones only. Instagram has them in its
+  caption.
+- `titled`: how many of `left` have a title. Below 8 the owner gets a Discord DM, at most one a day.
+- `schedule`: what would be posted if nothing changed, worked out as if posting were on, so it is right while paused too. It ends
+  with the first empty slot (`key` null) or after 14 days.
+- `reels`: every reel never posted, newest first. `name` is the pipeline's title, `title` the owner's for the post (`""` = none
+  yet). `version` is the newest version, the one a cover or file is for. `file` is null when none was started.
+- `missing`: any of `release`, `approval` (both about the newest version), `title`, `cover`, `file`, `comments`, `held`.
+- `posts`: the newest 50. `title`, `text`, `hashtags` and `cover` are what was sent to that platform. `text` on
+  YouTube is the description exactly as saved, blank lines included, with no hashtags added. On Instagram it is the caption: the
+  title, four lines with only `•`, then the game's hashtags, one line each and no description; without hashtags only the title.
+
+### `GET /api/reels/{key}/posting` and `PATCH /api/reels/{key}/posting`
+
+Both answer one object of `reels` above (for a posted reel too). The PATCH body is any of
+`{"title": "He never saw it coming", "ai_made": true, "held": false}`. `title` is at most 100 characters (counted as JavaScript's
+`length`), one line, no `<` or `>`; `""` removes it.
+
+### `PUT /api/reels/posting/texts`
+
+Any of `description`, `hashtags`, `default_hashtags`, shaped as above; answers all three. `hashtags` replaces every list. A leading
+`#` is dropped, so are repeats; at most 15 per list. A game without a list, or with an empty one, uses `default_hashtags`. Game
+names match without regard to case. 400 when a platform would refuse a post: Instagram's caption (title and hashtags) takes at
+most 2200 characters, 30 hashtags and 20 `@`; YouTube's description takes 5000 bytes, and neither it nor a title `<` or `>`. A
+hashtag keeps its upper and lower case (`#REPO`).
+
+### `PUT /api/reels/posting/enabled`
+
+`{"enabled": true}`; answers `{"enabled": true}`. The same switch as `posting_enabled` in Settings. 409 `kind: "not_connected"`.
+
+### `PUT /api/reels/{key}/versions/{version}/cover?s=12.4&x=0.5`
+
+The body is the JPEG itself (`Content-Type: image/jpeg`, 1080x1920, sRGB, under 8 MB). `s` is the moment in the reel, `x` (0-1) where
+the 9:16 window sits. Answers `{"changed": true, "cover": {...}}`. 409 `kind: "new_version"` with `version` when that is no longer
+the newest one. A new version of the reel starts without a cover; the title stays.
+
+### `GET /api/reels/{key}/covers/{id}.jpg`
+
+The `url` of a cover. The picture behind one address never changes.
+
+### `POST /api/reels/posts/{id}/{platform}/posted` and `.../retry`
+
+`platform`: `youtube` or `instagram`. Only for `failed` or `unsure`, else 409 `kind: "state"`. Both answer the post object.
+
+- `posted`: "it is there". Body `{}` or `{"url": "https://www.instagram.com/reel/abc/"}`.
+- `retry`: "it is not there, post it". Starts again from nothing within 30 seconds, also while paused, with the title, texts, cover
+  and newest version as they are now. 409 `kind: "not_ready"` with `missing` when something is not there (`held` does not count).
+
+### `GET /api/reels/posting/statistics`
+
+The same JSON as the pipeline's `statistics` below.
+
+### Screenshots of the apps' statistics
+
+For what no API gives. Optional; nothing waits for them. All three answer or concern the `screenshots` list of a post, above.
+
+- `POST /api/reels/posts/{id}/{platform}/screenshots`: the body is the picture itself, PNG, JPEG or WebP, under 10 MB. Answers
+  `{"screenshots": [...]}`. At most 8 per posted reel, both platforms together (409 `kind: "full"`); the same picture twice counts
+  once. 409 `kind: "state"` when the reel is not `done` on that platform.
+- `GET /api/reels/posts/{id}/screenshots/{screenshot}`: the picture.
+- `DELETE /api/reels/posts/{id}/screenshots/{screenshot}`: answers the list without it. What was read from it goes too.
+
+`read_from_screenshot` is what the pipeline read off the picture. It is never mixed into a snapshot's `values`.
+
+### Pipeline side (`X-Reels-Secret`)
+
+**`GET /api/reels-agent/posting`**: `{"texts": {...}, "reels": [...]}` as above: what still needs a cover or a file.
+
+**`PUT /api/reels-agent/reels/{key}/versions/{version}/cover?s=12.4&x=0.5`**: as the page's. A cover the owner chose for this version
+is never replaced: 200 with `"changed": false` and the owner's cover.
+
+**The posting file**, at most 300 MB, in parts of at most 50 MB:
+
+1. `POST /api/reels-agent/reels/{key}/versions/{version}/file` with `{"sha256": "<of the whole file>", "size": 91234567}` answers
+   `{"received": 0, "done": false}`. The same file again answers how far it got; another file starts over in its place.
+2. `PUT /api/reels-agent/reels/{key}/versions/{version}/file?sha256=<same>&offset=<received>` with the raw bytes and a
+   `Content-Length` answers `{"received": 52428800, "done": false}`. A part counts only once it is all there. `done` is true after
+   the last one, when the whole file's sha256 was right.
+
+After any other answer or none, do step 1 again and go on from `received`. 409 kinds: `new_version`, `start` (step 1 first),
+`offset` (with `received`), `busy` (another part is still coming in), `posting` (a post is using the file), `posted` (no file
+needed any more). 400 `kind: "sha256"`: the file arrived wrong and `received` is 0 again.
+
+**`GET /api/reels-agent/statistics`**
+
+```json
+{"posts": [{"id": 4, "key": "2026-12-19-vod_1", "name": "Ace", "game": "Valorant", "slot_at": 1798518600.0,
+  "platforms": {"youtube": {"state": "done", "...": "as in posts above",
+    "snapshots": [{"age_h": 48, "taken_at": 1798691500.0, "values": {"views": 1200, "likes": null}}]}}}]}
+```
+
+Every post, newest first. `age_h`: 48, 96, 168, 672. A value the platform did not give is `null`, never 0. What is missing is asked
+again every hour for 24 hours; `taken_at` is the last time it was asked. An age that passed while the hub was off stays `null`.
+
+- YouTube `values`: `views`, `engagedViews`, `estimatedMinutesWatched`, `averageViewDuration` (seconds), `averageViewPercentage`,
+  `likes`, `dislikes`, `comments`, `shares`, `subscribersGained`, `subscribersLost`, `videosAddedToPlaylists`, counted up to that age's
+  day (Pacific time; YouTube is 48 to 72 hours late, so a 48 h snapshot can lack the last day). Lists of rows, or `null`:
+  `retention` (`elapsedVideoTimeRatio`, `audienceWatchRatio`, `relativeRetentionPerformance` and, if YouTube allows, `startedWatching`,
+  `stoppedWatching`, `totalSegmentImpressions`), `traffic_sources` (`insightTrafficSourceType`), `countries` (`country`), `devices`
+  (`deviceType`), `subscribed_status` (`subscribedStatus`), each with `views`, `engagedViews`, `estimatedMinutesWatched`, and
+  `age_gender` (`ageGroup`, `gender`, `viewerPercentage`).
+- Instagram `values`: `views`, `reach`, `likes`, `comments`, `shares`, `saved`, `total_interactions`, `ig_reels_avg_watch_time`,
+  `ig_reels_video_view_total_time`, `reels_skip_rate`, `reposts`, `follows`. Its page says the last one is not given for reels,
+  so expect `null`. There is no retention curve.
+
+**`GET /api/reels-agent/posts/{id}/screenshots/{screenshot}`**: the picture. **`PUT .../{screenshot}/values`** with
+`{"values": {"skip_rate": 41.5}}` (any object) stores what was read from it as `read_from_screenshot`, replacing what was there.
+
+### `GET /api/reels-media/{token}`
+
+For Instagram, which fetches the video and cover itself; no session. Works (Range and HEAD too) only while that post is running and
+at most 2 hours after it began; otherwise 404. While the stream is live it is slowed to `posting_live_mbps`.
+
+### Deleting a reel
+
+Refused with 409 `kind: "posting"` while a post of it is running. Its title, cover and file go; its posts, statistics and
+screenshots stay, so the same key uploaded again counts as posted and is never posted twice.
+
+### For the code that talks to the platforms
+
+`posting.set_step(fn)`, with `async fn(platform, job, ask) -> posting.Step`. One call does **one** thing at the platform and
+returns `Step("running", data={...})`; `data` is saved before the next call and comes back in `job["data"]`. `wait_s` = not before
+that many seconds. `ask` true means the last call's answer was lost (crash, exception, power cut): only ask the platform what
+happened, change nothing there, and return `running` (safe to go on from `data`), `done`, `failed` or `unsure`. `data` can still be
+`{}` then. An exception is a lost answer: it is asked about with growing waits, 6 times, then `unsure`. `failed` only when it is
+certain nothing was published. `error` and `warning` are shown to the owner: no tokens in them. `posting.media_url(...)` makes an
+Instagram link, and an upload calls `await posting.pace(len(chunk))` before each chunk, which waits only while the stream is live.

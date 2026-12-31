@@ -205,5 +205,16 @@
   "flats_proxy_mode": "sticky",
   "flats_area_urls": {},
   "reel_reviewer_usernames": [],
-  "reels_secret": ""
+  "reels_secret": "",
+  "posting_enabled": false,
+  "posting_slots_many": ["10:00", "14:00", "18:00", "22:00"],
+  "posting_slots_few": ["10:00", "18:00"],
+  "posting_many_above": 14,
+  "posting_live_mbps": 8,
+  "youtube_refresh_token": "",
+  "instagram_app_id": "",
+  "instagram_app_secret": "",
+  "instagram_config_id": "",
+  "instagram_access_token": "",
+  "instagram_api_version": "v27.0"
 }

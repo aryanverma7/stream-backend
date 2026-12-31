@@ -214,7 +214,7 @@ AGY = {"used_5h_pct": 5, "used_week_pct": 1, "reset_5h_at": 1798556748, "reset_w
 
 @pytest.mark.asyncio
 async def test_antigravity_is_optional_and_comes_back(client):
-    for agy in (AGY, None, dict.fromkeys(AGY)):
+    for agy in (AGY, None, dict.fromkeys(AGY), {**AGY, "forecast": None}, {**AGY, "forecast": ROLE["forecast"]}):
         assert (await client.post("/api/desk/claude-usage", json={**USAGE, "antigravity": agy}, headers=H)).status == 200
         assert (await (await client.get("/api/desk/claude-usage", headers=H)).json())["usage"]["antigravity"] == agy
     assert desk_api.validate_usage({**USAGE, "antigravity": AGY, "gemini": GEMINI, "gemini_chat": CHAT})
@@ -224,6 +224,8 @@ async def test_antigravity_is_optional_and_comes_back(client):
     [], 5, {}, {**AGY, "extra": 1}, {k: v for k, v in AGY.items() if k != "at"},
     {**AGY, "used_5h_pct": 101}, {**AGY, "used_5h_pct": 5.5}, {**AGY, "used_week_pct": -1}, {**AGY, "used_week_pct": True},
     {**AGY, "reset_5h_at": "soon"}, {**AGY, "reset_week_at": 1e12}, {**AGY, "at": False},
+    {**AGY, "forecast": {}}, {**AGY, "forecast": {"runs_out_at": "soon", "lasts": False}},
+    {**AGY, "forecast": {"runs_out_at": None, "lasts": 1}}, {**AGY, "forecast": {"runs_out_at": None, "lasts": True, "x": 1}},
 ])
 def test_bad_antigravity_is_refused(agy):
     with pytest.raises(desk_api.BadUsage):

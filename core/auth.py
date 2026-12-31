@@ -342,6 +342,7 @@ OPEN_PATHS = (
     "/prep", "/api/prep",  # the prep page is public and read-only for visitors; prep_api.put_state is admin only
     "/reels", "/api/reels/me",  # the reel ratings page explains itself and offers the sign-in; its data needs a session
     "/api/reels-agent",  # clip-pipeline: X-Reels-Secret checked in the handlers
+    "/api/reels-media",  # Instagram fetches a reel being posted: the random token in the path is checked in the handler
     "/s",          # a share link's guest page; its token is in the URL fragment, never sent here
     "/api/commands",  # the chat command list for the OBS screens: names and descriptions only
     "/api/rank",   # the rank overlay (OBS has no session): rank and match results, never the key or the Riot ID

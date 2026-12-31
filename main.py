@@ -38,6 +38,7 @@ from stream import dares
 from stream import minigames_api
 from stream import roulette
 from core import scheduler
+from reel_review import post_instagram, post_stats, post_youtube, posting
 from stream import spotify
 from stream import valorant_rank
 from core.config import config
@@ -122,7 +123,11 @@ async def main():
     scheduler.register("notifier", notifier.run)
     scheduler.register("reminders", reminders.run)
     scheduler.register("quota", editor_quota.run)
-    scheduler.register("dm_outbox", notify_outbox.deliver_due)
+    reel_steps = {"youtube": post_youtube.step, "instagram": post_instagram.step}
+    posting.set_step(lambda platform, job, ask: reel_steps[platform](job, ask))
+    scheduler.register("reel_stats", post_stats.run)
+    scheduler.register("reel_posting", posting.run)  # before dm_outbox, so its DMs go out this tick
+    scheduler.register("dm_outbox",notify_outbox.deliver_due)
     scheduler.register("back_online", notifier.back_online_once)
     await scheduler.start()
 

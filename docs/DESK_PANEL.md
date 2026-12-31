@@ -76,7 +76,8 @@ once, or tap **Enter desk key** on Music & Games. A new `#key=` typed into an op
   not running". The last report survives a backend restart. The numbers are only
   given out with the desk key; the public widget socket just says that they changed. A window that is 80% used or more
   turns amber; the thin mark on each bar is that 80%.
-- **Antigravity**: its 5-hour and weekly limits, drawn like Claude's, and when the PC last checked them. A dash means
+- **Antigravity**: its 5-hour and weekly limits, drawn like Claude's, whether its week will last at this pace (once
+  the PC's duo sends that forecast), and, top right, when the PC last checked them. A dash means
   that number is not known. No Antigravity card means `agy` is missing or signed out on the PC, or its duo does not send
   it yet; the other cards then take the space.
 
@@ -91,11 +92,11 @@ seconds. A wrong body gets 400 with the reason, an oversize one 413, a wrong key
   "five_hour": {"used": 42, "resets_at": 1796310000}, "seven_day": {"used": 71, "resets_at": 1796600000},
   "forecast": {"runs_out_at": 1796500000, "lasts": false}, "signed_out": false}},
  "antigravity": {"used_5h_pct": 5, "used_week_pct": 1, "reset_5h_at": 1798556748, "reset_week_at": 1799143548,
-  "at": 1798545948}}
+  "at": 1798545948, "forecast": {"runs_out_at": null, "lasts": true}}}
 ```
 
 In `antigravity` the percentages are what is **used**, whole numbers from 0 to 100, and `at` is when they were read; any
-of the five may be `null`. `gemini` and `gemini_chat` come from an older duo: still checked and accepted, never shown.
+of these five may be `null`. Its `forecast` has the same shape as a role's and may be `null` or left out. `gemini` and `gemini_chat` come from an older duo: still checked and accepted, never shown.
 
 ## Reading it
 
