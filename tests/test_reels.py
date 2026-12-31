@@ -657,6 +657,25 @@ async def test_a_newer_version_in_testing_changes_nothing_a_reviewer_sees(client
 
 
 @pytest.mark.asyncio
+async def test_a_reviewers_row_says_when_its_version_was_released_and_nothing_else_new(client):
+    def released(version, at):
+        reels_api._c().execute("UPDATE reel_versions SET released_at=? WHERE version=?", (at, version))
+
+    await upload(client)
+    released(1, 1000.5)
+    assert (await upload(client, mp4(b"two"), show=False, what_changed="Shorter")).status == 201
+    row = await status_of(client, "bela")
+    assert (row["version"], row["released_at"]) == (1, 1000.5)  # v2 in testing leaves no trace
+    assert set(row) == {"key", "title", "type", "game", "open", "created_at", "version", "duration_s", "what_changed",
+                        "uploaded_at", "rated", "total", "average", "my_score", "status", "released_at"}
+    released(2, 2000.5)
+    row = await status_of(client, "bela")
+    assert (row["version"], row["released_at"]) == (2, 2000.5)
+    reel = await (await client.get(f"/api/reels/{KEY}", headers=H("bela"))).json()
+    assert all("released_at" not in v for v in reel["versions"]) and "released_at" not in reel
+
+
+@pytest.mark.asyncio
 async def test_show_and_hide(client):
     await upload(client, show=False)
     first = await (await release(client, 1)).json()

@@ -128,6 +128,23 @@ async def call(method: str, url: str, headers: dict | None = None, **kw) -> tupl
     raise pc.LoginLost
 
 
+async def check() -> str:
+    """The channel's name, asked with a fresh token: the one in memory can outlive a login that was taken back."""
+    forget_token()
+    try:
+        _, got = await call("GET", f"{API}/channels", params={"part": "snippet", "mine": "true"})
+    except pc.Refused as e:
+        # A used-up quota is no lost login, and a bare status (an int) is not a refusal in YouTube's own words.
+        if isinstance(e.code, int) or e.code in ("quotaExceeded", "dailyLimitExceeded"):
+            raise pc.NoAnswer("no usable answer") from None
+        raise
+    if not got:
+        raise pc.NoAnswer("no JSON")
+    if not got.get("items"):
+        raise pc.Refused("this Google account has no YouTube channel")
+    return got["items"][0]["snippet"]["title"]
+
+
 # --- one post ----------------------------------------------------------------------------------
 
 async def step(job: dict, ask: bool) -> Step:

@@ -416,7 +416,8 @@ async def test_the_pipeline_needs_its_secret(client):
     ready()
     file = f"/api/reels-agent/reels/{KEY}/versions/1"
     for method, path in (("GET", "/api/reels-agent/posting"), ("GET", "/api/reels-agent/statistics"),
-                         ("PUT", f"{file}/cover"), ("POST", f"{file}/file"), ("PUT", f"{file}/file")):
+                         ("PUT", f"{file}/cover"), ("POST", f"{file}/file"), ("PUT", f"{file}/file"),
+                         ("PUT", f"/api/reels-agent/reels/{KEY}/title")):
         for headers in ({}, {"X-Reels-Secret": "wrong"}):
             assert (await client.request(method, path, headers=headers)).status == 401
     assert (await (await client.get("/api/reels-agent/posting", headers=AGENT)).json())["reels"][0]["ready"]
@@ -436,6 +437,86 @@ async def test_title_and_switches(client):
     for bad in ({"title": "x" * 101}, {"title": "a < b"}, {"title": "two\nlines"}, {"title": 5}, {"held": 1}, {}):
         assert (await patch(client, **bad)).status == 400, bad
     assert (await (await patch(client, title="")).json())["title"] == ""
+
+
+async def suggest(client, title, key=KEY, headers=AGENT):
+    return await client.put(f"/api/reels-agent/reels/{key}/title", json={"title": title}, headers=headers)
+
+
+def titles_of(view):
+    return view["title"], view["own_title"], view["suggested_title"]
+
+
+def test_an_older_table_gets_the_suggestion_column_once():
+    db.get().executescript("""CREATE TABLE reel_posting (
+        reel_key TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', ai_made INTEGER NOT NULL DEFAULT 0,
+        held INTEGER NOT NULL DEFAULT 0, cover_version INTEGER, cover_s REAL, cover_x REAL, cover_by TEXT, cover_id TEXT);
+        INSERT INTO reel_posting (reel_key, title, held) VALUES ('2026-12-20-vod_3', 'Mine', 1), ('vod_2', '', 0);""")
+    for _ in range(2):  # the second time as after a restart
+        db._ensured.clear()
+        rows = [tuple(r) for r in posting._c().execute("SELECT reel_key, title, held, suggested_title FROM reel_posting")]
+        assert rows == [(KEY, "Mine", 1, ""), ("vod_2", "", 0, "")]
+    add_version()
+    posting.set_fields(KEY, {"suggested_title": "Idea"})
+    assert titles_of(posting.waiting()[0]) == ("Mine", "Mine", "Idea")
+
+
+@pytest.mark.asyncio
+async def test_the_owners_title_wins_over_the_suggestion(client):
+    add_version()
+    r = await suggest(client, "  Idea  ")
+    assert r.status == 200 and titles_of(await r.json()) == ("Idea", "", "Idea")
+    assert titles_of(await (await patch(client, title="Mine")).json()) == ("Mine", "Mine", "Idea")
+    assert titles_of(await (await suggest(client, "Idea 2")).json()) == ("Mine", "Mine", "Idea 2")
+    assert titles_of(await (await patch(client, title="")).json()) == ("Idea 2", "", "Idea 2")
+    assert titles_of(await (await patch(client, title="Idea 2")).json()) == ("Idea 2", "Idea 2", "Idea 2")
+
+
+@pytest.mark.asyncio
+async def test_a_bad_suggestion_is_refused(client):
+    add_version()
+    for bad in ("x" * 101, "a < b", "two\nlines", 5, None):
+        assert (await suggest(client, bad)).status == 400, bad
+    assert (await suggest(client, "Idea", headers={"X-Reels-Secret": "wrong"})).status == 401
+    assert (await suggest(client, "Idea", key="2026-12-20-none_1")).status == 404
+    assert titles_of(posting.waiting()[0]) == ("", "", "")
+
+
+@pytest.mark.asyncio
+async def test_a_reel_with_only_a_suggestion_is_posted_with_it(client):
+    posting.set_step(nothing)
+    ready(title="")
+    assert posting.waiting()[0]["missing"] == ["title"]
+    assert (await (await suggest(client, "Idea")).json())["ready"]
+    seen = posting.overview(at("09:00"))
+    assert (seen["titled"], seen["schedule"][0]["title"]) == (1, "Idea")
+    posting.decide(at("10:00"))
+    assert {p["title"] for p in posting.posts()[0]["platforms"].values()} == {"Idea"}
+
+
+@pytest.mark.asyncio
+async def test_the_texts_check_reads_suggestions_too(client):
+    add_version()
+    await patch(client, title="Mine")
+    await suggest(client, "#a " * 20)
+    r = await client.put("/api/reels/posting/texts", json={"default_hashtags": [f"t{i}" for i in range(11)]}, headers=H())
+    assert r.status == 400  # 31 hashtags, if the owner's title is removed
+
+
+@pytest.mark.asyncio
+async def test_the_pipeline_learns_from_the_owners_titles(client):
+    posting.set_step(nothing)
+    ready("vod_1", title="Own 1", created=1.0)
+    ready("vod_2", title="", created=2.0)
+    ready("vod_3", title="Own 3", created=3.0)
+    add_version("vod_3", 2, game="GTA")  # no file yet, so vod_1 is the one posted
+    await suggest(client, "Idea", key="vod_1")
+    posting.decide(at("10:00"))
+    assert [p["key"] for p in posting.posts()] == ["vod_1"]
+    got = await (await client.get("/api/reels-agent/posting", headers=AGENT)).json()
+    assert got["owner_titles"] == [
+        {"key": "vod_3", "name": "Pipeline vod_3", "game": "GTA", "suggested": "", "own": "Own 3"},
+        {"key": "vod_1", "name": "Pipeline vod_1", "game": "Valorant", "suggested": "Idea", "own": "Own 1"}]
 
 
 OWNERS_DESCRIPTION = """If you enjoyed the video remember to subscribe and 🤍

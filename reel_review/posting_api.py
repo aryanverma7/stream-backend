@@ -17,7 +17,7 @@ from PIL import Image
 
 from core import db
 from core.config import config
-from reel_review import posting
+from reel_review import post_common, post_instagram, post_youtube, posting
 from reel_review.reels_api import _BAD_BODY, _KEY, _Fail, _agent, _body, _errors, _json, _person, _reel, _sync, _versions
 
 MAX_COVER_BYTES = 8_000_000
@@ -59,6 +59,12 @@ async def set_enabled(request, s):
     return _json({"enabled": on})
 
 
+@_person("admin")
+async def check_account(request, s):
+    platform = request.match_info["platform"]
+    return _json(await post_common.check(platform, (post_youtube if platform == "youtube" else post_instagram).check))
+
+
 def _line(value, what: str) -> str:
     if not isinstance(value, str):
         raise _Fail(400, f"{what} must be text")
@@ -93,19 +99,23 @@ async def get_reel(request, s):
     return _json(posting.reel_view(_reel(request.match_info["key"])))
 
 
+def _title(body: dict) -> str:
+    title = _line(body.get("title"), "The title")
+    if posting.units(title) > 100:
+        raise _Fail(400, "The title is over 100 characters")
+    if re.search(r"[\x00-\x1f\x7f\u2028\u2029]", title):
+        raise _Fail(400, "The title must be one line")
+    t = posting.texts()
+    posting.check_texts([title], t["description"], posting.tag_lists(t))
+    return title
+
+
 @_person("admin")
 async def patch_reel(request, s):
     body, key, fields = await _body(request), request.match_info["key"], {}
     _reel(key)
     if "title" in body:
-        title = _line(body["title"], "The title")
-        if posting.units(title) > 100:
-            raise _Fail(400, "The title is over 100 characters")
-        if re.search(r"[\x00-\x1f\x7f\u2028\u2029]", title):
-            raise _Fail(400, "The title must be one line")
-        t = posting.texts()
-        posting.check_texts([title], t["description"], posting.tag_lists(t))
-        fields["title"] = title
+        fields["title"] = _title(body)
     for name in ("ai_made", "held"):
         if name in body:
             if not isinstance(body[name], bool):
@@ -309,7 +319,15 @@ async def read_screenshot(request):
 
 @_agent
 async def agent_posting(request):
-    return _json({"texts": posting.texts(), "reels": posting.waiting()})
+    return _json({"texts": posting.texts(), "reels": posting.waiting(), "owner_titles": posting.owner_titles()})
+
+
+@_agent
+async def suggest_title(request):
+    body, key = await _body(request), request.match_info["key"]
+    _reel(key)
+    posting.set_fields(key, {"suggested_title": _title(body)})
+    return _json(posting.reel_view(_reel(key)))
 
 
 @_agent
@@ -451,6 +469,7 @@ def register_routes(app: web.Application) -> None:
     r.add_get("/api/reels/posting", get_posting)
     r.add_put("/api/reels/posting/enabled", set_enabled)
     r.add_put("/api/reels/posting/texts", set_texts)
+    r.add_post("/api/reels/posting/accounts/{platform:youtube|instagram}/check", check_account)
     r.add_get("/api/reels/posting/statistics", owner_statistics)
     at = r"/api/reels/posts/{id:\d{1,15}}/{platform:youtube|instagram}"
     r.add_post(f"{at}/posted", posted)
@@ -468,6 +487,7 @@ def register_routes(app: web.Application) -> None:
     r.add_get("/api/reels-agent/posting", agent_posting)
     r.add_get("/api/reels-agent/statistics", agent_statistics)
     r.add_put(f"/api/reels-agent/reels{reel}{version}/cover", agent_cover)
+    r.add_put(f"/api/reels-agent/reels{reel}/title", suggest_title)
     r.add_post(f"/api/reels-agent/reels{reel}{version}/file", start_file)
     r.add_put(f"/api/reels-agent/reels{reel}{version}/file", put_part)
     r.add_get("/api/reels-media/{token:[A-Za-z0-9_-]{43}}", media)

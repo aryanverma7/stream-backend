@@ -8,6 +8,7 @@ import asyncio
 import json
 import re
 import secrets
+import time
 from datetime import datetime
 from urllib.parse import quote, urlencode
 
@@ -24,6 +25,9 @@ log = get_logger("ReelPosting")
 
 TIMEOUT = aiohttp.ClientTimeout(total=60)
 LIMITED_WAIT_S, LIMITED_MOST = 15 * 60, 7  # together less than the 2 hours Instagram's links to the files live
+CHECK_EVERY_S, CHECK_MOST_S = 10, 45
+_logins = {"youtube": 0, "instagram": 0}  # how often each was connected, so a check can tell it asked with the old login
+_checking = {"youtube": asyncio.Lock(), "instagram": asyncio.Lock()}
 _MAX_PENDING = 32
 _pending: dict[str, dict] = {"youtube": {}, "instagram": {}}  # states as an ordered set, the oldest dropped first
 
@@ -131,4 +135,39 @@ def save_login(platform: str, token_key: str, token: str, name: str) -> None:
     config.set(token_key, token)
     config.save()
     db.meta_set(f"{platform}_posting_name", name)
+    _logins[platform] += 1
+    db.meta_delete(f"{platform}_posting_check")
     log.info("%s connected for posting reels", posting.NAMES[platform])
+
+
+async def check(platform: str, ask) -> dict:
+    """Does the saved login work? `ask` reads the account's name from the platform. `ok` None: no answer, so not known."""
+    label = posting.NAMES[platform]
+    async with _checking[platform]:  # a second click waits here, then gets the first one's answer
+        account = posting.accounts()[platform]
+        if not account["connected"]:
+            return {"ok": False, "name": None, "checked_at": None, "error": f"{label} is not connected."}
+        last = posting.last_check(platform)
+        if last and 0 <= time.time() - last["checked_at"] < CHECK_EVERY_S:
+            return last
+        login, ok, name, error = _logins[platform], None, account["name"], None
+        try:
+            async with asyncio.timeout(CHECK_MOST_S):
+                name = await ask()
+            ok = True
+        except LoginLost:
+            ok, error = False, f"{label} no longer accepts the saved login. Connect it again."
+        except Refused as e:
+            ok, error = False, f"{label} refused it: {e}"
+        except Limited:
+            error = f"{label} says there were too many calls. Try again later."
+        except (NoAnswer, TimeoutError):
+            error = f"{label} gave no usable answer. Try again later."
+        result = {"ok": ok, "name": name, "checked_at": time.time(), "error": error}
+        if login != _logins[platform]:  # connected again meanwhile: this says nothing about the new login
+            return result | {"ok": None, "name": posting.accounts()[platform]["name"],
+                             "error": f"{label} was connected again during the check. Check once more."}
+        db.meta_set(f"{platform}_posting_check", json.dumps(result, ensure_ascii=False))
+        if ok:
+            db.meta_set(f"{platform}_posting_name", name)
+        return result

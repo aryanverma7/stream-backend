@@ -48,15 +48,20 @@ async def login(request):
         "config_id": config.get("instagram_config_id"), "prompt": "login"})
 
 
-async def _missing(token: str) -> list[str]:
+async def _left_out(token: str = "") -> list[str] | None:
     """Permissions the owner or the configuration left out. Meta does not say that this list works for this kind of token, so
-    only one that holds the permission the accounts were just read with is believed; otherwise nothing is held against it."""
+    only one that holds the permission the account was just read with is believed; None: not known."""
+    got = await call("GET", "me/permissions", token)
+    granted = {p.get("permission") for p in got.get("data") or [] if p.get("status") == "granted"}
+    return [p for p in PERMISSIONS if p not in granted] if PERMISSIONS[0] in granted else None
+
+
+async def _missing(token: str) -> list[str]:
+    """For the login: what cannot be known is not held against it."""
     try:
-        got = await call("GET", "me/permissions", token)
+        return await _left_out(token) or []
     except (pc.NoAnswer, pc.Limited, pc.LoginLost, pc.Refused):
         return []
-    granted = {p.get("permission") for p in got.get("data") or [] if p.get("status") == "granted"}
-    return [p for p in PERMISSIONS if p not in granted] if PERMISSIONS[0] in granted else []
 
 
 async def callback(request):
@@ -136,6 +141,27 @@ def _account() -> str:
     if not account:
         raise pc.LoginLost
     return account
+
+
+async def check() -> str:
+    """The account's username, once every permission is known to be there."""
+    try:
+        name = (await call("GET", _account(), params={"fields": "username"})).get("username")
+    except pc.Refused as e:
+        if e.code is None:  # not Meta's own words: a redirect, or some other page
+            raise pc.NoAnswer("no usable answer") from None
+        raise
+    if not name:
+        raise pc.NoAnswer("no name")
+    try:
+        missing = await _left_out()
+    except pc.Refused:  # the account was read, so the login lives: only the list is not given
+        missing = None
+    if missing is None:
+        raise pc.NoAnswer("no list of permissions")
+    if missing:
+        raise pc.Refused(f"permission missing: {', '.join(missing)}")
+    return name
 
 
 async def _media() -> list[dict]:
