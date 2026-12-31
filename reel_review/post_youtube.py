@@ -19,7 +19,6 @@ import asyncio
 import re
 import time
 
-import aiohttp
 from aiohttp import web
 
 from core.config import config
@@ -33,10 +32,7 @@ API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_API = "https://www.googleapis.com/upload/youtube/v3"
 SCOPES = tuple(f"https://www.googleapis.com/auth/{s}" for s in ("youtube.upload", "youtube.readonly", "yt-analytics.readonly"))
 GAMING = "20"  # the category's id
-CHUNK = 256 * 1024
 PROCESSING_S = 2 * 3600
-# 300 MB on a slow line takes long: the whole is bounded loosely, the wait for an answer closely.
-UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=2 * 3600, sock_connect=30, sock_read=180)
 
 _token, _token_until = "", 0.0
 _token_lock = asyncio.Lock()
@@ -179,14 +175,6 @@ async def _start(job: dict) -> Step:
     return Step("running", {"session": rh["Location"], "at": 0})
 
 
-async def _chunks(path, start: int):
-    with open(path, "rb") as f:
-        f.seek(start)
-        while chunk := f.read(CHUNK):
-            await posting.pace(len(chunk))
-            yield chunk
-
-
 async def _send(job: dict, data: dict, ask: bool) -> Step:
     """Sends the rest of the file, or only asks the session how far it is."""
     size, at = job["size"], data["at"]
@@ -196,8 +184,8 @@ async def _send(job: dict, data: dict, ask: bool) -> Step:
         headers |= {"Content-Length": "0", "Content-Range": f"bytes */{size}"}
     else:
         headers |= {"Content-Length": str(size - at), "Content-Type": "video/mp4", "Content-Range": f"bytes {at}-{size - 1}/{size}"}
-    status, rh, got = await pc.send("PUT", data["session"], timeout=UPLOAD_TIMEOUT, headers=headers,
-                                    data=b"" if query else _chunks(job["file"], at))
+    status, rh, got = await pc.send("PUT", data["session"], timeout=pc.UPLOAD_TIMEOUT, headers=headers,
+                                    data=b"" if query else pc.chunks(job["file"], at))
     if status in (200, 201):
         if not got.get("id"):
             raise pc.NoAnswer("no id")
@@ -225,7 +213,7 @@ async def _cover(job: dict, video: str) -> str | None:
     await posting.pace(len(raw))
     try:
         await call("POST", f"{UPLOAD_API}/thumbnails/set", params={"videoId": video, "uploadType": "media"}, data=raw,
-                   headers={"Content-Type": "image/jpeg"}, timeout=UPLOAD_TIMEOUT)
+                   headers={"Content-Type": "image/jpeg"}, timeout=pc.UPLOAD_TIMEOUT)
     except pc.Limited:
         return "YouTube took no cover: too many were set lately. Set it in YouTube Studio."
     except pc.Refused as e:

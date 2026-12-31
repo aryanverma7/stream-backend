@@ -481,8 +481,8 @@ again every hour for 24 hours; `taken_at` is the last time it was asked. An age 
 
 ### `GET /api/reels-media/{token}`
 
-For Instagram, which fetches the video and cover itself; no session. Works (Range and HEAD too) only while that post is running and
-at most 2 hours after it began; otherwise 404. While the stream is live it is slowed to `posting_live_mbps`.
+For Instagram, which fetches the cover itself (the video is sent to it); no session. Works (Range and HEAD too) only while that
+post is running and at most 6 hours after it began; otherwise 404. While the stream is live it is slowed to `posting_live_mbps`.
 
 ### Deleting a reel
 
@@ -496,5 +496,13 @@ returns `Step("running", data={...})`; `data` is saved before the next call and 
 that many seconds. `ask` true means the last call's answer was lost (crash, exception, power cut): only ask the platform what
 happened, change nothing there, and return `running` (safe to go on from `data`), `done`, `failed` or `unsure`. `data` can still be
 `{}` then. An exception is a lost answer: it is asked about with growing waits, 6 times, then `unsure`. `failed` only when it is
-certain nothing was published. `error` and `warning` are shown to the owner: no tokens in them. `posting.media_url(...)` makes an
-Instagram link, and an upload calls `await posting.pace(len(chunk))` before each chunk, which waits only while the stream is live.
+certain nothing was published. `error` and `warning` are shown to the owner: no tokens in them. `posting.media_url(...)` makes
+Instagram's link to the cover, and an upload sends `post_common.chunks(...)`, which calls `await posting.pace(len(chunk))` before
+each chunk: that waits only while the stream is live.
+
+**Instagram's video** is sent by the hub to `rupload.facebook.com` (`upload_type=resumable`), so Instagram never has to fetch it
+over the owner's line while live. After a break or a restart it goes on from the `bytes_transferred` Instagram reports; six breaks
+without getting further end the post as `failed`, not `unsure`: nothing can be public before the publish call. When Instagram
+refuses the container or the video, a second container is made with the same cover, then a third with `thumb_offset` (the cover's
+second, so without the owner's crop) and a warning. `share_to_feed` is not sent: a resumable upload does not support it. The token
+goes only to `graph.facebook.com` and `rupload.facebook.com`; any other upload address is refused.

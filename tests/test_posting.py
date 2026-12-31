@@ -645,13 +645,14 @@ async def test_a_file_in_parts_a_wrong_sha_and_going_on_after_a_lost_answer(clie
 @pytest.mark.asyncio
 async def test_instagrams_link(client):
     post_id = begin()
-    url = posting.media_url(post_id, "instagram", "video")
+    url = posting.media_url(post_id, "instagram")
     assert url.startswith("https://hub.example/api/reels-media/")
     path = url.removeprefix("https://hub.example")
     assert url.rsplit("/", 1)[1] not in str([tuple(r) for r in db.get().execute("SELECT * FROM reel_media_tokens")])
     db.get().execute("UPDATE reel_media_tokens SET expires_at=9e12")
+    posting.cover_path(KEY, "ab" * 8).write_bytes(VIDEO)  # long enough for ranges
     r = await client.get(path)
-    assert (r.status, r.content_type, await r.read()) == (200, "video/mp4", VIDEO)
+    assert (r.status, r.content_type, await r.read()) == (200, "image/jpeg", VIDEO)
     r = await client.get(path, headers={"Range": "bytes=10-19"})
     assert (r.status, r.headers["Content-Range"], await r.read()) == (206, f"bytes 10-19/{len(VIDEO)}", VIDEO[10:20])
     assert await (await client.get(path, headers={"Range": "bytes=-5"})).read() == VIDEO[-5:]
@@ -659,7 +660,9 @@ async def test_instagrams_link(client):
     r = await client.head(path)
     assert (r.status, r.headers["Content-Length"], await r.read()) == (200, str(len(VIDEO)), b"")
     assert (await client.get("/api/reels-media/" + "x" * 43)).status == 404
-    db.get().execute("UPDATE reel_media_tokens SET expires_at=1")
+    db.get().execute("UPDATE reel_media_tokens SET kind='video'")  # a link from before the hub sent the video itself
+    assert (await client.get(path)).status == 404
+    db.get().execute("UPDATE reel_media_tokens SET kind='cover', expires_at=1")
     assert (await client.get(path)).status == 404
     db.get().execute("UPDATE reel_media_tokens SET expires_at=9e12")
     posting.set_step(Platform(crash=None))

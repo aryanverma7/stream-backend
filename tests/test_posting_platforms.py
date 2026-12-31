@@ -59,6 +59,13 @@ class Net:
         path, query = request.path, request.query
         if path == "/token":
             return 200, {"access_token": "yt-access", "expires_in": 3600}
+        if path.startswith("/rupload/"):
+            got = self.containers[path.removeprefix("/rupload/")]["got"]
+            assert request.headers["Authorization"] == "OAuth ig-token"
+            assert (request.headers["file_size"], request.headers["offset"]) == (str(len(VIDEO)), str(len(got)))
+            got += body
+            assert got == VIDEO
+            return 200, {"success": True, "message": "Upload successful."}
         assert request.headers["Authorization"] in ("Bearer yt-access", "Bearer ig-token"), path
         if path == "/upload/videos":
             self.uploads.append(json.loads(body))
@@ -100,13 +107,15 @@ class Net:
     def instagram(self, request, path, body):
         if path == "17/media" and request.method == "POST":
             sent = json.loads(body)
-            self.containers[f"c{len(self.containers)}"] = sent | {"polls": self.processing}
-            return 200, {"id": f"c{len(self.containers) - 1}"}
+            cid = f"c{len(self.containers)}"
+            self.containers[cid] = sent | {"polls": self.processing, "got": bytearray()}
+            return 200, {"id": cid, "uri": f"{self.base}/rupload/{cid}"}
         if path == "17/media":
             return 200, {"data": self.published}
         if path == "17/media_publish":
             cid = json.loads(body)["creation_id"]
             assert not self.containers[cid].get("done"), "published twice"
+            assert self.containers[cid]["got"] == VIDEO
             self.containers[cid]["done"] = True
             self.published.append({"id": "m1", "permalink": "https://www.instagram.com/reel/AbC/", "media_type": "VIDEO",
                                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime())})
@@ -119,6 +128,10 @@ class Net:
                 return 400, {"error": {"code": 100, "message": "not supported"}}
             return 200, {"data": [{"name": n, "values": [{"value": 0}]} for n in names]}
         c = self.containers[path]
+        if "video_status" in request.query["fields"]:
+            there = len(c["got"])
+            return 200, {"status_code": "IN_PROGRESS", "video_status": {"uploading_phase": {
+                "status": "complete" if there == len(VIDEO) else "in_progress", "bytes_transferred": there}}}
         c["polls"] -= 1
         if self.bad_cover and "cover_url" in c:
             return 200, {"status_code": "ERROR", "status": "Error: Media upload has failed with error code 2207004"}
@@ -148,7 +161,7 @@ async def net(tmp_path, monkeypatch, caplog):
     n.base = str(s.make_url("")).rstrip("/")
     for module, name, path in ((post_youtube, "TOKEN_URL", "/token"), (post_youtube, "API", "/yt"),
                                (post_youtube, "UPLOAD_API", "/upload"), (post_stats, "ANALYTICS", "/reports"),
-                               (post_instagram, "GRAPH", "/ig")):
+                               (post_instagram, "GRAPH", "/ig"), (post_instagram, "UPLOAD", "/rupload/")):
         monkeypatch.setattr(module, name, n.base + path)
     db.meta_set("instagram_user_id", "17")
     steps = {"youtube": post_youtube.step, "instagram": post_instagram.step}
@@ -320,37 +333,38 @@ async def test_instagram_start_to_end(net):
         "done", "m1", "https://www.instagram.com/reel/AbC/", None)
     sent = net.containers["c0"]
     assert (sent["media_type"], sent["caption"], "is_ai_generated" in sent) == ("REELS", "A title", False)
-    assert sent["video_url"].startswith("https://hub.example/api/reels-media/") and sent["cover_url"] != sent["video_url"]
+    assert sent["cover_url"].startswith("https://hub.example/api/reels-media/") and sent["upload_type"] == "resumable"
+    assert not {"video_url", "share_to_feed", "thumb_offset"} & set(sent) and sent["got"] == VIDEO
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lost", range(5))
+@pytest.mark.parametrize("lost", range(6))
 async def test_instagram_a_lost_reply_never_posts_twice(net, lost):
-    """Calls: container, state, publish, (asking, the newest media,) address. The fake refuses a second publish."""
+    """Calls: container, video, (how far,) state, publish, (asking, the newest media,) address. The fake refuses a second publish."""
     net.lose = {lost}
     got = await finish("instagram")
-    assert (got["state"], len(net.published)) == ("done", 1)
-    assert got["remote_id"] == "m1" and (got["url"] or lost == 3)
+    assert (got["state"], len(net.published), len(net.containers)) == ("done", 1, 2 if lost == 0 else 1)
+    assert got["remote_id"] == "m1" and (got["url"] or lost == 4)
 
 
 @pytest.mark.asyncio
 async def test_instagram_a_publish_call_that_never_arrived_is_done_after_two_looks(net):
     net.say = {"/media_publish": [(500, {})]}
     got = await finish("instagram")
-    looks = [p for m, p in net.calls if p.endswith("/c0")]
+    looks = [p for m, p in net.calls if m == "GET" and p.endswith("/c0")]
     assert (got["state"], len(net.published), len(looks)) == ("done", 1, 3)
 
 
 @pytest.mark.asyncio
 async def test_instagram_two_new_videos_leave_the_id_open(net):
-    net.lose = {2}
+    net.lose = {3}
     net.published = [{"id": "other", "media_type": "VIDEO", "timestamp": "2099-01-01T00:00:00+0000"}]
     got = await finish("instagram")
     assert (got["state"], got["remote_id"]) == ("done", None) and "no statistics" in got["warning"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("where", ["/17/media", "/media_publish", "/c0"])
+@pytest.mark.parametrize("where", ["/17/media", "/media_publish", "v27.0/c0"])
 async def test_instagram_401_429_and_refusals(net, where):
     limit = (400, {"error": {"code": 4, "message": "limit"}})
     net.say = {where: [limit, (429, {}), None]}
@@ -359,7 +373,7 @@ async def test_instagram_401_429_and_refusals(net, where):
                           ((400, {"error": {"code": 4, "error_subcode": 2207051, "message": "spam"}}), "2207051")):
         posting._c().execute("UPDATE reel_post_platforms SET state='failed'")
         net.containers.clear()
-        net.say = {where: [answer, answer]}
+        net.say = {where: [answer] * 3}
         posting.retry(1, "instagram", at("10:00"))
         got = await finish("instagram", 1)
         assert got["state"] == "failed" and words in got["error"]
@@ -368,7 +382,7 @@ async def test_instagram_401_429_and_refusals(net, where):
 
 @pytest.mark.asyncio
 async def test_instagram_a_login_lost_after_a_lost_publish_is_unsure(net):
-    net.lose, net.say = {2}, {"/c0": [None, (401, {})]}
+    net.lose, net.say = {3}, {"v27.0/c0": [None, (401, {})]}
     assert (await finish("instagram"))["state"] == "unsure"
 
 
@@ -376,11 +390,13 @@ async def test_instagram_a_login_lost_after_a_lost_publish_is_unsure(net):
 async def test_instagram_a_refused_cover_is_only_a_warning(net):
     net.bad_cover = True
     got = await finish("instagram")
-    assert got["state"] == "done" and "cover" in got["warning"] and "cover_url" not in net.containers["c1"]
+    assert got["state"] == "done" and "that moment of the video" in got["warning"]
+    assert [("cover_url" in c, c.get("thumb_offset")) for c in net.containers.values()] == [
+        (True, None), (True, None), (False, 1000)]
     posting._c().execute("UPDATE reel_post_platforms SET state='failed'")
     net.containers.clear()
     link = "Could not fetch https://hub.example/api/reels-media/" + "k" * 43
-    net.say = {"/17/media": [(400, {"error": {"code": 9004, "error_subcode": 2207052, "message": link}})] * 2}
+    net.say = {"/17/media": [(400, {"error": {"code": 9004, "error_subcode": 2207052, "message": link}})] * 3}
     posting.retry(1, "instagram", at("10:00"))
     got = await finish("instagram", 1)
     assert (got["state"], got["error"]) == ("failed", "Instagram refused it: Could not fetch [link] (2207052)")
@@ -396,6 +412,114 @@ async def test_instagram_not_ready_and_never_ready(net, monkeypatch):
     posting.retry(1, "instagram", at("10:00"))
     got = await finish("instagram", 1)
     assert got["state"] == "failed" and "2 hours" in got["error"]
+
+
+@pytest.mark.asyncio
+async def test_instagram_a_video_that_fails_once_keeps_its_cover(net):
+    """31 December 2026: error 2207077 while live."""
+    net.say = {"v27.0/c0": [(200, {"status_code": "ERROR", "status": "Error: failed with error code 2207077"})]}
+    got = await finish("instagram")
+    assert (got["state"], got["warning"], len(net.published)) == ("done", None, 1)
+    assert "cover_url" in net.containers["c1"] and len(net.containers) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("crash", [False, True])
+async def test_instagram_goes_on_where_the_upload_broke_off(net, monkeypatch, crash):
+    post_id, paced = start(), []
+    await posting.advance(post_id, "instagram", lambda: at("10:00"))
+    if crash:  # the backend stopped during the upload
+        posting._c().execute("UPDATE reel_post_platforms SET asking=1 WHERE platform='instagram'")
+    else:
+        net.say = {"/rupload/c0": [(503, {})]}
+        await posting.advance(post_id, "instagram", lambda: at("10:00"))
+    net.containers["c0"]["got"] += VIDEO[:1000]  # the fake refuses a part that begins anywhere else
+
+    async def pace(size):
+        paced.append(size)
+    monkeypatch.setattr(posting, "pace", pace)
+    got = await finish("instagram", post_id)
+    assert (got["state"], got["warning"], len(net.containers)) == ("done", None, 1)
+    assert sum(paced) == len(VIDEO) - 1000
+
+
+@pytest.mark.asyncio
+async def test_instagram_an_upload_that_never_gets_through_has_failed_for_certain(net):
+    net.say = {"/rupload/c0": [(503, {})] * 99}
+    got = await finish("instagram")
+    assert got["state"] == "failed" and "breaking off" in got["error"]
+    assert len(net.say["/rupload/c0"]) == 99 - posting.MAX_TRIES and not net.published
+
+
+@pytest.mark.asyncio
+async def test_instagram_an_upload_that_is_always_limited_has_failed_for_certain(net):
+    net.say = {"/rupload/c0": [(429, {})] * 99}
+    got = await finish("instagram")
+    assert got["state"] == "failed" and "too many calls" in got["error"]
+    assert len(net.say["/rupload/c0"]) == 99 - post_common.LIMITED_MOST - 1 and not net.published
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, most", [(503, posting.MAX_TRIES - 1), (429, post_common.LIMITED_MOST)])
+async def test_instagram_getting_further_starts_the_counts_again(net, monkeypatch, status, most):
+    """As often as allowed, then a part arrives, then as often again."""
+    net.say, real, asked = {"/rupload/c0": [(status, {})] * (2 * most)}, net.answer, []
+
+    def answer(request, body):
+        if "video_status" in request.query.get("fields", ""):
+            asked.append(1)
+            if len(asked) == most:
+                net.containers["c0"]["got"] += VIDEO[:1000]
+        return real(request, body)
+    monkeypatch.setattr(net, "answer", answer)
+    got = await finish("instagram")
+    assert (got["state"], len(asked), len(net.containers)) == ("done", 2 * most, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["ERROR", "EXPIRED"])
+async def test_instagram_a_container_found_dead_after_a_break_is_made_again(net, status):
+    net.say = {"/rupload/c0": [(503, {})], "v27.0/c0": [(200, {"status_code": status})]}
+    got = await finish("instagram")
+    assert (got["state"], got["warning"], len(net.published), len(net.containers)) == ("done", None, 1, 2)
+    assert "cover_url" in net.containers["c1"]
+
+
+@pytest.mark.asyncio
+async def test_instagram_refused_and_limited_uploads(net):
+    no = (400, {"debug_info": {"retriable": False, "type": "ProcessingFailedError", "message": "bad video"}})
+    net.say = {f"/rupload/c{n}": [no] for n in range(3)}
+    got = await finish("instagram")
+    assert (got["state"], got["error"], len(net.containers)) == ("failed", "Instagram refused it: bad video (400)", 3)
+    net.containers.clear()
+    net.say = {"/rupload/c0": [(429, {}), (401, {})]}
+    posting.retry(1, "instagram", at("10:00"))
+    got = await finish("instagram", 1)
+    assert got["state"] == "failed" and "Connect Instagram" in got["error"] and len(net.containers) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("uri", ["https://rupload.facebook.com.evil.example/x", "https://rupload.facebook.com@evil.example/x",
+                                 "http://rupload.facebook.com/x"])
+async def test_instagram_the_token_goes_to_no_other_address(net, monkeypatch, uri):
+    monkeypatch.setattr(post_instagram, "UPLOAD", "https://rupload.facebook.com/")
+    real, sent = post_common.send, []
+
+    async def send(method, url, **kw):
+        sent.append(url)
+        return await real(method, url, **kw)
+    monkeypatch.setattr(post_common, "send", send)
+    net.say = {"/17/media": [(200, {"id": "c0", "uri": uri})] * 3}
+    got = await finish("instagram")
+    assert got["state"] == "failed" and "not Meta's" in got["error"]
+    assert sent == [f"{net.base}/ig/v27.0/17/media"] * 3
+
+
+@pytest.mark.asyncio
+async def test_instagram_a_redirect_of_the_upload_is_not_followed(net):
+    net.say = {f"/rupload/c{n}": [(302, {"_headers": {"Location": f"{net.base}/elsewhere"}})] for n in range(3)}
+    assert (await finish("instagram"))["state"] == "failed"
+    assert not [p for _, p in net.calls if "elsewhere" in p]
 
 
 # --- logins ------------------------------------------------------------------------------------
