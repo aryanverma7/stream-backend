@@ -201,7 +201,7 @@ async def step(job: dict, ask: bool) -> Step:
         if data.get("go"):
             return await _publish(data)
         if "uri" in data:
-            return await (_how_far(job, data) if data.get("cut") else _send(job, data))
+            return await (_how_far(job, data, count) if data.get("cut") else _send(job, data))
         return await (_look(data, False) if "container" in data else _create(job, data))
     except pc.NoAnswer:
         if "uri" not in data:
@@ -273,8 +273,8 @@ async def _send(job: dict, data: dict) -> Step:
     return _sent(data)
 
 
-async def _how_far(job: dict, data: dict) -> Step:
-    """After a break: how much of the video Instagram has."""
+async def _how_far(job: dict, data: dict, limited: int) -> Step:
+    """After a break: how much of the video Instagram has. Only getting further starts the counts of what went wrong again."""
     got = await call("GET", data["container"], params={"fields": "status_code,status,video_status"})
     if got.get("status_code") in ("ERROR", "EXPIRED"):
         return _again(data, _unusable(got))
@@ -284,6 +284,8 @@ async def _how_far(job: dict, data: dict) -> Step:
         return _sent(data)
     if there > data["at"]:
         data.pop("breaks", None)
+    elif limited:
+        data["limited"] = limited
     data.pop("cut")
     return Step("running", data | {"at": there})
 

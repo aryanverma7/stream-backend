@@ -452,6 +452,40 @@ async def test_instagram_an_upload_that_never_gets_through_has_failed_for_certai
 
 
 @pytest.mark.asyncio
+async def test_instagram_an_upload_that_is_always_limited_has_failed_for_certain(net):
+    net.say = {"/rupload/c0": [(429, {})] * 99}
+    got = await finish("instagram")
+    assert got["state"] == "failed" and "too many calls" in got["error"]
+    assert len(net.say["/rupload/c0"]) == 99 - post_common.LIMITED_MOST - 1 and not net.published
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, most", [(503, posting.MAX_TRIES - 1), (429, post_common.LIMITED_MOST)])
+async def test_instagram_getting_further_starts_the_counts_again(net, monkeypatch, status, most):
+    """As often as allowed, then a part arrives, then as often again."""
+    net.say, real, asked = {"/rupload/c0": [(status, {})] * (2 * most)}, net.answer, []
+
+    def answer(request, body):
+        if "video_status" in request.query.get("fields", ""):
+            asked.append(1)
+            if len(asked) == most:
+                net.containers["c0"]["got"] += VIDEO[:1000]
+        return real(request, body)
+    monkeypatch.setattr(net, "answer", answer)
+    got = await finish("instagram")
+    assert (got["state"], len(asked), len(net.containers)) == ("done", 2 * most, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["ERROR", "EXPIRED"])
+async def test_instagram_a_container_found_dead_after_a_break_is_made_again(net, status):
+    net.say = {"/rupload/c0": [(503, {})], "v27.0/c0": [(200, {"status_code": status})]}
+    got = await finish("instagram")
+    assert (got["state"], got["warning"], len(net.published), len(net.containers)) == ("done", None, 1, 2)
+    assert "cover_url" in net.containers["c1"]
+
+
+@pytest.mark.asyncio
 async def test_instagram_refused_and_limited_uploads(net):
     no = (400, {"debug_info": {"retriable": False, "type": "ProcessingFailedError", "message": "bad video"}})
     net.say = {f"/rupload/c{n}": [no] for n in range(3)}
