@@ -36,7 +36,6 @@ PLAN_DAYS = 14
 FEW_TITLED = 8
 MAX_TRIES = 6               # calls without an answer before a post is unsure
 RUN_MAX_SECONDS = 6 * 3600  # a post still running after this is the owner's to look at
-MEDIA_SECONDS = 2 * 3600
 KEEP_FILE_SECONDS = 7 * 86400
 _TIME = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 
@@ -528,7 +527,8 @@ def _job(row) -> dict:
     key, f = row["reel_key"], file_row(row["reel_key"], row["version"])
     return {"post_id": row["post_id"], "key": key, "version": row["version"], "title": row["title"], "text": row["text"],
             "hashtags": json.loads(row["hashtags"]), "ai_made": bool(row["ai_made"]), "data": json.loads(row["data"]),
-            "file": file_path(key, f["version"], f["sha256"]), "size": f["size"], "cover": cover_path(key, row["cover_id"])}
+            "file": file_path(key, f["version"], f["sha256"]), "size": f["size"], "cover": cover_path(key, row["cover_id"]),
+            "cover_s": row["cover_s"]}
 
 
 def _end(row, state: str, now: float, r: Step) -> None:
@@ -621,24 +621,23 @@ async def run(now: float) -> None:
     _clean_up(now)
 
 
-# --- Instagram's links and the speed while live ------------------------------------------------
+# --- Instagram's link to the cover and the speed while live ------------------------------------
 
-def media_url(post_id: int, platform: str, kind: str) -> str:
-    """A link to the 'video' or 'cover' of a running post. Only its hash is kept, so a lost link is made anew."""
+def media_url(post_id: int, platform: str) -> str:
+    """A link to the cover of a running post. Only its hash is kept, so a lost link is made anew."""
     token, row = secrets.token_urlsafe(32), _platform(post_id, platform)
-    _c().execute("INSERT INTO reel_media_tokens VALUES (?,?,?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), post_id,
-                                                                     platform, kind, row["started_at"] + MEDIA_SECONDS))
+    _c().execute("INSERT INTO reel_media_tokens VALUES (?,?,?,'cover',?)", (
+        hashlib.sha256(token.encode()).hexdigest(), post_id, platform, row["started_at"] + RUN_MAX_SECONDS))
     return f"{config.get('public_base_url', '').rstrip('/')}/api/reels-media/{token}"
 
 
-def media_file(token: str, now: float) -> tuple[Path, str] | None:
-    t = _c().execute("SELECT * FROM reel_media_tokens WHERE token_hash=? AND expires_at>?",
+def media_file(token: str, now: float) -> Path | None:
+    t = _c().execute("SELECT * FROM reel_media_tokens WHERE token_hash=? AND kind='cover' AND expires_at>?",
                      (hashlib.sha256(token.encode()).hexdigest(), now)).fetchone()
     row = _platform(t["post_id"], t["platform"]) if t else None
     if row is None or row["state"] != "running":
         return None
-    job = _job(row)
-    return (job["file"], "video/mp4") if t["kind"] == "video" else (job["cover"], "image/jpeg")
+    return _job(row)["cover"]
 
 
 _live = (float("-inf"), False)

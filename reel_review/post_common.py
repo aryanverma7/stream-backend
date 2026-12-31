@@ -24,7 +24,10 @@ from reel_review import posting
 log = get_logger("ReelPosting")
 
 TIMEOUT = aiohttp.ClientTimeout(total=60)
-LIMITED_WAIT_S, LIMITED_MOST = 15 * 60, 7  # together less than the 2 hours Instagram's links to the files live
+# 300 MB on a slow line takes long: the whole is bounded loosely, the wait for an answer closely.
+UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=2 * 3600, sock_connect=30, sock_read=180)
+CHUNK = 256 * 1024
+LIMITED_WAIT_S, LIMITED_MOST = 15 * 60, 7  # together less than the 6 hours a post may run
 CHECK_EVERY_S, CHECK_MOST_S = 10, 45
 _logins = {"youtube": 0, "instagram": 0}  # how often each was connected, so a check can tell it asked with the old login
 _checking = {"youtube": asyncio.Lock(), "instagram": asyncio.Lock()}
@@ -75,6 +78,15 @@ async def send(method: str, url: str, timeout: aiohttp.ClientTimeout = TIMEOUT, 
     except ValueError:
         data = {}
     return status, headers, data if isinstance(data, dict) else {}
+
+
+async def chunks(path, start: int):
+    """The file from byte `start` on, for an upload; slowed while the stream is live."""
+    with open(path, "rb") as f:
+        f.seek(start)
+        while chunk := f.read(CHUNK):
+            await posting.pace(len(chunk))
+            yield chunk
 
 
 def limited(data: dict, count: int, name: str, end: str = "failed") -> posting.Step:

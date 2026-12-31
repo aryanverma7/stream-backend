@@ -436,10 +436,9 @@ async def put_part(request):
 @_errors
 async def media(request):
     """Written out here, not a FileResponse, so it can slow down when the stream goes live."""
-    found = posting.media_file(request.match_info["token"], time.time())
-    if found is None or not found[0].is_file():
+    path = posting.media_file(request.match_info["token"], time.time())
+    if path is None or not path.is_file():
         raise _Fail(404, "Not found")
-    path, kind = found
     size, ranged = path.stat().st_size, "Range" in request.headers
     try:
         start, stop, _ = request.http_range.indices(size)
@@ -448,7 +447,7 @@ async def media(request):
     if ranged and start >= stop:
         return web.Response(status=416, headers={"Content-Range": f"bytes */{size}"})
     resp = web.StreamResponse(status=206 if ranged else 200, headers={
-        "Content-Type": kind, "Accept-Ranges": "bytes", "Cache-Control": "no-store", "Content-Length": str(stop - start)})
+        "Content-Type": "image/jpeg", "Accept-Ranges": "bytes", "Cache-Control": "no-store", "Content-Length": str(stop - start)})
     if ranged:
         resp.headers["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
     await resp.prepare(request)

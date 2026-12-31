@@ -6,15 +6,19 @@ Pages this was written from (read 2026-12-30), all under https://developers.face
   https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business
 - permissions: instagram-api-with-unified-login/permissions , https://developers.facebook.com/docs/graph-api/reference/user/permissions
 - posting, the token in the Authorization header: content-publishing
-- the container: instagram-graph-api/reference/ig-user/media (video_url, cover_url, is_ai_generated) and
+- the container: instagram-graph-api/reference/ig-user/media (cover_url, thumb_offset, is_ai_generated) and
   instagram-graph-api/reference/ig-container (status_code)
+- sending the video, and going on after a break (read 2026-12-31):
+  https://developers.facebook.com/docs/instagram-platform/content-publishing/resumable-uploads
 - instagram-graph-api/reference/ig-user/media_publish , reference/instagram-media (permalink, timestamp)
 - errors: instagram-graph-api/reference/error-codes , and https://developers.facebook.com/docs/graph-api/guides/error-handling ,
   https://developers.facebook.com/docs/graph-api/overview/rate-limiting
 
-A post's `data`: {} -> {"container", "since"} -> the same with "go" (it is ready: the next call publishes) and "first" (when
-publishing was first tried) -> {"media": id}. "lost": a publish call's answer was lost once, so nothing is certain any more.
-"no_cover": the container is made without the cover, because one with it was refused.
+A post's `data`: {} -> {"container", "uri", "at": bytes there} -> {"container", "since"} -> the same with "go" (it is ready: the
+next call publishes) and "first" (when publishing was first tried) -> {"media": id}. "lost": a publish call's answer was lost
+once, so nothing is certain any more. "cut": the upload broke off, so Instagram is asked how much it has; "breaks": how often in
+a row without getting further. "again": the second container, with the same cover. "no_cover": the third, with a frame of the
+video instead of the cover.
 """
 from __future__ import annotations
 
@@ -24,7 +28,7 @@ from datetime import datetime
 
 from aiohttp import web
 
-from core import db
+from core import db, scheduler
 from core.config import config
 from reel_review import post_common as pc
 from reel_review import posting
@@ -32,6 +36,7 @@ from reel_review.posting import Step
 
 AUTH_URL = "https://www.facebook.com/dialog/oauth"
 GRAPH = "https://graph.facebook.com"
+UPLOAD = "https://rupload.facebook.com/"  # its last slash ends the host, so no other host can start like this
 PERMISSIONS = ("instagram_basic", "instagram_content_publish", "instagram_manage_insights")  # set in the Meta app's configuration
 PROCESSING_S = 2 * 3600
 WARN_S = 7 * 86400
@@ -187,14 +192,24 @@ async def step(job: dict, ask: bool) -> Step:
     if "media" in data:
         return await _link(data["media"])
     if ask and not data.get("go"):
-        return Step("running", data)  # at most a container was made, which nobody sees
+        # At most a container was made or a part of the video sent, which nobody sees.
+        return Step("running", data | {"cut": True} if "uri" in data else data)
     end = "unsure" if ask or data.get("lost") else "failed"
     try:
         if ask:
             return await _look(data | {"lost": True}, True)
         if data.get("go"):
             return await _publish(data)
+        if "uri" in data:
+            return await (_how_far(job, data) if data.get("cut") else _send(job, data))
         return await (_look(data, False) if "container" in data else _create(job, data))
+    except pc.NoAnswer:
+        if "uri" not in data:
+            raise
+        breaks = data.get("breaks", 0) + 1  # counted here, not in posting.py: nothing can be public yet, so never "unsure"
+        if breaks >= posting.MAX_TRIES:
+            return Step("failed", data, error="The upload to Instagram kept breaking off.")
+        return Step("running", data | {"cut": True, "breaks": breaks}, wait_s=scheduler.backoff_seconds(breaks))
     except pc.LoginLost:
         pc.tell_login_lost("instagram", time.time())
         return Step(end, data, error="The Instagram login stopped working. Connect Instagram again first.")
@@ -203,25 +218,74 @@ async def step(job: dict, ask: bool) -> Step:
             raise
         return pc.limited(data, count, "Instagram", end)
     except pc.Refused as e:
-        return Step(end, data, error=f"Instagram refused it: {e}")
+        error = f"Instagram refused it: {e}"
+        return _again(data, error) if "uri" in data or "container" not in data else Step(end, data, error=error)
+
+
+def _again(data: dict, error: str) -> Step:
+    """A new container. It may have been the video or the cover: the same cover once more, then a frame of the video."""
+    if data.get("no_cover") or data.get("lost"):
+        return Step("failed", data, error=error)
+    return Step("running", {"no_cover": True} if data.get("again") else {"again": True})
+
+
+def _unusable(got: dict) -> str:
+    why = re.search(r"\b2207\d{3}\b", str(got.get("status", "")))
+    return f"Instagram could not use the video (error {why[0] if why else 'unknown'})."
 
 
 async def _create(job: dict, data: dict) -> Step:
-    body = {"media_type": "REELS", "video_url": posting.media_url(job["post_id"], "instagram", "video"),
-            "caption": job["text"], "share_to_feed": True}
+    body = {"media_type": "REELS", "upload_type": "resumable", "caption": job["text"]}  # share_to_feed is not supported here
     if job["ai_made"]:
         body["is_ai_generated"] = True
-    if not data.get("no_cover"):
-        body["cover_url"] = posting.media_url(job["post_id"], "instagram", "cover")
-    try:
-        got = await call("POST", f"{_account()}/media", json=body)
-    except pc.Refused:
-        if data.get("no_cover"):
-            raise
-        return Step("running", {"no_cover": True})  # it may have been the cover: that must not cost the post
-    if not got.get("id"):
-        raise pc.NoAnswer("no id")
-    return Step("running", data | {"container": got["id"], "since": time.time()}, wait_s=30)
+    if data.get("no_cover"):
+        body["thumb_offset"] = round(job["cover_s"] * 1000)
+    else:
+        body["cover_url"] = posting.media_url(job["post_id"], "instagram")
+    got = await call("POST", f"{_account()}/media", json=body)
+    if not got.get("id") or not got.get("uri"):
+        raise pc.NoAnswer("no id or no address")
+    return Step("running", data | {"container": got["id"], "uri": got["uri"], "at": 0})
+
+
+def _sent(data: dict) -> Step:
+    kept = {k: v for k, v in data.items() if k not in ("uri", "at", "cut", "breaks")}
+    return Step("running", kept | {"since": time.time()}, wait_s=30)
+
+
+async def _send(job: dict, data: dict) -> Step:
+    """Sends the rest of the video."""
+    token = config.get("instagram_access_token", "")
+    if not token:
+        raise pc.LoginLost
+    if not str(data["uri"]).startswith(UPLOAD):
+        raise pc.Refused("the address for the upload is not Meta's")
+    size, at = job["size"], data["at"]
+    data["cut"] = True  # whatever goes wrong from here on, a part may have arrived
+    status, _, got = await pc.send("POST", data["uri"], timeout=pc.UPLOAD_TIMEOUT, data=pc.chunks(job["file"], at), headers={
+        "Authorization": f"OAuth {token}", "offset": str(at), "file_size": str(size), "Content-Length": str(size - at),
+        "Content-Type": "application/octet-stream"})
+    info = got.get("debug_info")
+    _check(status, {"error": {"message": info.get("message"), "is_transient": info.get("retriable")}}
+           if isinstance(info, dict) else got)
+    if got.get("success") is not True:
+        raise pc.NoAnswer("no success")
+    return _sent(data)
+
+
+async def _how_far(job: dict, data: dict) -> Step:
+    """After a break: how much of the video Instagram has."""
+    got = await call("GET", data["container"], params={"fields": "status_code,status,video_status"})
+    if got.get("status_code") in ("ERROR", "EXPIRED"):
+        return _again(data, _unusable(got))
+    phase = (got.get("video_status") or {}).get("uploading_phase") or {}
+    there = int(phase.get("bytes_transferred") or 0)
+    if phase.get("status") == "complete" or there >= job["size"]:
+        return _sent(data)
+    if there > data["at"]:
+        data.pop("breaks", None)
+    data.pop("cut")
+    return Step("running", data | {"at": there})
 
 
 async def _look(data: dict, ask: bool) -> Step:
@@ -243,15 +307,13 @@ async def _look(data: dict, ask: bool) -> Step:
     if status == "EXPIRED":
         return Step("failed", data, error="Instagram's copy of the video expired before it was published.")
     if status == "ERROR":
-        if not data.get("no_cover") and not data.get("lost"):
-            return Step("running", {"no_cover": True})
-        why = re.search(r"\b2207\d{3}\b", str(got.get("status", "")))
-        return Step("failed", data, error=f"Instagram could not use the video (error {why[0] if why else 'unknown'}).")
+        return _again(data, _unusable(got))
     raise pc.NoAnswer("no status")
 
 
 def _warning(data: dict) -> str | None:
-    return "Instagram refused the cover, so the reel has none." if data.get("no_cover") else None
+    return ("Instagram did not take the cover, so the reel shows that moment of the video instead."
+            if data.get("no_cover") else None)
 
 
 async def _publish(data: dict) -> Step:
