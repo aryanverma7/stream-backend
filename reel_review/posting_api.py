@@ -93,19 +93,23 @@ async def get_reel(request, s):
     return _json(posting.reel_view(_reel(request.match_info["key"])))
 
 
+def _title(body: dict) -> str:
+    title = _line(body.get("title"), "The title")
+    if posting.units(title) > 100:
+        raise _Fail(400, "The title is over 100 characters")
+    if re.search(r"[\x00-\x1f\x7f\u2028\u2029]", title):
+        raise _Fail(400, "The title must be one line")
+    t = posting.texts()
+    posting.check_texts([title], t["description"], posting.tag_lists(t))
+    return title
+
+
 @_person("admin")
 async def patch_reel(request, s):
     body, key, fields = await _body(request), request.match_info["key"], {}
     _reel(key)
     if "title" in body:
-        title = _line(body["title"], "The title")
-        if posting.units(title) > 100:
-            raise _Fail(400, "The title is over 100 characters")
-        if re.search(r"[\x00-\x1f\x7f\u2028\u2029]", title):
-            raise _Fail(400, "The title must be one line")
-        t = posting.texts()
-        posting.check_texts([title], t["description"], posting.tag_lists(t))
-        fields["title"] = title
+        fields["title"] = _title(body)
     for name in ("ai_made", "held"):
         if name in body:
             if not isinstance(body[name], bool):
@@ -309,7 +313,15 @@ async def read_screenshot(request):
 
 @_agent
 async def agent_posting(request):
-    return _json({"texts": posting.texts(), "reels": posting.waiting()})
+    return _json({"texts": posting.texts(), "reels": posting.waiting(), "owner_titles": posting.owner_titles()})
+
+
+@_agent
+async def suggest_title(request):
+    body, key = await _body(request), request.match_info["key"]
+    _reel(key)
+    posting.set_fields(key, {"suggested_title": _title(body)})
+    return _json(posting.reel_view(_reel(key)))
 
 
 @_agent
@@ -468,6 +480,7 @@ def register_routes(app: web.Application) -> None:
     r.add_get("/api/reels-agent/posting", agent_posting)
     r.add_get("/api/reels-agent/statistics", agent_statistics)
     r.add_put(f"/api/reels-agent/reels{reel}{version}/cover", agent_cover)
+    r.add_put(f"/api/reels-agent/reels{reel}/title", suggest_title)
     r.add_post(f"/api/reels-agent/reels{reel}{version}/file", start_file)
     r.add_put(f"/api/reels-agent/reels{reel}{version}/file", put_part)
     r.add_get("/api/reels-media/{token:[A-Za-z0-9_-]{43}}", media)

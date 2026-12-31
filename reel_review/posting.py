@@ -43,7 +43,8 @@ _TIME = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 _DDL = """
 CREATE TABLE IF NOT EXISTS reel_posting (
     reel_key TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', ai_made INTEGER NOT NULL DEFAULT 0,
-    held INTEGER NOT NULL DEFAULT 0, cover_version INTEGER, cover_s REAL, cover_x REAL, cover_by TEXT, cover_id TEXT
+    held INTEGER NOT NULL DEFAULT 0, cover_version INTEGER, cover_s REAL, cover_x REAL, cover_by TEXT, cover_id TEXT,
+    suggested_title TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS reel_files (
     reel_key TEXT NOT NULL, version INTEGER NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
@@ -81,7 +82,11 @@ CREATE TABLE IF NOT EXISTS reel_screenshots (
 def _c():
     ra._c()
     db.ensure(db._META_DDL)
-    db.ensure(_DDL)
+    if _DDL not in db._ensured:  # once per database, not on every query
+        have = {r["name"] for r in db.get().execute("PRAGMA table_info(reel_posting)")}
+        if have and "suggested_title" not in have:
+            db.ensure("ALTER TABLE reel_posting ADD COLUMN suggested_title TEXT NOT NULL DEFAULT '';")
+        db.ensure(_DDL)
     return db.get()
 
 
@@ -250,13 +255,15 @@ def reel_view(reel) -> dict:
     p = _c().execute("SELECT * FROM reel_posting WHERE reel_key=?", (key,)).fetchone()
     f = file_row(key, v["version"])
     has_cover = p is not None and p["cover_version"] == v["version"] and cover_path(key, p["cover_id"]).is_file()
-    title, held = p["title"] if p else "", bool(p and p["held"])
+    own, suggested = (p["title"], p["suggested_title"]) if p else ("", "")
+    title, held = own or suggested, bool(p and p["held"])
     is_open = any(c["done_in"] is None for row in versions for c in ra._comments(row))
     missing = [name for name, bad in (
         ("release", v["released_at"] is None), ("approval", v["verdict"] != "approved"), ("title", not title),
         ("cover", not has_cover), ("file", not _file_ok(f)), ("comments", is_open), ("held", held)) if bad]
     return {
-        "key": key, "name": reel["title"], "title": title, "game": v["game"], "version": v["version"],
+        "key": key, "name": reel["title"], "title": title, "own_title": own, "suggested_title": suggested, "game": v["game"],
+        "version": v["version"],
         "duration_s": v["duration_s"], "created_at": reel["created_at"], "ai_made": bool(p and p["ai_made"]), "held": held,
         "cover": cover_view(key, p) if has_cover else None,
         "file": {"sha256": f["sha256"], "size": f["size"], "received": f["received"], "done": _file_ok(f)} if f else None,
@@ -360,7 +367,18 @@ def set_fields(key: str, fields: dict) -> None:
 
 
 def titles() -> list[str]:
-    return [r["title"] for r in _c().execute("SELECT title FROM reel_posting WHERE title<>''")]
+    """Every title that may be posted. A suggestion behind an owner's title too: it is back when the owner's is removed."""
+    return [r["title"] for r in _c().execute("SELECT title FROM reel_posting WHERE title<>'' UNION "
+                                             "SELECT suggested_title FROM reel_posting WHERE suggested_title<>''")]
+
+
+def owner_titles() -> list[dict]:
+    """What the pipeline learns from: every reel with a title of the owner's, posted ones too, newest first."""
+    return [dict(r) for r in _c().execute(
+        "SELECT r.key, r.title AS name, v.game, p.suggested_title AS suggested, p.title AS own FROM reel_posting p "
+        "JOIN reels r ON r.key=p.reel_key JOIN reel_versions v ON v.reel_key=r.key AND v.version="
+        "(SELECT MAX(version) FROM reel_versions WHERE reel_key=r.key) WHERE p.title<>'' "
+        "ORDER BY r.created_at DESC, r.key DESC")]
 
 
 def drop_cover(key: str, cover_id: str | None) -> None:

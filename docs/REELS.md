@@ -321,7 +321,8 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
  "texts": {"description": "Live on Twitch: DualBladeX", "hashtags": {"Valorant": ["valorant", "valorantclips"]},
            "default_hashtags": ["gaming", "shorts"]},
  "reels": [{
-   "key": "2026-12-20-vod_3", "name": "Clutch", "title": "He never saw it coming", "game": "Valorant", "version": 2,
+   "key": "2026-12-20-vod_3", "name": "Clutch", "title": "He never saw it coming", "own_title": "",
+   "suggested_title": "He never saw it coming", "game": "Valorant", "version": 2,
    "duration_s": 30.5, "created_at": 1798000000.0, "ai_made": false, "held": false,
    "cover": {"s": 12.4, "x": 0.5, "by": "antigravity", "url": "/api/reels/2026-12-20-vod_3/covers/ab12cd34ef56ab12.jpg"},
    "file": {"sha256": "cd34...", "size": 91234567, "received": 91234567, "done": true},
@@ -346,8 +347,8 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
 - `titled`: how many of `left` have a title. Below 8 the owner gets a Discord DM, at most one a day.
 - `schedule`: what would be posted if nothing changed, worked out as if posting were on, so it is right while paused too. It ends
   with the first empty slot (`key` null) or after 14 days.
-- `reels`: every reel never posted, newest first. `name` is the pipeline's title, `title` the owner's for the post (`""` = none
-  yet). `version` is the newest version, the one a cover or file is for. `file` is null when none was started.
+- `reels`: every reel never posted, newest first. `name` is the pipeline's working title. `title` is the one the post gets: `own_title`
+  (what the owner typed), else `suggested_title` (the pipeline's idea); `""` = none. `version` is the newest version, the one a cover or file is for. `file` is null when none was started.
 - `missing`: any of `release`, `approval` (both about the newest version), `title`, `cover`, `file`, `comments`, `held`.
 - `posts`: the newest 50. `title`, `text`, `hashtags` and `cover` are what was sent to that platform. `text` on
   YouTube is the description exactly as saved, blank lines included, with no hashtags added. On Instagram it is the caption: the
@@ -357,7 +358,8 @@ Times are Unix seconds. Errors as above, sometimes with `kind`.
 
 Both answer one object of `reels` above (for a posted reel too). The PATCH body is any of
 `{"title": "He never saw it coming", "ai_made": true, "held": false}`. `title` is at most 100 characters (counted as JavaScript's
-`length`), one line, no `<` or `>`; `""` removes it.
+`length`), one line, no `<` or `>`. It is saved as `own_title`, also when it equals the suggestion; `""` removes it, so the
+suggestion counts again.
 
 ### `PUT /api/reels/posting/texts`
 
@@ -375,7 +377,7 @@ hashtag keeps its upper and lower case (`#REPO`).
 
 The body is the JPEG itself (`Content-Type: image/jpeg`, 1080x1920, sRGB, under 8 MB). `s` is the moment in the reel, `x` (0-1) where
 the 9:16 window sits. Answers `{"changed": true, "cover": {...}}`. 409 `kind: "new_version"` with `version` when that is no longer
-the newest one. A new version of the reel starts without a cover; the title stays.
+the newest one. A new version of the reel starts without a cover; both titles stay.
 
 ### `GET /api/reels/{key}/covers/{id}.jpg`
 
@@ -407,7 +409,14 @@ For what no API gives. Optional; nothing waits for them. All three answer or con
 
 ### Pipeline side (`X-Reels-Secret`)
 
-**`GET /api/reels-agent/posting`**: `{"texts": {...}, "reels": [...]}` as above: what still needs a cover or a file.
+**`GET /api/reels-agent/posting`**: `{"texts": {...}, "reels": [...], "owner_titles": [...]}`. The first two as above: what
+still needs a title, a cover or a file. `owner_titles` is for learning how the owner writes: every reel with an `own_title`, posted
+ones too, newest first, as `{"key": "2026-12-20-vod_3", "name": "Clutch", "game": "Valorant", "suggested": "He never saw it coming",
+"own": "Blink and he is gone"}` (`suggested` is `""` when there was none).
+
+**`PUT /api/reels-agent/reels/{key}/title`** with `{"title": "He never saw it coming"}` sets `suggested_title`, replacing the last
+one, and answers the object of `reels`. Same rules as the owner's title (400), `""` removes it, 404 for an unknown reel. The
+owner's own title is never touched and always wins.
 
 **`PUT /api/reels-agent/reels/{key}/versions/{version}/cover?s=12.4&x=0.5`**: as the page's. A cover the owner chose for this version
 is never replaced: 200 with `"changed": false` and the owner's cover.
@@ -456,7 +465,7 @@ at most 2 hours after it began; otherwise 404. While the stream is live it is sl
 
 ### Deleting a reel
 
-Refused with 409 `kind: "posting"` while a post of it is running. Its title, cover and file go; its posts, statistics and
+Refused with 409 `kind: "posting"` while a post of it is running. Its titles, cover and file go; its posts, statistics and
 screenshots stay, so the same key uploaded again counts as posted and is never posted twice.
 
 ### For the code that talks to the platforms
