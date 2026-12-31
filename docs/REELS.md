@@ -27,7 +27,8 @@ friends go on rating v2 while v3 is in testing. Title, type and game also come f
 is the upload time of the oldest released one. The one visible trace is the number: a first release can be version 3.
 (Versions uploaded before this stage existed were all marked released, once, when the database was upgraded.)
 
-**Never sent to a reviewer**: owner comments, the pipeline's replies, verdicts, `released_at`. The owner's *rating* of a released
+**Never sent to a reviewer**: owner comments, the pipeline's replies, verdicts. `released_at` reaches them in one place, the
+rows of `GET /api/reels`, and only for the released version the row shows. The owner's *rating* of a released
 version is sent to them once they have rated it, as before, so a score the owner saved during testing shows up there too.
 
 **Ratings are blind.** Until the caller has rated a version, its `revealed` is false and `ratings` and `average` are `null`;
@@ -73,13 +74,15 @@ here and everywhere else.
 {"reels": [{
   "key": "2026-12-20-vod_3", "title": "Clutch", "type": "valorant", "game": "Valorant", "open": true, "created_at": 1798000000.0,
   "version": 2, "duration_s": 30.5, "what_changed": "Shorter intro", "uploaded_at": 1798090000.0,
-  "rated": 3, "total": 5, "average": null, "my_score": null, "status": "new_version"
+  "rated": 3, "total": 5, "average": null, "my_score": null, "status": "new_version",
+  "released_at": 1798095000.0
 }]}
 ```
 
 `status`: `to_do`, `new_version` (the caller rated an older version, not this one), `done`. A reel with `open: false` can be
-watched but not rated by friends, so leave it out of "to do". `what_changed` is `""` for version 1. The admin's rows also
-have `released_at` (`null` = in testing); the admin's home is better served by `GET /api/reels/home`.
+watched but not rated by friends, so leave it out of "to do". `what_changed` is `""` for version 1. `released_at`
+is when the version in the row was shown to the friends; hiding it and showing it again gives a new time. It is never `null`
+for a reviewer; for the admin `null` = in testing. The admin's home is better served by `GET /api/reels/home`.
 
 ### `GET /api/reels/{key}`
 

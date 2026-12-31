@@ -447,7 +447,7 @@ async def list_reels(request, s):
                     "rated": v["rated"], "total": v["total"], "average": v["average"],
                     "my_score": v["mine"]["score"] if v["mine"] else None,
                     "status": "done" if v["mine"] else "new_version" if before else "to_do",
-                    **({"released_at": v["released_at"]} if admin else {})})
+                    "released_at": rows[0]["released_at"]})  # a reviewer's rows are released ones only
     # Again, by the date this person sees: the order must not tell a reviewer about an older upload in testing.
     return _json({"reels": sorted(out, key=lambda r: (r["created_at"], r["key"]))})
 
