@@ -462,9 +462,10 @@ needed any more). 400 `kind: "sha256"`: the file arrived wrong and `received` is
     "snapshots": [{"age_h": 48, "taken_at": 1798691500.0, "values": {"views": 1200, "likes": null}}]}}}]}
 ```
 
-Every post, newest first. `age_h`: 48, 96, 168, 672. A value the platform did not give is `null`, never 0. What is missing is asked
-again every hour, on Instagram for 24 hours and on YouTube for 6 days; `taken_at` is the last time it was asked. An age that passed
-while the hub was off for all that time stays `null`.
+Every post, newest first. `age_h`: 24, 48, 96, 168, 672. A value the platform did not give is `null`, never 0. What is missing is
+asked again every hour, on Instagram for 24 hours and on YouTube for 6 days; `taken_at` is the last time it was asked. An age whose
+time was over before it was ever asked (the hub was off, or the post is older than the 24 h snapshot, added 2027-01-02) stays `null`
+on Instagram. On YouTube, Analytics is asked for it once, since its numbers end on that age's day however late it is asked.
 
 - YouTube `values`: `views`, `engagedViews`, `estimatedMinutesWatched`, `averageViewDuration` (seconds), `averageViewPercentage`,
   `likes`, `dislikes`, `comments`, `shares`, `subscribersGained`, `subscribersLost`, `videosAddedToPlaylists`, counted up to that age's

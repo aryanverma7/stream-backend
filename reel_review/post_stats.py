@@ -1,4 +1,5 @@
-"""Statistics of posted reels: a snapshot 48 h, 96 h, 7 days and 28 days after each post, and the warning before Instagram's login ends.
+"""Statistics of posted reels: a snapshot 24 h, 48 h, 96 h, 7 days and 28 days after each post, and the warning before Instagram's
+login ends.
 
 Pages this was written from (read 2026-12-30):
 - https://developers.google.com/youtube/analytics/reference/reports/query , which reports exist:
@@ -10,7 +11,8 @@ Pages this was written from (read 2026-12-30):
 
 One reel_stats row per post, platform and age. `raw` is {"open": bool, "reports": {name: answer or {"refused": why}}}. A report
 that gave a value for everything, or was refused, is settled; the others are asked again every hour, Instagram for 24 hours and
-YouTube for 6 days. What a platform did not say is null.
+YouTube for 6 days. What a platform did not say is null. An age whose time was over before it was ever asked (the hub was off, or
+the post is older than the age's place in AGES) stays null on Instagram; on YouTube, Analytics is asked for it once.
 
 YouTube is asked in two ways. `videos.list` gives views, likes and comments of this moment, so it counts only within 24 hours of
 the age, once. Analytics answers a video it has no numbers of yet with a row of zeros, not with an error, so its reports count
@@ -32,7 +34,7 @@ from reel_review import post_instagram, post_youtube, posting
 log = get_logger("ReelStats")
 
 ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
-AGES = (48, 96, 168, 672)
+AGES = (24, 48,96, 168, 672)
 ASK_FOR_S, ASK_EVERY_S = {"youtube": 6 * 86400, "instagram": 86400}, 3600
 LIVE_FOR_S = 86400  # later, the numbers of another age would pass for this one's
 LIVE = {"views": "viewCount", "likes": "likeCount", "comments": "commentCount"}
@@ -212,9 +214,9 @@ async def _snapshot(r, age: int, now: float, newest: dict) -> None:
     def missing() -> list[str]:
         return [n for n in names if "refused" not in reports.get(n, {})
                 and any(values[k] is None for k in (TOTALS if n == "totals" else (n,)))]
-    # Too late (the hub was off): on Instagram the numbers of another age would pass for this one's. A YouTube snapshot that
-    # was begun still gets its last try, however late.
-    remote = await _remote_id(r) if now < end or (youtube and r["raw"]) else None
+    # Too late (the hub was off, or the age is new): on Instagram the numbers of another age would pass for this one's. YouTube
+    # still gets one try, however late: its reports end on the age's own day.
+    remote = await _remote_id(r) if now < end or youtube else None
     last, there = now + ASK_EVERY_S >= end, True
     if youtube and remote:
         if values["views"] is None and now < until + LIVE_FOR_S and (live := await _live(remote)):
