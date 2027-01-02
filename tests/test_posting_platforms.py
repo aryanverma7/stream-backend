@@ -844,6 +844,42 @@ async def test_a_post_older_than_an_age_gets_it_from_youtube_only(net):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("false_zero", (False, True))
+@pytest.mark.parametrize("hours", (6 * 24 - 0.5, 240))  # the last hour of the six days, and long after them
+@pytest.mark.parametrize("say", ([(503, {})], [None, *[(429, {})] * 7, None], [None, None, (503, {}), None]))
+@pytest.mark.usefixtures("only_48")
+async def test_a_late_try_without_an_answer_is_made_again(net, say, hours, false_zero):
+    post_id, t = posted(youtube="vid12345678"), at("10:00") + (48 + hours) * HOUR
+    if false_zero:
+        old = dict.fromkeys(post_stats.NAMES["youtube"]) | dict.fromkeys(post_stats.TOTALS, 0)
+        raw = {"open": False, "reports": {"totals": {"rows": [[0]]}}}
+        posting._c().execute("INSERT INTO reel_stats VALUES (?,'youtube',48,?,?,?)",
+                             (post_id, t - 9 * HOUR, json.dumps(old), json.dumps(raw)))
+    net.say = {"/reports": list(say)}  # unanswered: the newest day; every report; only the retention
+    for later in (0, 60):  # every hour, not every tick
+        await post_stats.work(t + later)
+        assert None in shots("youtube")[0]["values"].values()
+    await post_stats.work(t + HOUR)
+    assert set(map(bool, shots("youtube")[0]["values"].values())) == {True}
+    calls = len(net.calls)
+    await post_stats.work(t + 2 * HOUR)
+    assert len(net.calls) == calls  # settled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("say, views", (([(503, {})] * 9999, None), ([*[(503, {})] * 24, None], 7)))
+@pytest.mark.usefixtures("only_48")
+async def test_late_tries_end(net, say, views):
+    posted(youtube="vid12345678")
+    net.say = {"/reports": say}  # nothing ever; only the newest day never, so the last try takes what has views
+    for h in range(240, 300):
+        await post_stats.work(at("10:00") + h * HOUR)
+    assert len([c for c in net.calls if c[1] == "/reports"]) == 24 + 7
+    shot = shots("youtube")[0]
+    assert (shot["taken_at"], shot["values"]["views"]) == (at("10:00") + 263 * HOUR, views)
+
+
+@pytest.mark.asyncio
 @pytest.mark.usefixtures("only_48")
 async def test_a_refused_report_is_skipped_alone_and_a_late_one_asked_again(net):
     posted(youtube="vid12345678")

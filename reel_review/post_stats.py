@@ -12,13 +12,15 @@ Pages this was written from (read 2026-12-30):
 One reel_stats row per post, platform and age. `raw` is {"open": bool, "reports": {name: answer or {"refused": why}}}. A report
 that gave a value for everything, or was refused, is settled; the others are asked again every hour, Instagram for 24 hours and
 YouTube for 6 days. What a platform did not say is null. An age whose time was over before it was ever asked (the hub was off, or
-the post is older than the age's place in AGES) stays null on Instagram; on YouTube, Analytics is asked for it once.
+the post is older than the age's place in AGES) stays null on Instagram; on YouTube, Analytics is asked for it until it answers.
 
 YouTube is asked in two ways. `videos.list` gives views, likes and comments of this moment, so it counts only within 24 hours of
 the age, once. Analytics answers a video it has no numbers of yet with a row of zeros, not with an error, so its reports count
 only once the channel's newest day with views has reached the report's last day. That day is fixed, so asking late is right. Its
-totals then replace the live numbers, but never with null or with 0 views. In the last hour of the 6 days whatever has views is
-taken. `raw` has "v": 2 in YouTube's rows since this rule; an older row with 0 views is asked again.
+totals then replace the live numbers, but never with null or with 0 views. From the last hour of the 6 days on, whatever has
+views is taken and the row is closed, but only by an answer or a refusal: without one (no network, a 5xx, a 429) it is asked again
+every hour, LATE_TRIES times at most, counted in `raw` as "late". `raw` has "v": 2 in YouTube's rows since this rule; an older row
+with 0 views is asked again.
 """
 from __future__ import annotations
 
@@ -34,8 +36,9 @@ from reel_review import post_instagram, post_youtube, posting
 log = get_logger("ReelStats")
 
 ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
-AGES = (24, 48,96, 168, 672)
+AGES = (24, 48, 96, 168, 672)
 ASK_FOR_S, ASK_EVERY_S = {"youtube": 6 * 86400, "instagram": 86400}, 3600
+LATE_TRIES = 24  # YouTube only, from the last hour of its 6 days on, while it does not answer
 LIVE_FOR_S = 86400  # later, the numbers of another age would pass for this one's
 LIVE = {"views": "viewCount", "likes": "likeCount", "comments": "commentCount"}
 PACIFIC = timezone(timedelta(hours=-8))  # an hour off in summer, which only matters around midnight
@@ -86,14 +89,14 @@ async def _live(video: str) -> dict:
     return ((got.get("items") or [{}])[0]).get("statistics") or {}
 
 
-async def _newest_day(now: float) -> str:
-    """The channel's newest day with views in Analytics, "" when it did not say."""
+async def _newest_day(now: float) -> str | None:
+    """The channel's newest day with views in Analytics, "" when there is none, None when it did not say."""
     try:
         _, got = await post_youtube.call("GET", ANALYTICS, params={
             "ids": "channel==MINE", "metrics": "views", "dimensions": "day", "startDate": _day(now - 30 * 86400),
             "endDate": _day(now)})
     except (pc.NoAnswer, pc.Limited, pc.Refused):
-        return ""
+        return None
     return max((r["day"] for r in _rows(got) if r["views"]), default="")
 
 
@@ -215,9 +218,10 @@ async def _snapshot(r, age: int, now: float, newest: dict) -> None:
         return [n for n in names if "refused" not in reports.get(n, {})
                 and any(values[k] is None for k in (TOTALS if n == "totals" else (n,)))]
     # Too late (the hub was off, or the age is new): on Instagram the numbers of another age would pass for this one's. YouTube
-    # still gets one try, however late: its reports end on the age's own day.
+    # is still asked, however late: its reports end on the age's own day.
     remote = await _remote_id(r) if now < end or youtube else None
-    last, there = now + ASK_EVERY_S >= end, True
+    last, there, silent = now + ASK_EVERY_S >= end, True, False  # silent: a question got no answer
+    late = raw_so_far.get("late", 0) + 1 if youtube and last else 0
     if youtube and remote:
         if values["views"] is None and now < until + LIVE_FOR_S and (live := await _live(remote)):
             reports["live"] = live
@@ -225,9 +229,13 @@ async def _snapshot(r, age: int, now: float, newest: dict) -> None:
         if missing():
             if "day" not in newest:
                 newest["day"] = await _newest_day(now)
-            there = newest["day"] >= _day(until)
-    if remote and (there or last):
-        for name, (raw, got) in (await ask(remote, r["posted_at"], until, missing())).items():
+            silent = newest["day"] is None
+            there = not silent and newest["day"] >= _day(until)
+    if remote and (there or last and (not silent or late >= LATE_TRIES)):
+        wanted = missing()
+        answers = await ask(remote, r["posted_at"], until, wanted)
+        silent = len(answers) < len(wanted)
+        for name, (raw, got) in answers.items():
             if youtube and "refused" not in raw:
                 if not there and not _has_views(name, got):
                     continue
@@ -237,10 +245,11 @@ async def _snapshot(r, age: int, now: float, newest: dict) -> None:
                     got = {k: v for k, v in got.items() if values[k] is None}
             reports[name] = raw
             values |= {k: v for k, v in got.items() if v is not None}
+    again = silent and late < LATE_TRIES if late else bool(missing()) and not last
     posting._c().execute("INSERT OR REPLACE INTO reel_stats (post_id, platform, age_h, taken_at, \"values\", raw) VALUES "
                          "(?,?,?,?,?,?)", (r["post_id"], platform, age, now, json.dumps(values),
-                                           json.dumps({"open": bool(missing()) and not last, "reports": reports}
-                                                      | ({"v": 2} if youtube else {}))))
+                                           json.dumps({"open": again, "reports": reports} | ({"v": 2} if youtube else {})
+                                                      | ({"late": late} if late else {}))))
 
 
 async def work(now: float) -> None:
