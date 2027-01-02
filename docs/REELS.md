@@ -463,11 +463,15 @@ needed any more). 400 `kind: "sha256"`: the file arrived wrong and `received` is
 ```
 
 Every post, newest first. `age_h`: 48, 96, 168, 672. A value the platform did not give is `null`, never 0. What is missing is asked
-again every hour for 24 hours; `taken_at` is the last time it was asked. An age that passed while the hub was off stays `null`.
+again every hour, on Instagram for 24 hours and on YouTube for 6 days; `taken_at` is the last time it was asked. An age that passed
+while the hub was off for all that time stays `null`.
 
 - YouTube `values`: `views`, `engagedViews`, `estimatedMinutesWatched`, `averageViewDuration` (seconds), `averageViewPercentage`,
   `likes`, `dislikes`, `comments`, `shares`, `subscribersGained`, `subscribersLost`, `videosAddedToPlaylists`, counted up to that age's
-  day (Pacific time; YouTube is 48 to 72 hours late, so a 48 h snapshot can lack the last day). Lists of rows, or `null`:
+  day (Pacific time). YouTube Analytics is about 3 days late, so at first only `views`, `likes` and `comments` are there: the
+  public counts, read once within 24 hours of the age. Everything else is `null` until Analytics has the channel's numbers of that
+  day; its totals then replace the three, unless it says `null` or 0 views. If it is still behind after 6 days, what has views is
+  taken as it is. Lists of rows, or `null`:
   `retention` (`elapsedVideoTimeRatio`, `audienceWatchRatio`, `relativeRetentionPerformance` and, if YouTube allows, `startedWatching`,
   `stoppedWatching`, `totalSegmentImpressions`), `traffic_sources` (`insightTrafficSourceType`), `countries` (`country`), `devices`
   (`deviceType`), `subscribed_status` (`subscribedStatus`), each with `views`, `engagedViews`, `estimatedMinutesWatched`, and

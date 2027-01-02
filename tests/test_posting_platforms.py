@@ -34,6 +34,9 @@ class Net:
         self.uploads, self.status = [], {"uploadStatus": "processed", "privacyStatus": "public"}
         self.processed = "succeeded"
         self.containers, self.published, self.reports, self.bad_cover = {}, [], [], False
+        # videos.list's statistics (None: no such video), the channel's newest day in Analytics, the questions for that day,
+        # and whether Analytics has no numbers of the video yet
+        self.stats, self.newest, self.days, self.zero = None, "2027-12-31", [], False
 
     async def __call__(self, request):
         body, path = await request.read(), request.path
@@ -73,6 +76,8 @@ class Net:
             return 200, {"_headers": {"Location": f"{self.base}/session?upload_id=upload-session"}}
         if path == "/session":
             return self.session(request, body)
+        if path == "/yt/videos" and query["part"] == "statistics":
+            return 200, {"items": [{"statistics": self.stats}] if self.stats else []}
         if path == "/yt/videos":
             self.processing -= 1
             state = "processing" if self.processing >= 0 else self.processed
@@ -100,8 +105,14 @@ class Net:
         return 308, {"_headers": {"Range": f"bytes=0-{len(self.got) - 1}"} if self.got else {}}
 
     def report(self, query):
+        if query.get("dimensions") == "day":
+            self.days.append(dict(query))
+            return 200, {"columnHeaders": [{"name": "day"}, {"name": "views"}],
+                         "rows": [["2026-12-01", 5], [self.newest, 3], ["2028-01-01", 0]]}
         self.reports.append(dict(query))
         names = [*filter(None, query.get("dimensions", "").split(",")), *query["metrics"].split(",")]
+        if self.zero:
+            return 200, {"columnHeaders": [{"name": n} for n in names], "rows": [] if "dimensions" in query else [[0] * len(names)]}
         return 200, {"columnHeaders": [{"name": n} for n in names], "rows": [[7] * len(names)]}
 
     def instagram(self, request, path, body):
@@ -820,8 +831,9 @@ async def test_a_refused_report_is_skipped_alone_and_a_late_one_asked_again(net)
     posted(youtube="vid12345678")
     refuse = (400, {"error": {"message": "The query is not supported.", "errors": [{"reason": "badRequest"}]}})
     empty = (200, {"columnHeaders": [{"name": "views"}]})
-    # totals, retention (twice: with all and with fewer metrics), traffic sources, countries, then as usual.
-    net.say = {"/reports": [empty, refuse, refuse, (429, {}), refuse, None]}
+    # The newest day (as usual), totals, retention (twice: with all and with fewer metrics), traffic sources, countries, then
+    # as usual.
+    net.say = {"/reports": [None, empty, refuse, refuse, (429, {}), refuse, None]}
     t = at("10:00") + 48 * HOUR
     await post_stats.work(t)
     v = shots("youtube")[0]["values"]
@@ -837,16 +849,97 @@ async def test_a_refused_report_is_skipped_alone_and_a_late_one_asked_again(net)
 
 
 @pytest.mark.asyncio
-async def test_asking_ends_after_a_day_and_a_missed_age_is_null(net):
-    posted(youtube="vid12345678")
-    net.say = {"/reports": [(200, {})] * 9999}
-    for h in range(48, 80):
+async def test_asking_ends_and_a_missed_age_is_null(net, monkeypatch):
+    posted(youtube="vid12345678", instagram="m1")
+    monkeypatch.setattr(post_stats, "AGES", (48,))
+    net.say = {"/reports": [(200, {})] * 9999, "/insights": [(200, {})] * 9999}
+    for h in range(48, 48 + 150):
         await post_stats.work(at("10:00") + h * HOUR)
-    assert 9999 - len(net.say["/reports"]) == 24 * 7
-    assert set(shots("youtube")[0]["values"].values()) == {None}
+    assert 9999 - len(net.say["/insights"]) == 24 * 3  # Instagram for a day
+    assert 9999 - len(net.say["/reports"]) == 6 * 24 + 7  # YouTube's newest day for six, the reports once at the end
+    assert len([c for c in net.calls if c[1] == "/yt/videos"]) == 24
+    assert set(shots("youtube")[0]["values"].values()) == set(shots("instagram")[0]["values"].values()) == {None}
     net.say = {}
-    await post_stats.work(at("10:00") + (96 + 25) * HOUR)  # the hub was off on that day
+    monkeypatch.setattr(post_stats, "AGES", (96,))
+    await post_stats.work(at("10:00") + (96 + 6 * 24 + 1) * HOUR)  # the hub was off all that time
     assert net.reports == [] and set(shots("youtube")[1]["values"].values()) == {None}
+
+
+LIVE = {"viewCount": "1213", "likeCount": "40", "commentCount": "0"}
+
+
+@pytest.mark.asyncio
+async def test_youtube_is_live_first_and_analytics_once_its_days_are_there(net):
+    posted(youtube="vid12345678")
+    net.stats, net.newest, net.zero = LIVE, "2026-12-30", True
+    t = at("10:00")
+    await post_stats.work(t + 48 * HOUR)
+    v = shots("youtube")[0]["values"]
+    assert (v["views"], v["likes"], v["comments"]) == (1213, 40, 0)
+    assert {x for k, x in v.items() if k not in ("views", "likes", "comments")} == {None} and net.reports == []
+    net.stats = {"viewCount": "9999"}  # this age has its numbers already
+    await post_stats.work(t + 49 * HOUR)
+    assert shots("youtube")[0]["values"] == v and len(net.days) == 2
+    await post_stats.work(t + 96 * HOUR)  # two ages in one pass: one question for the newest day
+    assert [s["values"]["views"] for s in shots("youtube")] == [1213, 9999] and len(net.days) == 3 and net.reports == []
+    net.newest, net.zero = "2026-12-31", False  # the last day of the first age, not of the second
+    await post_stats.work(t + 97 * HOUR)
+    first, second = (s["values"] for s in shots("youtube"))
+    assert (first["views"], first["likes"], first["shares"], second["views"], second["shares"]) == (7, 7, 7, 9999, None)
+    assert first["countries"] and {q["endDate"] for q in net.reports} == {"2026-12-31"}
+
+
+@pytest.mark.asyncio
+async def test_analytics_without_views_never_replaces_a_live_number(net):
+    posted(youtube="vid12345678")
+    net.stats, net.zero = LIVE, True
+    t = at("10:00") + 48 * HOUR
+    await post_stats.work(t)
+    v = shots("youtube")[0]["values"]
+    assert (v["views"], v["likes"], v["shares"]) == (1213, 40, None)
+    net.say = {"/reports": [None, (200, {"columnHeaders": [{"name": "views"}, {"name": "likes"}, {"name": "shares"}],
+                                         "rows": [[1200, None, 2]]}), None]}
+    await post_stats.work(t + HOUR)
+    v = shots("youtube")[0]["values"]
+    assert (v["views"], v["likes"], v["shares"]) == (1200, 40, 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("zero", (True, False))
+async def test_after_six_days_only_what_has_views_is_taken(net, zero):
+    posted(youtube="vid12345678")
+    net.newest, net.zero = "2026-12-30", zero
+    t = at("10:00") + 48 * HOUR
+    await post_stats.work(t + 25 * HOUR)  # too late for the live numbers
+    assert not [c for c in net.calls if c[1] == "/yt/videos"] and net.reports == []
+    await post_stats.work(t + 6 * 24 * HOUR + 60)  # the hub was off in the last hour
+    v = shots("youtube")[0]["values"]
+    assert (v["views"], v["shares"], bool(v["countries"])) == ((None, None, False) if zero else (7, 7, True))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hours, is_open, views", ((3, True, 1213), (30, False, 7), (900, False, 7)))
+async def test_a_false_zero_of_before_heals(net, monkeypatch, hours, is_open, views):
+    monkeypatch.setattr(post_stats, "AGES", (48,))
+    post_id = posted(youtube="vid12345678")
+    t = at("10:00") + 48 * HOUR
+    old = dict.fromkeys(post_stats.NAMES["youtube"]) | dict.fromkeys(post_stats.TOTALS, 0)
+    raw = {"open": is_open, "reports": {"totals": {"rows": [[0]]}, "countries": {"rows": []}}}
+    posting._c().execute("INSERT INTO reel_stats VALUES (?,'youtube',48,?,?,?)", (post_id, t, json.dumps(old), json.dumps(raw)))
+    net.stats, net.newest = LIVE, "2026-12-30" if is_open else "2027-01-02"
+    await post_stats.work(t + hours * HOUR)
+    v = shots("youtube")[0]["values"]
+    assert v["views"] == views and v["shares"] == (None if is_open else 7)
+
+
+@pytest.mark.asyncio
+async def test_a_real_zero_is_settled(net, monkeypatch):
+    monkeypatch.setattr(post_stats, "AGES", (48,))
+    posted(youtube="vid12345678")
+    net.zero, t = True, at("10:00") + 48 * HOUR
+    for h in (30, 6 * 24 - 0.5, 200, 300):
+        await post_stats.work(t + h * HOUR)
+    assert shots("youtube")[0]["values"]["views"] == 0 and len(net.days) == 2
 
 
 @pytest.mark.asyncio
