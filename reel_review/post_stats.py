@@ -1,15 +1,26 @@
-"""Statistics of posted reels: a snapshot 48 h, 96 h, 7 days and 28 days after each post, and the warning before Instagram's login ends.
+"""Statistics of posted reels: a snapshot 24 h, 48 h, 96 h, 7 days and 28 days after each post, and the warning before Instagram's
+login ends.
 
 Pages this was written from (read 2026-12-30):
 - https://developers.google.com/youtube/analytics/reference/reports/query , which reports exist:
   https://developers.google.com/youtube/analytics/channel_reports , 48 to 72 hours late, days in Pacific time:
   https://developers.google.com/youtube/analytics/data_model
+- the live counts: https://developers.google.com/youtube/v3/docs/videos#statistics
 - https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights : up to 48 hours late, no
   retention curve; it says `follows` is not for reels, and `reposts` not for every kind of login, so each is asked alone
 
 One reel_stats row per post, platform and age. `raw` is {"open": bool, "reports": {name: answer or {"refused": why}}}. A report
-that gave a value for everything, or was refused, is settled; the others are asked again every hour for 24 hours. What a
-platform did not say is null.
+that gave a value for everything, or was refused, is settled; the others are asked again every hour, Instagram for 24 hours and
+YouTube for 6 days. What a platform did not say is null. An age whose time was over before it was ever asked (the hub was off, or
+the post is older than the age's place in AGES) stays null on Instagram; on YouTube, Analytics is asked for it until it answers.
+
+YouTube is asked in two ways. `videos.list` gives views, likes and comments of this moment, so it counts only within 24 hours of
+the age, once. Analytics answers a video it has no numbers of yet with a row of zeros, not with an error, so its reports count
+only once the channel's newest day with views has reached the report's last day. That day is fixed, so asking late is right. Its
+totals then replace the live numbers, but never with null or with 0 views. From the last hour of the 6 days on, whatever has
+views is taken and the row is closed, but only by an answer or a refusal: without one (no network, a 5xx, a 429) it is asked again
+every hour, LATE_TRIES times at most, counted in `raw` as "late". `raw` has "v": 2 in YouTube's rows since this rule; an older row
+with 0 views is asked again.
 """
 from __future__ import annotations
 
@@ -25,8 +36,11 @@ from reel_review import post_instagram, post_youtube, posting
 log = get_logger("ReelStats")
 
 ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
-AGES = (48, 96, 168, 672)
-ASK_FOR_S, ASK_EVERY_S = 24 * 3600, 3600
+AGES = (24, 48, 96, 168, 672)
+ASK_FOR_S, ASK_EVERY_S = {"youtube": 6 * 86400, "instagram": 86400}, 3600
+LATE_TRIES = 24  # YouTube only, from the last hour of its 6 days on, while it does not answer
+LIVE_FOR_S = 86400  # later, the numbers of another age would pass for this one's
+LIVE = {"views": "viewCount", "likes": "likeCount", "comments": "commentCount"}
 PACIFIC = timezone(timedelta(hours=-8))  # an hour off in summer, which only matters around midnight
 
 TOTALS = ("views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration", "averageViewPercentage", "likes", "dislikes",
@@ -62,9 +76,38 @@ def _rows(got: dict) -> list[dict]:
     return [dict(zip(names, row)) for row in got.get("rows") or []]
 
 
+def _day(t: float) -> str:
+    return f"{datetime.fromtimestamp(t, PACIFIC):%Y-%m-%d}"
+
+
+async def _live(video: str) -> dict:
+    """The counts of this moment; {} without an answer. A refusal (a used-up quota) is asked again too."""
+    try:
+        _, got = await post_youtube.call("GET", f"{post_youtube.API}/videos", params={"part": "statistics", "id": video})
+    except (pc.NoAnswer, pc.Limited, pc.Refused):
+        return {}
+    return ((got.get("items") or [{}])[0]).get("statistics") or {}
+
+
+async def _newest_day(now: float) -> str | None:
+    """The channel's newest day with views in Analytics, "" when there is none, None when it did not say."""
+    try:
+        _, got = await post_youtube.call("GET", ANALYTICS, params={
+            "ids": "channel==MINE", "metrics": "views", "dimensions": "day", "startDate": _day(now - 30 * 86400),
+            "endDate": _day(now)})
+    except (pc.NoAnswer, pc.Limited, pc.Refused):
+        return None
+    return max((r["day"] for r in _rows(got) if r["views"]), default="")
+
+
+def _has_views(name: str, got: dict) -> bool:
+    if name == "totals":
+        return bool(got["views"])
+    return any(row.get("views", 1) for row in got[name] or [])
+
+
 async def _youtube(video: str, posted_at: float, until: float, todo) -> dict:
-    out, days = {}, {"startDate": f"{datetime.fromtimestamp(posted_at, PACIFIC) - timedelta(days=1):%Y-%m-%d}",
-                     "endDate": f"{datetime.fromtimestamp(until, PACIFIC):%Y-%m-%d}"}
+    out, days = {}, {"startDate": _day(posted_at - 86400), "endDate": _day(until)}
 
     async def report(metrics: str, dimensions: str = "") -> dict:
         extra = {"dimensions": dimensions} if dimensions else {}
@@ -135,7 +178,8 @@ def _due(now: float) -> list:
         out += [(r, age) for r in posting._c().execute(
             "SELECT x.post_id, x.platform, x.remote_id, x.url, x.posted_at, s.\"values\" AS so_far, s.raw FROM "
             "reel_post_platforms x LEFT JOIN reel_stats s ON s.post_id=x.post_id AND s.platform=x.platform AND s.age_h=:age "
-            "WHERE x.state='done' AND x.posted_at+:s<=:now AND (s.raw IS NULL OR (json_extract(s.raw,'$.open') AND "
+            "WHERE x.state='done' AND x.posted_at+:s<=:now AND (s.raw IS NULL OR ((json_extract(s.raw,'$.open') OR "
+            "(x.platform='youtube' AND json_extract(s.\"values\",'$.views')=0 AND json_extract(s.raw,'$.v') IS NULL)) AND "
             "s.taken_at+:every<=:now)) ORDER BY x.post_id", {"age": age, "s": age * 3600, "now": now, "every": ASK_EVERY_S})]
     return out
 
@@ -158,35 +202,65 @@ async def _remote_id(r) -> str | None:
     return remote
 
 
-async def _snapshot(r, age: int, now: float) -> None:
+async def _snapshot(r, age: int, now: float, newest: dict) -> None:
+    """`newest` keeps the answer of _newest_day for the whole pass."""
     platform, until = r["platform"], r["posted_at"] + age * 3600
+    youtube, end = platform == "youtube", until + ASK_FOR_S[platform]
     values = dict.fromkeys(NAMES[platform]) | json.loads(r["so_far"] or "{}")
-    reports = json.loads(r["raw"] or '{"reports": {}}')["reports"]
+    raw_so_far = json.loads(r["raw"] or '{"reports": {}}')
+    reports = raw_so_far["reports"]
     ask, names = _ASK[platform]
+    if youtube and "v" not in raw_so_far and values["views"] == 0:  # the false 0 of before
+        values = dict.fromkeys(values)
+        reports = {n: x for n, x in reports.items() if "refused" in x}
 
     def missing() -> list[str]:
         return [n for n in names if "refused" not in reports.get(n, {})
                 and any(values[k] is None for k in (TOTALS if n == "totals" else (n,)))]
-    # Too late (the hub was off): the numbers of another age would pass for this one's.
-    remote = await _remote_id(r) if now < until + ASK_FOR_S else None
-    if remote:
-        for name, (raw, got) in (await ask(remote, r["posted_at"], until, missing())).items():
+    # Too late (the hub was off, or the age is new): on Instagram the numbers of another age would pass for this one's. YouTube
+    # is still asked, however late: its reports end on the age's own day.
+    remote = await _remote_id(r) if now < end or youtube else None
+    last, there, silent = now + ASK_EVERY_S >= end, True, False  # silent: a question got no answer
+    late = raw_so_far.get("late", 0) + 1 if youtube and last else 0
+    if youtube and remote:
+        if values["views"] is None and now < until + LIVE_FOR_S and (live := await _live(remote)):
+            reports["live"] = live
+            values |= {k: int(live[theirs]) for k, theirs in LIVE.items() if theirs in live}
+        if missing():
+            if "day" not in newest:
+                newest["day"] = await _newest_day(now)
+            silent = newest["day"] is None
+            there = not silent and newest["day"] >= _day(until)
+    if remote and (there or last and (not silent or late >= LATE_TRIES)):
+        wanted = missing()
+        answers = await ask(remote, r["posted_at"], until, wanted)
+        silent = len(answers) < len(wanted)
+        for name, (raw, got) in answers.items():
+            if youtube and "refused" not in raw:
+                if not there and not _has_views(name, got):
+                    continue
+                if name == "totals" and not got["views"]:
+                    if values["views"]:
+                        continue
+                    got = {k: v for k, v in got.items() if values[k] is None}
             reports[name] = raw
             values |= {k: v for k, v in got.items() if v is not None}
-    is_open = bool(missing()) and now + ASK_EVERY_S < until + ASK_FOR_S
+    again = silent and late < LATE_TRIES if late else bool(missing()) and not last
     posting._c().execute("INSERT OR REPLACE INTO reel_stats (post_id, platform, age_h, taken_at, \"values\", raw) VALUES "
                          "(?,?,?,?,?,?)", (r["post_id"], platform, age, now, json.dumps(values),
-                                           json.dumps({"open": is_open, "reports": reports})))
+                                           json.dumps({"open": again, "reports": reports} | ({"v": 2} if youtube else {})
+                                                      | ({"late": late} if late else {}))))
 
 
 async def work(now: float) -> None:
     post_instagram.warn_of_the_end(now)
+    newest: dict[str, str] = {}
     for r, age in _due(now):
         platform = r["platform"]
         if 0 <= now - _failed.get(platform, float("-inf")) < ASK_EVERY_S:
             continue
         try:
-            await _snapshot(r, age, now)
+            await _snapshot(r, age, now, newest)
         except pc.LoginLost:  # nothing is written, so it is asked once the login works
             _failed[platform] = now
             pc.tell_login_lost(platform, now)
