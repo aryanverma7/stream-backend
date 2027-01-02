@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS reel_stats (
     post_id INTEGER NOT NULL REFERENCES reel_posts(id), platform TEXT NOT NULL, age_h INTEGER NOT NULL,
     taken_at REAL NOT NULL, "values" TEXT NOT NULL, raw TEXT NOT NULL, PRIMARY KEY (post_id, platform, age_h)
 );
+CREATE TABLE IF NOT EXISTS reel_nightly (
+    day TEXT NOT NULL, post_id INTEGER NOT NULL REFERENCES reel_posts(id), platform TEXT NOT NULL,
+    taken_at REAL NOT NULL, "values" TEXT NOT NULL, PRIMARY KEY (day, post_id, platform)
+);
 CREATE TABLE IF NOT EXISTS reel_screenshots (
     post_id INTEGER NOT NULL REFERENCES reel_posts(id), id TEXT NOT NULL, platform TEXT NOT NULL, type TEXT NOT NULL,
     added_at REAL NOT NULL, "read" TEXT, read_at REAL, PRIMARY KEY (post_id, id)
@@ -336,6 +340,9 @@ def _post_view(p, snapshots: bool) -> dict:
             view["snapshots"] = [
                 {"age_h": r["age_h"], "taken_at": r["taken_at"], "values": json.loads(r["values"])} for r in _c().execute(
                     "SELECT * FROM reel_stats WHERE post_id=? AND platform=? ORDER BY age_h", (p["id"], x["platform"]))]
+            view["nightly"] = [
+                {"day": r["day"], "taken_at": r["taken_at"], "values": json.loads(r["values"])} for r in _c().execute(
+                    "SELECT * FROM reel_nightly WHERE post_id=? AND platform=? ORDER BY day", (p["id"], x["platform"]))]
     return {"id": p["id"], "key": p["reel_key"], "name": p["name"], "game": p["game"], "slot_at": p["slot_at"],
             "platforms": out, "screenshots": screenshots(p["id"])}
 

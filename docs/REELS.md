@@ -459,7 +459,8 @@ needed any more). 400 `kind: "sha256"`: the file arrived wrong and `received` is
 ```json
 {"posts": [{"id": 4, "key": "2026-12-19-vod_1", "name": "Ace", "game": "Valorant", "slot_at": 1798518600.0,
   "platforms": {"youtube": {"state": "done", "...": "as in posts above",
-    "snapshots": [{"age_h": 48, "taken_at": 1798691500.0, "values": {"views": 1200, "likes": null}}]}}}]}
+    "snapshots": [{"age_h": 48, "taken_at": 1798691500.0, "values": {"views": 1200, "likes": null}}],
+    "nightly": [{"day": "2026-12-29", "taken_at": 1798565400.0, "values": {"views": 310, "likes": 12, "comments": 0}}]}}}]}
 ```
 
 Every post, newest first. `age_h`: 24, 48, 96, 168, 672. A value the platform did not give is `null`, never 0. What is missing is
@@ -481,6 +482,13 @@ age's day however late it is asked.
 - Instagram `values`: `views`, `reach`, `likes`, `comments`, `shares`, `saved`, `total_interactions`, `ig_reels_avg_watch_time`,
   `ig_reels_video_view_total_time`, `reels_skip_rate`, `reposts`, `follows`. Its page says the last one is not given for reels,
   so expect `null`. There is no retention curve.
+
+`nightly` (since 2027-01-02, oldest first) is for slow growers: the numbers of every `done` post of any age, once per night from
+23:00 India time. `day` is that evening's date, also when the hub was off at 23:00 and asked later, until 05:00. Until then what got
+no answer is asked again every hour; a night without any answer has no entry, so days can be missing, and nothing is ever filled in
+as 0. A post made after midnight begins with the next evening. YouTube `values`: the public `views`, `likes`, `comments` of that
+moment. Instagram `values`: the names above. `null`: the platform refused it or does not show it; a name that is not there got no
+answer that night. `taken_at` is when the last of the values came. The table is `reel_nightly`; it does not touch the `snapshots`.
 
 **`GET /api/reels-agent/posts/{id}/screenshots/{screenshot}`**: the picture. **`PUT .../{screenshot}/values`** with
 `{"values": {"skip_rate": 41.5}}` (any object) stores what was read from it as `read_from_screenshot`, replacing what was there.

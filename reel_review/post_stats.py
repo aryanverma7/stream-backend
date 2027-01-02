@@ -1,5 +1,5 @@
-"""Statistics of posted reels: a snapshot 24 h, 48 h, 96 h, 7 days and 28 days after each post, and the warning before Instagram's
-login ends.
+"""Statistics of posted reels: a snapshot 24 h, 48 h, 96 h, 7 days and 28 days after each post, the numbers of every post each
+night, and the warning before Instagram's login ends.
 
 Pages this was written from (read 2026-12-30):
 - https://developers.google.com/youtube/analytics/reference/reports/query , which reports exist:
@@ -21,6 +21,10 @@ totals then replace the live numbers, but never with null or with 0 views. From 
 views is taken and the row is closed, but only by an answer or a refusal: without one (no network, a 5xx, a 429) it is asked again
 every hour, LATE_TRIES times at most, counted in `raw` as "late". `raw` has "v": 2 in YouTube's rows since this rule; an older row
 with 0 views is asked again.
+
+Every night from 23:00 (India) each `done` post of any age gets one reel_nightly row: YouTube's public counts, Instagram's
+insights. Until 05:00 what is not there yet is asked again every hour, still for the evening's day; after that it stays missing.
+In `values` null is what the platform refused or does not show; a name that is not there got no answer.
 """
 from __future__ import annotations
 
@@ -41,6 +45,9 @@ ASK_FOR_S, ASK_EVERY_S = {"youtube": 6 * 86400, "instagram": 86400}, 3600
 LATE_TRIES = 24  # YouTube only, from the last hour of its 6 days on, while it does not answer
 LIVE_FOR_S = 86400  # later, the numbers of another age would pass for this one's
 LIVE = {"views": "viewCount", "likes": "likeCount", "comments": "commentCount"}
+NIGHT_FROM, NIGHT_TO = 23, 5  # hours
+BATCH = 50  # the most ids videos.list takes
+SILENT_MOST = 3  # posts in a row without any answer: the platform is down, so the rest waits for the next hour
 PACIFIC = timezone(timedelta(hours=-8))  # an hour off in summer, which only matters around midnight
 
 TOTALS = ("views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration", "averageViewPercentage", "likes", "dislikes",
@@ -63,6 +70,7 @@ NAMES = {"youtube": (*TOTALS, *REPORTS), "instagram": (*INSIGHTS, *ALONE)}
 
 _task: asyncio.Task | None = None
 _failed: dict[str, float] = {}  # platform: when it last could not be asked at all
+_nightly_asked: dict[str, float] = {}  # platform: when the nightly numbers were last asked for
 
 
 # --- asking: each answers {report: (raw, values)}; a report without an answer is left out ------
@@ -80,13 +88,19 @@ def _day(t: float) -> str:
     return f"{datetime.fromtimestamp(t, PACIFIC):%Y-%m-%d}"
 
 
-async def _live(video: str) -> dict:
-    """The counts of this moment; {} without an answer. A refusal (a used-up quota) is asked again too."""
+async def _live(videos: list[str]) -> dict[str, dict]:
+    """The counts of this moment by video, at most BATCH; without those that got no answer. A refusal (a used-up quota) is asked
+    again too."""
     try:
-        _, got = await post_youtube.call("GET", f"{post_youtube.API}/videos", params={"part": "statistics", "id": video})
+        _, got = await post_youtube.call("GET", f"{post_youtube.API}/videos",
+                                         params={"part": "statistics", "id": ",".join(videos)})
     except (pc.NoAnswer, pc.Limited, pc.Refused):
         return {}
-    return ((got.get("items") or [{}])[0]).get("statistics") or {}
+    return {v["id"]: v["statistics"] for v in got.get("items") or [] if v.get("statistics")}
+
+
+def _counts(live: dict) -> dict:
+    return {k: int(live[theirs]) for k, theirs in LIVE.items() if theirs in live}
 
 
 async def _newest_day(now: float) -> str | None:
@@ -223,9 +237,9 @@ async def _snapshot(r, age: int, now: float, newest: dict) -> None:
     last, there, silent = now + ASK_EVERY_S >= end, True, False  # silent: a question got no answer
     late = raw_so_far.get("late", 0) + 1 if youtube and last else 0
     if youtube and remote:
-        if values["views"] is None and now < until + LIVE_FOR_S and (live := await _live(remote)):
+        if values["views"] is None and now < until + LIVE_FOR_S and (live := (await _live([remote])).get(remote)):
             reports["live"] = live
-            values |= {k: int(live[theirs]) for k, theirs in LIVE.items() if theirs in live}
+            values |= _counts(live)
         if missing():
             if "day" not in newest:
                 newest["day"] = await _newest_day(now)
@@ -252,6 +266,73 @@ async def _snapshot(r, age: int, now: float, newest: dict) -> None:
                                                       | ({"late": late} if late else {}))))
 
 
+# --- every night -------------------------------------------------------------------------------
+
+def _evening(now: float) -> datetime | None:
+    """The midnight that began the day whose night it is; None outside 23:00 to 05:00."""
+    t = datetime.fromtimestamp(now, posting.IST)
+    if NIGHT_TO <= t.hour < NIGHT_FROM:
+        return None
+    return (t - timedelta(hours=NIGHT_TO)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _keep(day: str, r, values: dict, now: float) -> None:
+    posting._c().execute("INSERT OR REPLACE INTO reel_nightly (day, post_id, platform, taken_at, \"values\") VALUES (?,?,?,?,?)",
+                         (day, r["post_id"], r["platform"], now, json.dumps(values)))
+
+
+async def _youtube_night(day: str, rows: list, now: float) -> None:
+    todo = [(r, remote) for r in rows if r["so_far"] is None and (remote := await _remote_id(r))]
+    for i in range(0, len(todo), BATCH):
+        part = todo[i:i + BATCH]
+        live = await _live([remote for _, remote in part])
+        for r, remote in part:
+            got = _counts(live.get(remote, {}))
+            if "views" in got:
+                _keep(day, r, dict.fromkeys(LIVE) | got, now)
+
+
+async def _instagram_night(day: str, rows: list, now: float) -> None:
+    names, silent = NAMES["instagram"], 0
+    for r in rows:
+        so_far = json.loads(r["so_far"] or "{}")
+        todo = [n for n in names if n not in so_far]
+        if not todo or not (remote := await _remote_id(r)):
+            continue
+        answers = await _instagram(remote, r["posted_at"], now, todo)
+        silent = 0 if answers else silent + 1
+        if silent == SILENT_MOST:
+            return
+        values = so_far | {k: v for raw, got in answers.values() for k, v in got.items() if v is not None or "refused" in raw}
+        # Only refusals, while the rest gave no answer, are no numbers of this night.
+        if values != so_far and (len(values) == len(names) or any(v is not None for v in values.values())):
+            _keep(day, r, values, now)
+
+
+_NIGHT = {"youtube": _youtube_night, "instagram": _instagram_night}
+
+
+async def _nightly(now: float) -> None:
+    if (evening := _evening(now)) is None:
+        return
+    day = f"{evening:%Y-%m-%d}"
+    for platform, ask in _NIGHT.items():
+        if 0 <= now - _nightly_asked.get(platform, float("-inf")) < ASK_EVERY_S:
+            continue
+        _nightly_asked[platform] = now
+        rows = posting._c().execute(  # what was posted after midnight belongs to the next day
+            "SELECT x.post_id, x.platform, x.remote_id, x.url, x.posted_at, n.\"values\" AS so_far FROM reel_post_platforms x "
+            "LEFT JOIN reel_nightly n ON n.day=? AND n.post_id=x.post_id AND n.platform=x.platform "
+            "WHERE x.state='done' AND x.platform=? AND x.posted_at<? ORDER BY x.post_id DESC",
+            (day, platform, (evening + timedelta(days=1)).timestamp())).fetchall()
+        try:
+            await ask(day, rows, now)
+        except pc.LoginLost:
+            pc.tell_login_lost(platform, now)
+        except Exception as e:  # the type only, as below
+            log.warning("No nightly statistics on %s (%s)", platform, type(e).__name__)
+
+
 async def work(now: float) -> None:
     post_instagram.warn_of_the_end(now)
     newest: dict[str, str] = {}
@@ -267,6 +348,7 @@ async def work(now: float) -> None:
         except Exception as e:  # the type only: a message can hold an address with a token in it
             _failed[platform] = now
             log.warning("No statistics of post %s on %s (%s)", r["post_id"], platform, type(e).__name__)
+    await _nightly(now)
 
 
 async def _guarded(now: float) -> None:
