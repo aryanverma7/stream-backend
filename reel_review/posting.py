@@ -336,6 +336,8 @@ def _post_view(p, snapshots: bool) -> dict:
             view["snapshots"] = [
                 {"age_h": r["age_h"], "taken_at": r["taken_at"], "values": json.loads(r["values"])} for r in _c().execute(
                     "SELECT * FROM reel_stats WHERE post_id=? AND platform=? ORDER BY age_h", (p["id"], x["platform"]))]
+            from reel_review import nightly  # temporary; here, since it imports this module
+            view["nightly"] = nightly.view(p["id"], x["platform"])
     return {"id": p["id"], "key": p["reel_key"], "name": p["name"], "game": p["game"], "slot_at": p["slot_at"],
             "platforms": out, "screenshots": screenshots(p["id"])}
 

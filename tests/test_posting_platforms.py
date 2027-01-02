@@ -17,7 +17,7 @@ from PIL import Image
 from core import auth, db, oauth_state, scheduler, server
 from core.config import config
 from editor import notify_outbox
-from reel_review import post_common, post_instagram, post_stats, post_youtube, posting
+from reel_review import nightly, post_common, post_instagram, post_stats, post_youtube, posting
 from tests.test_posting import AGENT, KEY, SECRET, SHA, VIDEO, H, at, jpeg, ready
 
 SECRETS = ("yt-refresh", "yt-access", "ig-token", "app-secret", "google-secret", "upload-session")
@@ -37,6 +37,7 @@ class Net:
         # videos.list's statistics (None: no such video), the channel's newest day in Analytics, the questions for that day,
         # and whether Analytics has no numbers of the video yet
         self.stats, self.newest, self.days, self.zero = None, "2027-12-31", [], False
+        self.asked, self.gone = [], set()  # the ids of each videos.list question, and those it does not know
 
     async def __call__(self, request):
         body, path = await request.read(), request.path
@@ -77,7 +78,8 @@ class Net:
         if path == "/session":
             return self.session(request, body)
         if path == "/yt/videos" and query["part"] == "statistics":
-            return 200, {"items": [{"statistics": self.stats}] if self.stats else []}
+            self.asked.append(ids := query["id"].split(","))
+            return 200, {"items": [{"id": i, "statistics": self.stats} for i in ids if self.stats and i not in self.gone]}
         if path == "/yt/videos":
             self.processing -= 1
             state = "processing" if self.processing >= 0 else self.processed
@@ -164,6 +166,7 @@ async def net(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(post_common, "_checking", {"youtube": asyncio.Lock(), "instagram": asyncio.Lock()})
     post_youtube.forget_token()
     post_stats._failed.clear()
+    monkeypatch.setattr(nightly, "_ASK", {})  # temporary; its own tests are in test_nightly.py
     n = Net()
     app = web.Application()
     app.router.add_route("*", "/{path:.*}", n)

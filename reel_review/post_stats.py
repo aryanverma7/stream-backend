@@ -80,13 +80,19 @@ def _day(t: float) -> str:
     return f"{datetime.fromtimestamp(t, PACIFIC):%Y-%m-%d}"
 
 
-async def _live(video: str) -> dict:
-    """The counts of this moment; {} without an answer. A refusal (a used-up quota) is asked again too."""
+async def _live(videos: list[str]) -> dict[str, dict]:
+    """The counts of this moment by video, at most 50; without those that got no answer. A refusal (a used-up quota) is asked
+    again too."""
     try:
-        _, got = await post_youtube.call("GET", f"{post_youtube.API}/videos", params={"part": "statistics", "id": video})
+        _, got = await post_youtube.call("GET", f"{post_youtube.API}/videos",
+                                         params={"part": "statistics", "id": ",".join(videos)})
     except (pc.NoAnswer, pc.Limited, pc.Refused):
         return {}
-    return ((got.get("items") or [{}])[0]).get("statistics") or {}
+    return {v["id"]: v["statistics"] for v in got.get("items") or [] if v.get("statistics")}
+
+
+def _counts(live: dict) -> dict:
+    return {k: int(live[theirs]) for k, theirs in LIVE.items() if theirs in live}
 
 
 async def _newest_day(now: float) -> str | None:
@@ -223,9 +229,9 @@ async def _snapshot(r, age: int, now: float, newest: dict) -> None:
     last, there, silent = now + ASK_EVERY_S >= end, True, False  # silent: a question got no answer
     late = raw_so_far.get("late", 0) + 1 if youtube and last else 0
     if youtube and remote:
-        if values["views"] is None and now < until + LIVE_FOR_S and (live := await _live(remote)):
+        if values["views"] is None and now < until + LIVE_FOR_S and (live := (await _live([remote])).get(remote)):
             reports["live"] = live
-            values |= {k: int(live[theirs]) for k, theirs in LIVE.items() if theirs in live}
+            values |= _counts(live)
         if missing():
             if "day" not in newest:
                 newest["day"] = await _newest_day(now)
@@ -267,6 +273,8 @@ async def work(now: float) -> None:
         except Exception as e:  # the type only: a message can hold an address with a token in it
             _failed[platform] = now
             log.warning("No statistics of post %s on %s (%s)", r["post_id"], platform, type(e).__name__)
+    from reel_review import nightly  # temporary; here, since it imports this module
+    await nightly.work(now)
 
 
 async def _guarded(now: float) -> None:
