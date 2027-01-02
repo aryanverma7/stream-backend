@@ -703,8 +703,6 @@ async def test_deleting_a_reel_keeps_what_was_posted(client):
     assert (await (await delete()).json())["kind"] == "posting"
     posting._c().execute("UPDATE reel_post_platforms SET state='done', posted_at=5")
     posting._c().execute("INSERT INTO reel_stats VALUES (?,'youtube',48,9,'{\"views\": 3, \"likes\": null}','{}')", (post_id,))
-    for day, t in (("2026-12-31", 8), ("2026-12-30", 7)):
-        posting._c().execute("INSERT INTO reel_nightly VALUES (?,?,'youtube',?,'{\"views\": 2}')", (day, post_id, t))
     assert (await delete()).status == 200
     assert not posting.file_path(KEY, 1, SHA).exists() and posting.cover_path(KEY, "ab" * 8).exists()
     ready()  # the same key again
@@ -712,7 +710,4 @@ async def test_deleting_a_reel_keeps_what_was_posted(client):
     got = await (await client.get("/api/reels-agent/statistics", headers=AGENT)).json()
     assert got["posts"][0]["platforms"]["youtube"]["snapshots"] == [
         {"age_h": 48, "taken_at": 9, "values": {"views": 3, "likes": None}}]
-    assert got["posts"][0]["platforms"]["youtube"]["nightly"] == [
-        {"day": "2026-12-30", "taken_at": 7, "values": {"views": 2}}, {"day": "2026-12-31", "taken_at": 8, "values": {"views": 2}}]
-    assert got["posts"][0]["platforms"]["instagram"]["nightly"] == []
     assert got == await (await client.get("/api/reels/posting/statistics", headers=H())).json()

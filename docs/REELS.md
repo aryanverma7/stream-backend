@@ -459,8 +459,7 @@ needed any more). 400 `kind: "sha256"`: the file arrived wrong and `received` is
 ```json
 {"posts": [{"id": 4, "key": "2026-12-19-vod_1", "name": "Ace", "game": "Valorant", "slot_at": 1798518600.0,
   "platforms": {"youtube": {"state": "done", "...": "as in posts above",
-    "snapshots": [{"age_h": 48, "taken_at": 1798691500.0, "values": {"views": 1200, "likes": null}}],
-    "nightly": [{"day": "2026-12-29", "taken_at": 1798565400.0, "values": {"views": 310, "likes": 12, "comments": 0}}]}}}]}
+    "snapshots": [{"age_h": 48, "taken_at": 1798691500.0, "values": {"views": 1200, "likes": null}}]}}}]}
 ```
 
 Every post, newest first. `age_h`: 24, 48, 96, 168, 672. A value the platform did not give is `null`, never 0. What is missing is
@@ -483,12 +482,7 @@ age's day however late it is asked.
   `ig_reels_video_view_total_time`, `reels_skip_rate`, `reposts`, `follows`. Its page says the last one is not given for reels,
   so expect `null`. There is no retention curve.
 
-`nightly` (since 2027-01-02, oldest first) is for slow growers: the numbers of every `done` post of any age, once per night from
-23:00 India time. `day` is that evening's date, also when the hub was off at 23:00 and asked later, until 05:00. Until then what got
-no answer is asked again every hour; a night without any answer has no entry, so days can be missing, and nothing is ever filled in
-as 0. A post made after midnight begins with the next evening. YouTube `values`: the public `views`, `likes`, `comments` of that
-moment. Instagram `values`: the names above. `null`: the platform refused it or does not show it; a name that is not there got no
-answer that night. `taken_at` is when the last of the values came. The table is `reel_nightly`; it does not touch the `snapshots`.
+Each platform also has `nightly`, for now: see "Nightly numbers (temporary)" at the end.
 
 **`GET /api/reels-agent/posts/{id}/screenshots/{screenshot}`**: the picture. **`PUT .../{screenshot}/values`** with
 `{"values": {"skip_rate": 41.5}}` (any object) stores what was read from it as `read_from_screenshot`, replacing what was there.
@@ -520,3 +514,35 @@ without getting further end the post as `failed`, not `unsure`: nothing can be p
 refuses the container or the video, a second container is made with the same cover, then a third with `thumb_offset` (the cover's
 second, so without the owner's crop) and a warning. `share_to_feed` is not sent: a resumable upload does not support it. The token
 goes only to `graph.facebook.com` and `rupload.facebook.com`; any other upload address is refused.
+
+## Nightly numbers (temporary)
+
+**Why.** Only while the retention experiments run (since 2027-01-02): the five snapshots stop at 28 days and are far apart, so a reel
+that grows slowly or late is not seen. The page that uses these numbers is `experiments.md` in clip-pipeline. Everything is in
+`reel_review/nightly.py`, with its own table `reel_nightly`; it does not touch the `snapshots`.
+
+**What.** Both statistics routes give each platform of a post, beside `snapshots`, oldest first:
+
+```json
+"nightly": [{"day": "2026-12-29", "taken_at": 1798565400.0, "values": {"views": 310, "likes": 12, "comments": 0}}]
+```
+
+The numbers of every `done` post of any age, once per night from 23:00 India time. `day` is that evening's date, also when the hub
+was off at 23:00 and asked later, until 05:00. Until then what got no answer is asked again every hour; a night without any answer
+has no entry, so days can be missing, and nothing is ever filled in as 0. A post made after midnight begins with the next evening.
+YouTube `values`: the public `views`, `likes`, `comments` of that moment. Instagram `values`: the same names as in the snapshots.
+`null`: the platform refused it or does not show it; a name that is not there got no answer that night. `taken_at` is when the last
+of the values came.
+
+**How to remove it**, once the owner says the experiments are over:
+
+1. Copy the last numbers from `GET /api/reels-agent/statistics` into clip-pipeline's `experiments.md`, and stop whatever there
+   still reads `nightly`.
+2. Delete `reel_review/nightly.py`.
+3. Delete its two calls, each with the import line above it: in `work` of `reel_review/post_stats.py` and in `_post_view` of
+   `reel_review/posting.py`.
+4. Delete `tests/test_nightly.py`, and in `tests/test_posting_platforms.py` the import of `nightly` and the line of the `net`
+   fixture that switches it off.
+5. Delete this section and the line in "`GET /api/reels-agent/statistics`" that points here.
+6. Run the whole suite, deploy, restart the hub.
+7. Only then, and only after step 1: `DROP TABLE reel_nightly;` in `app.db`. Before the restart the old code would still use it.

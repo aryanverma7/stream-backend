@@ -17,7 +17,7 @@ from PIL import Image
 from core import auth, db, oauth_state, scheduler, server
 from core.config import config
 from editor import notify_outbox
-from reel_review import post_common, post_instagram, post_stats, post_youtube, posting
+from reel_review import nightly, post_common, post_instagram, post_stats, post_youtube, posting
 from tests.test_posting import AGENT, KEY, SECRET, SHA, VIDEO, H, at, jpeg, ready
 
 SECRETS = ("yt-refresh", "yt-access", "ig-token", "app-secret", "google-secret", "upload-session")
@@ -166,7 +166,7 @@ async def net(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(post_common, "_checking", {"youtube": asyncio.Lock(), "instagram": asyncio.Lock()})
     post_youtube.forget_token()
     post_stats._failed.clear()
-    post_stats._nightly_asked.clear()
+    monkeypatch.setattr(nightly, "_ASK", {})  # temporary; its own tests are in test_nightly.py
     n = Net()
     app = web.Application()
     app.router.add_route("*", "/{path:.*}", n)
@@ -816,7 +816,6 @@ def shots(platform):
 @pytest.fixture
 def only_48(monkeypatch):
     monkeypatch.setattr(post_stats, "AGES", (48,))
-    monkeypatch.setattr(post_stats, "_NIGHT", {})  # these tests count the questions of the snapshots
 
 
 @pytest.mark.asyncio
@@ -1031,125 +1030,6 @@ async def test_a_pasted_link_is_enough_for_statistics(net):
     c.execute("UPDATE reel_post_platforms SET url='https://www.instagram.com/dualbladex/reel/AbC/?x=1' WHERE platform='instagram'")
     await post_stats.work(at("10:00") + 48 * HOUR)
     assert shots("youtube")[0]["values"]["views"] == 7 and shots("instagram")[0]["values"]["views"] == 0
-
-
-# --- every night -------------------------------------------------------------------------------
-
-@pytest.fixture
-def nights(monkeypatch):
-    monkeypatch.setattr(post_stats, "AGES", ())
-
-
-def nightly(platform):
-    return {n["day"]: n for n in posting.posts(snapshots=True)[0]["platforms"][platform]["nightly"]}
-
-
-def insights(net):
-    return len([c for c in net.calls if c[1].endswith("/insights")])
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("nights")
-async def test_every_night_once_for_a_new_and_an_old_post(net):
-    posted(youtube="vid12345678", instagram="m1")
-    c = posting._c()
-    c.execute("INSERT INTO reel_posts VALUES (99,'old','Old','Game',1)")
-    for platform, remote in (("youtube", "old12345678"), ("instagram", "m1")):
-        c.execute("INSERT INTO reel_post_platforms (post_id, platform, state, version, title, text, hashtags, ai_made, cover_s, "
-                  "cover_x, cover_by, cover_id, next_at, started_at, updated_at, remote_id, posted_at) "
-                  "VALUES (99,?,'done',1,'','','[]',0,0,0,'','',0,0,0,?,?)", (platform, remote, at("10:00") - 60 * 86400))
-    net.stats, t = {"viewCount": "1213", "commentCount": "0"}, at("23:00")  # the likes are hidden
-    await post_stats.work(t - 60)
-    assert net.calls == []
-    for later in (0, 30, HOUR, 5 * HOUR):  # over midnight: still the same night
-        await post_stats.work(t + later)
-    assert net.asked == [["old12345678", "vid12345678"]] and insights(net) == 2 * 3
-    for p in posting.posts(snapshots=True):
-        yt, ig = (p["platforms"][x]["nightly"] for x in ("youtube", "instagram"))
-        assert yt == [{"day": "2026-12-30", "taken_at": t, "values": {"views": 1213, "likes": None, "comments": 0}}]
-        assert ig[0]["values"]["views"] == 0 and ig[0]["values"]["follows"] is None and len(ig[0]["values"]) == 12
-        assert p["platforms"]["youtube"]["snapshots"] == []
-    await post_stats.work(t + 24 * HOUR)
-    assert list(nightly("youtube")) == list(nightly("instagram")) == ["2026-12-30", "2026-12-31"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("h, days", ((22.99, []), (23, ["2026-12-30"]), (24, ["2026-12-30"]), (28.99, ["2026-12-30"]), (29, [])))
-@pytest.mark.usefixtures("nights")
-async def test_the_hub_was_off_at_eleven(net, h, days):
-    posted(youtube="vid12345678", instagram="m1")
-    net.stats = LIVE
-    await post_stats.work(at("00:00") + h * HOUR)
-    assert list(nightly("youtube")) == list(nightly("instagram")) == days
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("nights")
-async def test_a_post_after_midnight_begins_the_next_evening(net):
-    posted(youtube="vid12345678", instagram="m1")
-    posting._c().execute("UPDATE reel_post_platforms SET posted_at=?", (at("00:10", 31),))
-    await post_stats.work(at("01:00", 31))
-    assert net.calls == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("nights")
-async def test_no_answer_stays_missing_and_is_asked_every_hour_until_five(net):
-    posted(youtube="vid12345678", instagram="m1")
-    net.say, t = {"/insights": [(503, {})] * 9999}, at("23:00")  # and YouTube does not know the video
-    for m in range(0, 23 * 60, 10):
-        await post_stats.work(t + m * 60)
-    assert nightly("youtube") == nightly("instagram") == {}
-    assert len(net.asked) == 6 and insights(net) == 6 * 3
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("nights")
-async def test_part_of_an_answer_is_kept_and_only_the_rest_asked_again(net):
-    posted(youtube="vid12345678", instagram="m1")
-    net.stats, net.gone, t = LIVE, {"vid12345678"}, at("23:00")
-    net.say = {"/insights": [(200, {"data": [{"name": "views", "values": [{"value": 5}]}]}), (429, {}), None]}
-    await post_stats.work(t)
-    assert nightly("youtube") == {} and nightly("instagram")["2026-12-30"]["values"] == {"views": 5, "follows": None}
-    net.gone = set()
-    await post_stats.work(t + HOUR)
-    assert nightly("youtube")["2026-12-30"]["taken_at"] == t + HOUR
-    v = nightly("instagram")["2026-12-30"]["values"]
-    assert len(v) == 12 and v["views"] == 5 and v["reach"] == 0 and v["reposts"] is None
-    calls = len(net.calls)
-    await post_stats.work(t + 2 * HOUR)
-    assert len(net.calls) == calls
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("nights")
-async def test_nightly_refusal_and_lost_login(net):
-    posted(youtube="vid12345678", instagram="m1")
-    net.stats, t = LIVE, at("23:00")
-    net.say = {"/token": [(400, {})], "/insights": [(400, {"error": {"code": 100, "message": "gone"}})] * 9999}
-    await post_stats.work(t)
-    assert nightly("youtube") == {} and "posting_login:youtube:" in str(dms())
-    assert set(nightly("instagram")["2026-12-30"]["values"].values()) == {None}  # settled, as in the snapshots
-    calls = insights(net)
-    await post_stats.work(t + HOUR)
-    assert nightly("youtube")["2026-12-30"]["values"]["views"] == 1213 and insights(net) == calls
-
-
-@pytest.mark.asyncio
-async def test_youtube_is_asked_fifty_at_a_time(net):
-    post_id = posted(youtube="vid12345678")
-    rows = [{"post_id": post_id, "platform": "youtube", "remote_id": f"v{i}", "url": None, "so_far": None} for i in range(51)]
-    await post_stats._youtube_night("2026-12-30", rows, at("23:00"))
-    assert [len(ids) for ids in net.asked] == [50, 1]
-
-
-@pytest.mark.asyncio
-async def test_a_silent_instagram_is_left_alone_after_three_posts(net):
-    post_id = posted(instagram="m1")
-    net.say = {"/insights": [(503, {})] * 9999}
-    rows = [{"post_id": post_id, "platform": "instagram", "remote_id": "m1", "url": None, "so_far": None, "posted_at": 1}] * 9
-    await post_stats._instagram_night("2026-12-30", rows, at("23:00"))
-    assert insights(net) == 3 * 3
 
 
 # --- screenshots -------------------------------------------------------------------------------
